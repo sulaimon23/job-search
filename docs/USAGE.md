@@ -92,7 +92,7 @@ Every source and batch saves a checkpoint (phase, source, page, next action, pen
 Every skipped item is recorded with a code, reason and phase (`skips_by_reason` in the report).
 
 - Permanent skips (login required, CAPTCHA, closed vacancy, geo or pay rule, unknown mandatory field, duplicate, do-not-contact, and so on) mark the opportunity `SKIPPED` and it is not retried.
-- Transient skips (`SKIPPED_EMAIL_QUOTA_REACHED`, `SKIPPED_GMAIL_UNAVAILABLE`, `SKIPPED_BROWSER_UNAVAILABLE`, `SKIPPED_ATTACHMENT_FAILED`, `SKIPPED_CV_UNAVAILABLE`) leave the item retryable for the next run. Within one run an item is dispatched at most once, so a transient skip never makes a loop spin.
+- Transient skips (`SKIPPED_EMAIL_QUOTA_REACHED`, `SKIPPED_GMAIL_UNAVAILABLE`, `SKIPPED_BROWSER_UNAVAILABLE`, `SKIPPED_ATTACHMENT_FAILED`, `SKIPPED_CV_UNAVAILABLE`) leave the item retryable for the next run. Within one run an item is dispatched at most once, so a transient skip never makes a loop spin. The one exception is a closed browser tab: the orchestrator opens a new tab (at most 3 times per run) and re-dispatches the interrupted batch, checking Gmail Sent or the application record first so nothing is sent or submitted twice.
 - Outreach is capped at 10 emails per day in your profile timezone, follow-ups included; hitting the cap simply stops sending and carries the rest to the next day.
 
 ## Unlocking more applications (known_answers)
