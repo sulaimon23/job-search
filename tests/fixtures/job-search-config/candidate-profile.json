@@ -39,6 +39,12 @@
     "period": "month",
     "basis": "gross"
   },
+  "locality": {
+    "scope": "worldwide",
+    "regions": [],
+    "countries": [],
+    "include_home_country": true
+  },
   "cvs": {
     "ai": {
       "file": "Jane_Doe_AI.pdf",

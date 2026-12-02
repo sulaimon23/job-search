@@ -1,5 +1,5 @@
 {
-  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university').",
+  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope).",
   "version": 1,
   "identity": {
     "first_name": "Jane",
@@ -39,6 +39,12 @@
     "currency": "USD",
     "period": "month",
     "basis": "gross"
+  },
+  "locality": {
+    "scope": "regions",
+    "regions": ["europe"],
+    "countries": [],
+    "include_home_country": true
   },
   "cvs": {
     "ai": {

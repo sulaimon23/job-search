@@ -5,7 +5,8 @@ from functools import lru_cache
 from urllib.parse import urlsplit, parse_qsl, unquote
 
 from . import fx as fxmod
-from .countries import as_list, norm_country
+from . import locality as localitymod
+from .countries import as_list, country_iso2, norm_country
 from .paths import UsageError
 
 SKIP_CODES = [
@@ -15,7 +16,7 @@ SKIP_CODES = [
     "SKIPPED_BELOW_MIN_COMPENSATION", "SKIPPED_COMPENSATION_UNVERIFIED", "SKIPPED_TECHNICAL_MISMATCH", "SKIPPED_CV_UNAVAILABLE",
     "SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH", "SKIPPED_DO_NOT_CONTACT", "SKIPPED_NO_VERIFIED_EMAIL",
     "SKIPPED_NO_CONTACT_FOUND", "SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
-    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN",
+    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN", "SKIPPED_LOCALITY_OUT_OF_SCOPE",
 ]
 CHECK_ORDER = ["platform", "access", "geography", "compensation", "technical", "form"]
 AFRICA_REGIONS = {"africa", "sub-saharan africa", "sub saharan africa", "west africa", "ssa"}
@@ -204,13 +205,28 @@ def _mentions_home(values, home):
     return False
 
 
-def check_geography(geo, home=None):
+def check_locality(g, mode, locality_res, role_country=None):
+    """Hybrid/onsite roles must be in a country inside the candidate's ``locality``. Unknown role country: no verdict here."""
+    if mode not in ("hybrid", "onsite") or not locality_res or locality_res["worldwide"]:
+        return None, []
+    iso = country_iso2(g.get("role_country") or g.get("country") or role_country)
+    if not iso:
+        return None, []
+    if localitymod.country_allowed(locality_res, iso):
+        return None, ["%s role country %s is inside the candidate's locality" % (mode, iso)]
+    return "SKIPPED_LOCALITY_OUT_OF_SCOPE", ["%s role in %s is outside the candidate's locality setting" % (mode, iso)]
+
+
+def check_geography(geo, home=None, locality_res=None, role_country=None):
     home = home or home_from_profile(None)
     name = home["country"]
     g = geo if isinstance(geo, dict) else {}
     if not g:
         return "SKIPPED_GEO_UNVERIFIED", ["no geography information recorded; plain remote is never sufficient"]
     mode = str(g.get("work_mode") or "").strip().lower()
+    code, rs = check_locality(g, mode, locality_res, role_country)
+    if code:
+        return code, rs
     relocation = is_true(g, "relocation_support") or is_true(g, "visa_sponsorship")
     req = as_list(g.get("requires_residence_in"))
     if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")):
@@ -471,7 +487,7 @@ def norm_checks(checks):
     return out
 
 
-def evaluate(payload, profile, excluded, fx_fn):
+def evaluate(payload, profile, excluded, fx_fn, country_regions=None):
     p = payload or {}
     floor = float((profile.get("minimum_compensation") or {}).get("amount", 3000))
     wanted = norm_checks(p.get("checks"))
@@ -498,7 +514,8 @@ def evaluate(payload, profile, excluded, fx_fn):
     else:
         checks["access"] = dict(skipped)
     if "geography" in wanted:
-        code, rs = check_geography(p.get("geo"), home_from_profile(profile))
+        region_of = country_regions if country_regions is not None else localitymod.country_regions()
+        code, rs = check_geography(p.get("geo"), home_from_profile(profile), localitymod.resolve(profile, region_of), p.get("country"))
         checks["geography"] = {"status": "fail" if code else "pass", "code": code, "reasons": rs}
     else:
         checks["geography"] = dict(skipped)

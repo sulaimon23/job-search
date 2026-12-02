@@ -41,7 +41,7 @@ No plugin or marketplace install is needed: Claude Code discovers the skills and
    git clone https://github.com/sulaimon23/job-search && cd job-search && claude
    ```
 2. Put your CV PDF(s) in `cvs/`.
-3. Run `/job-search-setup`. It reads your CVs, asks a few things a CV cannot tell (minimum compensation, remote/relocation preferences, target roles), proposes the CV selection, writes `job-search-config/candidate-profile.json` and `cv-selection.json` after your confirmation, then runs `config validate` and `preflight`.
+3. Run `/job-search-setup`. It reads your CVs, asks a few things a CV cannot tell (minimum compensation, where you will work (worldwide, certain regions or certain countries), remote/relocation preferences, target roles), proposes the CV selection, writes `job-search-config/candidate-profile.json` and `cv-selection.json` after your confirmation, then runs `config validate` and `preflight`.
 4. Review the generated files, then run `/job-search-board`, `/job-search-emails` or `/job-search-run`. If no personal config is found, `preflight` stops with a message pointing back to `/job-search-setup`.
 
 **Workspace resolution:** `--workspace` flag, then env `JOB_SEARCH_WORKSPACE`, then the current directory. By default the workspace is the repo root.
@@ -54,9 +54,16 @@ No plugin or marketplace install is needed: Claude Code discovers the skills and
 
 | File | Purpose |
 |---|---|
-| `<workspace>/job-search-config/candidate-profile.json` | Identity, links, `location` (country, ISO2, region), `timezone` (IANA name and UTC offset), `minimum_compensation`, CV files, `known_answers` (form answers) and `unknown_patterns` (questions never answered). |
+| `<workspace>/job-search-config/candidate-profile.json` | Identity, links, `location` (country, ISO2, region), `timezone` (IANA name and UTC offset), `minimum_compensation` (your minimum salary), `locality` (where you will work), CV files, `known_answers` (form answers) and `unknown_patterns` (questions never answered). |
 | `<workspace>/job-search-config/cv-selection.json` | Keyword scoring used to choose which CV to send for a vacancy. |
 | `<workspace>/cvs/*.pdf` | Your CVs. |
+
+Two settings you choose yourself, both in `candidate-profile.json`:
+
+- **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis`. Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month.
+- **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality, but still need your country, region or worldwide to be explicit. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
+
+Check both with `python3 scripts/jobsearch.py config validate`.
 
 If a file is missing from `job-search-config/`, the CLI falls back to `config/<name>.example.json` (placeholder data) and `preflight` reports `setup_required`. The example values are never meant to be used for real applications.
 

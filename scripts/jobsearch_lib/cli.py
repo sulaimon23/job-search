@@ -8,7 +8,7 @@ import traceback
 from . import audit as auditmod
 from . import configcheck
 from . import cv as cvmod
-from . import db, fx as fxmod, ops, paths, registry, report as reportmod, routes, rules, xlsx
+from . import db, fx as fxmod, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
 from .paths import UsageError
 
@@ -141,8 +141,17 @@ def h_run_finish(ctx, a, j):
     return ops.finish_run(ctx.conn, a.run_id, a.status), 0
 
 
+def _locality(ctx):
+    """Resolved profile locality (workspace config, else the bundled example); None means no filtering."""
+    try:
+        prof = cvmod.load_profile(ctx.workspace)
+    except (OSError, ValueError):
+        return None
+    return localitymod.resolve(prof, localitymod.country_regions(ctx.registry_dir))
+
+
 def h_source_next(ctx, a, j):
-    return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked), 0
+    return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
 
 
 def h_source_update(ctx, a, j):
@@ -162,7 +171,7 @@ def h_cov_record(ctx, a, j):
 
 
 def h_cov_status(ctx, a, j):
-    return ops.coverage_status(ctx.conn, a.region, a.country), 0
+    return ops.coverage_status(ctx.conn, a.region, a.country, _locality(ctx)), 0
 
 
 def h_cov_mark(ctx, a, j):
@@ -203,7 +212,8 @@ def h_rules_eval(ctx, a, j):
     if ops.mode_forbids(mode, "formal_application"):
         return ops.forbidden_result(mode, "formal_application"), 0
     prof = cvmod.load_profile(ctx.workspace)
-    return rules.evaluate(j, prof, registry.load_excluded(ctx.registry_dir), _fx_fn(ctx)), 0
+    return rules.evaluate(j, prof, registry.load_excluded(ctx.registry_dir), _fx_fn(ctx),
+                          localitymod.country_regions(ctx.registry_dir)), 0
 
 
 def h_rules_platform(ctx, a, j):

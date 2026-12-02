@@ -11,7 +11,7 @@ No install or plugin needed: Claude Code picks up the skills in `.claude/` when 
    git clone https://github.com/sulaimon23/job-search && cd job-search && claude
    ```
 2. Drop your CV PDF(s) in `cvs/`.
-3. Run `/job-search-setup`. It reads your CV, asks a few questions and writes your config.
+3. Run `/job-search-setup`. It reads your CV, asks a few questions (including your minimum salary and where you are willing to work) and writes your config.
 4. Run `/job-search-board` (applies via job boards, no email) or `/job-search-run` (everything).
 
 ## Commands

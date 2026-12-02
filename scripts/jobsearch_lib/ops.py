@@ -5,6 +5,7 @@ import math
 import os
 
 from . import db
+from . import locality as localitymod
 from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
 from .paths import UsageError
 from .rules import SKIP_CODES
@@ -68,13 +69,20 @@ def _src(row):
     return d
 
 
-def source_next(conn, kind, default_terms=None, include_blocked=False):
+def _in_locality(row, locality):
+    """Locality only hides a source from `source next`; its status in the DB is never changed."""
+    return locality is None or localitymod.source_allowed(locality, row["region"], row["country"])
+
+
+def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
     statuses = ["in_progress", "pending"] + (["blocked"] if include_blocked else [])
     for st in statuses:
-        row = conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id LIMIT 1", (kind, st)).fetchone()
+        row = next((r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id", (kind, st))
+                    if _in_locality(r, locality)), None)
         if row:
             s = _src(row)
-            remaining = conn.execute("SELECT count(*) FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,)).fetchone()[0]
+            remaining = sum(1 for r in conn.execute("SELECT region, country FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,))
+                            if _in_locality(r, locality))
             terms = s["search_terms"] or list(default_terms or [])
             return {"found": True, "source": s, "last_page": s["last_page"], "resumed": st == "in_progress", "search_terms": terms,
                     "country_scope": s["country"] or s["region"], "remaining": remaining}
@@ -164,8 +172,10 @@ def _country_status(conn, iso):
             "global_remote_searches": agg["g"], "country_specific_searches": agg["c"], "qualifying": agg["q"], "last_searched": agg["last_at"]}
 
 
-def coverage_status(conn, region=None, country=None):
+def coverage_status(conn, region=None, country=None, locality=None):
     rows = conn.execute("SELECT iso2, name, region, subregion FROM countries ORDER BY iso2").fetchall()
+    if locality is not None and not region and not country:  # an explicit --region/--country is never filtered
+        rows = [r for r in rows if localitymod.country_allowed(locality, r["iso2"])]
     known = {r["iso2"] for r in rows}
     items = []
     for r in rows:

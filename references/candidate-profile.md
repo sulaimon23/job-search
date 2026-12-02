@@ -6,6 +6,11 @@ Runtime source: `<workspace>/job-search-config/candidate-profile.json` and `cv-s
 
 `identity` (name, email, phone), `links` (portfolio, LinkedIn, GitHub), `location` (`city`, `country`, `country_iso2`, `region`: one of africa, europe, americas, asia, oceania) and `timezone` (`name` IANA zone, `utc_offset_hours`). The email is used for all forms and outreach and must match the Gmail account that sends. Country, region and timezone drive the geography rule and the daily email cap. `work_preferences` records remote, hybrid and relocation openness; `years_experience` feeds generic total-years answers.
 
+## Minimum salary and locality
+
+- `minimum_compensation` (`amount`, `currency` 3-letter code, `period` hour/day/week/month/year, `basis`) is your minimum salary. Vacancies whose guaranteed minimum pay, converted to USD per month, is below it are skipped. Set it to what you will actually accept.
+- `locality` (optional) says where you are willing to work: `scope` is `worldwide`, `regions` (list `regions` from africa, americas, asia, europe, oceania) or `countries` (list `countries` as two-letter codes); `include_home_country` (default true) always keeps your own country, and its region's job boards, in scope. It limits (1) which region and country job sources are offered and (2) hybrid/onsite roles, which are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`) when the role's country is outside it. Remote roles still need your country, region or worldwide to be explicit. Without `locality` the scope is worldwide. Changing it later is safe: hidden sources keep their progress.
+
 ## CVs
 
 `cvs` maps a key to `{file, title, header_email}`. Keys must also appear in `cv-selection.json`, which scores each CV against a vacancy (category title regexes plus weighted evidence keywords). Describe, per CV, what it is for (for example generalist, specialist, DevOps) so the technical-fit judgement and CV choice stay honest: only claim what the selected CV supports.
