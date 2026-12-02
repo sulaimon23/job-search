@@ -40,6 +40,7 @@ def build(conn, mode, run_id, locality=None):
     remaining_countries = sum(1 for r in ops.coverage_status(conn, locality=locality)["countries"] if r["status"] in ("not_started", "in_progress"))
     cp = ops.checkpoint_load(conn, mode).get("resume_from")
     sent = c("outreach", "run_id", "created_at", run_id, win, "status='SENT'")
+    drafted = c("outreach", "run_id", "created_at", run_id, win, "status='DRAFTED'")
     verified = c("contacts", "run_id", "updated_at", run_id, win,
                  "lower(COALESCE(verification_status,'')) IN (%s)" % ",".join("'%s'" % v for v in ops.VERIFIED_STATUSES))
     contacts = c("contacts", "run_id", "created_at", run_id, win)
@@ -62,7 +63,7 @@ def build(conn, mode, run_id, locality=None):
             "websites_visited": visited_kinds(job_kinds + out_kinds),
             "websites_skipped": conn.execute("SELECT count(DISTINCT source_id) FROM source_events WHERE run_id=? AND status='skipped'", (run_id,)).fetchone()[0],
             "countries_checked": countries, "new_vacancies": new_vac, "search_results_seen": seen(job_kinds + out_kinds[:2]), "qualified_vacancies": qualified, "applications_submitted": submitted,
-            "contacts_identified": contacts, "emails_verified": verified, "emails_sent": sent, "responses": responses, "followups_sent": fsent,
+            "contacts_identified": contacts, "emails_verified": verified, "emails_sent": sent, "emails_drafted": drafted, "responses": responses, "followups_sent": fsent,
             "followups_due": fdue, "duplicates_prevented": dups, "skips_by_reason": skips, "remaining_sources": remaining_sources,
             "remaining_countries": remaining_countries, "continuation_point": cp})
     elif mode == "emails":
@@ -75,7 +76,7 @@ def build(conn, mode, run_id, locality=None):
         osk = conn.execute("SELECT count(*) FROM skipped_items WHERE run_id=? AND phase IN (%s)" % ",".join("'%s'" % x for x in OUTREACH_PHASES), (run_id,)).fetchone()[0]
         base.update({
             "hiring_posts_inspected": posts, "search_results_seen": seen(out_kinds[:2]), "direct_employers_found": employers, "hiring_managers_identified": managers, "emails_verified": verified,
-            "emails_sent": sent, "emails_skipped": osk, "responses": responses,
+            "emails_sent": sent, "emails_drafted": drafted, "emails_skipped": osk, "responses": responses,
             "remaining_outreach_opportunities": ops.opp_outreach_candidates(conn, 100000)["count"], "skips_by_reason": skips,
             "continuation_point": cp})
     elif mode == "job-board":

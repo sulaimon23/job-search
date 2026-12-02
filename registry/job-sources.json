@@ -157,6 +157,36 @@
    "notes": ""
   },
   {
+   "id": "levelsfyi",
+   "name": "Levels.fyi Jobs",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.levels.fyi/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Listings carry salary data: use it for the compensation floor, but verify on the employer page. Filters for remote/location/title are on the page. Apply links go to the employer/ATS: follow them. If login is required to view or apply, skip."
+  },
+  {
    "id": "ycombinator",
    "name": "Y Combinator Work at a Startup",
    "kind": "job_board",

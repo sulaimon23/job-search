@@ -20,6 +20,9 @@ HOME_TOKENS = ("kenya", "nairobi")
 
 NUM = (int, float)
 PERIODS = ("hour", "day", "week", "month", "year")
+DEFAULT_PARALLEL_AGENTS = 5
+DEFAULT_EMAILS_AS_DRAFTS = True
+MIN_PARALLEL_AGENTS, MAX_PARALLEL_AGENTS = 1, 10
 
 
 def _kind(v):
@@ -132,10 +135,63 @@ def _check_locality(errors, warnings, loc):
         warnings.append("locality: scope is 'countries' but countries is empty; only the home country will be in scope")
 
 
+def _parallel_agents_error(rs):
+    """Error text for an invalid ``run_settings`` block, else None (absent block/key is valid: default applies)."""
+    if rs is None:
+        return None
+    if not isinstance(rs, dict):
+        return "run_settings: expected an object, got %s" % _kind(rs)
+    if "max_parallel_browser_agents" not in rs:
+        return None
+    v = rs["max_parallel_browser_agents"]
+    if isinstance(v, bool) or not isinstance(v, int):
+        return "run_settings.max_parallel_browser_agents: expected an integer between %d and %d, got %s %r" % (
+            MIN_PARALLEL_AGENTS, MAX_PARALLEL_AGENTS, _kind(v), v)
+    if not MIN_PARALLEL_AGENTS <= v <= MAX_PARALLEL_AGENTS:
+        return "run_settings.max_parallel_browser_agents: must be between %d and %d, got %d" % (MIN_PARALLEL_AGENTS, MAX_PARALLEL_AGENTS, v)
+    return None
+
+
+def parallel_browser_agents(prof):
+    """Resolved ``run_settings.max_parallel_browser_agents`` -> (value, warning or None). Invalid values fall back to the default."""
+    rs = prof.get("run_settings") if isinstance(prof, dict) else None
+    err = _parallel_agents_error(rs)
+    if err:
+        return DEFAULT_PARALLEL_AGENTS, "%s; using default %d" % (err, DEFAULT_PARALLEL_AGENTS)
+    if isinstance(rs, dict) and "max_parallel_browser_agents" in rs:
+        return rs["max_parallel_browser_agents"], None
+    return DEFAULT_PARALLEL_AGENTS, None
+
+
+def _emails_as_drafts_error(rs):
+    """Error text for an invalid ``run_settings.emails_as_drafts``, else None (absent is valid: default True)."""
+    if not isinstance(rs, dict) or "emails_as_drafts" not in rs:
+        return None
+    v = rs["emails_as_drafts"]
+    if not isinstance(v, bool):
+        return "run_settings.emails_as_drafts: expected a boolean (true or false), got %s %r" % (_kind(v), v)
+    return None
+
+
+def emails_as_drafts(prof):
+    """Resolved ``run_settings.emails_as_drafts`` -> (value, warning or None). Invalid values fall back to True (safe default)."""
+    rs = prof.get("run_settings") if isinstance(prof, dict) else None
+    err = _emails_as_drafts_error(rs)
+    if err:
+        return DEFAULT_EMAILS_AS_DRAFTS, "%s; using default true" % err
+    if isinstance(rs, dict) and "emails_as_drafts" in rs:
+        return rs["emails_as_drafts"], None
+    return DEFAULT_EMAILS_AS_DRAFTS, None
+
+
 def _check_profile(workspace, prof, errors, warnings):
     ex = _example(PROFILE)
-    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality",)):
+    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality", "run_settings")):
         return
+    if isinstance(prof.get("run_settings"), dict):  # a non-object is already reported by the shape check
+        for err in (_parallel_agents_error(prof["run_settings"]), _emails_as_drafts_error(prof["run_settings"])):
+            if err:
+                errors.append(err)
     _check_shape(errors, "identity", prof.get("identity"), ex["identity"])
     _check_shape(errors, "location", prof.get("location"), ex["location"])
     _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"])

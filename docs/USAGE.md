@@ -21,7 +21,7 @@ Detailed reference for job-search. For the short version, see the [README](../RE
 
 job-search is a Claude Code project that runs a rule-bound job search for you. It discovers vacancies, qualifies them against strict skip rules, submits eligible applications, finds hiring signals, sends verified outreach emails with the right CV, and follows up. State is kept in a local SQLite database through a Python CLI, so every run is resumable. Everything is driven by your own profile and CVs; nothing about a specific person is built in.
 
-Each run works through internal agents (job-discovery, hiring-signal-discovery, job-qualification, application-execution, outreach, database-auditor) dispatched one browser agent at a time. The orchestrator verifies the database after every batch.
+Each run works through internal agents (job-discovery, hiring-signal-discovery, job-qualification, application-execution, outreach, database-auditor) dispatched one browser agent at a time, except discovery, which runs several agents in parallel (default 5; see Parallel discovery). The orchestrator verifies the database after every batch.
 
 ## Safety
 
@@ -64,6 +64,20 @@ Two settings you choose yourself, both in `candidate-profile.json`:
 - **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality, but still need your country, region or worldwide to be explicit. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
 
 Check both with `python3 scripts/jobsearch.py config validate`.
+
+### Parallel discovery
+
+Job discovery can run several browser agents at once, each in its own Chrome tab and on its own job source or country. The number is `run_settings.max_parallel_browser_agents` in `candidate-profile.json`: an integer from 1 to 10, default 5 when absent. Set it to 1 for the old one-at-a-time behaviour. Only discovery is parallel. Qualification, applications, hiring signals, outreach, follow-ups and the audit always run one agent at a time, so an application or email is never submitted or sent twice.
+
+More tabs use more CPU and RAM and make job boards more likely to rate-limit or challenge you (CAPTCHAs, temporary blocks). Lower the value on small machines or if sources start getting blocked.
+
+### Email mode
+
+`run_settings.emails_as_drafts` in `candidate-profile.json` (boolean, default `true` when absent) controls what happens to outreach emails. With `true`, every email is saved as a Gmail draft with your CV attached, and you review and send it yourself; nothing is sent by the tool, and follow-ups are not sent. With `false`, emails are sent automatically, up to 10 per day, and due follow-ups are sent too (send mode only). Drafts do not count toward the daily cap. Nothing asks you anything mid-run either way.
+
+### First run: browser permissions
+
+Claude in Chrome asks for permission per site, so each new job board or employer site prompts the first time. The extension has no global "allow all sites" toggle outside its "Skip all approvals" mode (chosen in the extension side panel; see `/chrome`), which skips every approval for browsing. Consider a dedicated Chrome profile with only Gmail and the job boards you use signed in. With `emails_as_drafts` true (the default) the tool sends nothing, so skipping browser approvals does not risk emails you did not send yourself. With `false`, emails are sent without further confirmation.
 
 If a file is missing from `job-search-config/`, the CLI falls back to `config/<name>.example.json` (placeholder data) and `preflight` reports `setup_required`. The example values are never meant to be used for real applications.
 

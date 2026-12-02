@@ -18,7 +18,7 @@ FOLLOWUP_DAYS = 7
 EMPLOYER_WINDOW_DAYS = 30
 OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED"]
 APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED"]
-OUT_STATUS = ["", "PENDING", "SENT", "SKIPPED", "FAILED", "REPLIED"]
+OUT_STATUS = ["", "PENDING", "SENT", "DRAFTED", "SKIPPED", "FAILED", "REPLIED"]
 SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked"]
 COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
 FORBIDDEN = {
@@ -86,21 +86,74 @@ def _in_locality(row, locality):
     return locality is None or localitymod.source_allowed(locality, row["region"], row["country"])
 
 
-def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
-    """Registry order (seq, id) wins among in_progress/pending sources; an in_progress source keeps its
-    last_page and is resumed (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
+def _eligible_sources(conn, kind, include_blocked, locality):
+    """(rows in serving order, remaining) where remaining counts the in_progress/pending rows (blocked ones are extra)."""
     rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status IN ('in_progress','pending') ORDER BY seq, id", (kind,))
             if _in_locality(r, locality)]
     remaining = len(rows)
     if include_blocked:
         rows += [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status='blocked' ORDER BY seq, id", (kind,))
                  if _in_locality(r, locality)]
-    if not rows:
-        return {"found": False, "kind": kind, "source": None, "remaining": 0}
-    s = _src(rows[0])
+    return rows, remaining
+
+
+def _next_payload(row, default_terms, remaining):
+    s = _src(row)
     terms = s["search_terms"] or list(default_terms or [])
     return {"found": True, "source": s, "last_page": s["last_page"], "resumed": s["status"] == "in_progress", "search_terms": terms,
             "country_scope": s["country"] or s["region"], "remaining": remaining}
+
+
+def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
+    """Registry order (seq, id) wins among in_progress/pending sources; an in_progress source keeps its
+    last_page and is resumed (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
+    rows, remaining = _eligible_sources(conn, kind, include_blocked, locality)
+    if not rows:
+        return {"found": False, "kind": kind, "source": None, "remaining": 0}
+    return _next_payload(rows[0], default_terms, remaining)
+
+
+SOURCE_LOCK_TTL = 3600
+
+
+def source_lock_key(sid):
+    return "source:%s" % sid
+
+
+def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None, include_blocked=False, locality=None):
+    """Parallel-safe `source next`: in one write transaction, serve the first eligible source (same order and filtering as
+    source_next) whose lock ``source:<id>`` is not live, and claim that lock for ``owner``. Live locks of any owner are
+    skipped (the same owner gets its NEXT source; re-claim its own with `lock claim`). Expired locks are reclaimable."""
+    owner = _s(owner)
+    if not owner:
+        raise UsageError("source next --claim requires --owner (use <run_id>:<agent>)")
+    if not 0 < int(ttl) <= MAX_LOCK_TTL:
+        raise UsageError("--ttl must be between 1 and %d seconds" % MAX_LOCK_TTL)
+    now = db.utcnow()
+    nowi = db.iso(now)
+    exp = db.iso(now + datetime.timedelta(seconds=int(ttl)))
+    with db.tx(conn):
+        conn.execute("DELETE FROM locks WHERE expires_at<=?", (nowi,))
+        rows, remaining = _eligible_sources(conn, kind, include_blocked, locality)
+        held = {r["key"] for r in conn.execute("SELECT key FROM locks WHERE key LIKE 'source:%' AND expires_at>?", (nowi,))}
+        in_flight = sum(1 for r in rows if source_lock_key(r["id"]) in held)
+        pick = next((r for r in rows if source_lock_key(r["id"]) not in held), None)
+        if pick is None:
+            return {"found": False, "kind": kind, "source": None, "remaining": remaining, "claimed": False, "in_flight": in_flight}
+        key = source_lock_key(pick["id"])
+        conn.execute("INSERT INTO locks(key,owner,claimed_at,expires_at) VALUES(?,?,?,?)", (key, owner, nowi, exp))
+    out = _next_payload(pick, default_terms, remaining)
+    out.update({"claimed": True, "lock_key": key, "owner": owner, "expires_at": exp, "in_flight": in_flight})
+    return out
+
+
+def source_release(conn, sid, owner):
+    """Release ``source:<id>`` when held by ``owner`` (or expired); never someone else's live lock."""
+    if not _s(sid):
+        raise UsageError("source release requires --id")
+    out = lock_release(conn, source_lock_key(_s(sid)), owner)
+    out["id"] = _s(sid)
+    return out
 
 
 def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
@@ -783,13 +836,13 @@ def dedupe_outreach(conn, p, now=None, override_reason=None, log_override=True):
     for h in dnc:
         matches.append(dict(h, reason="do_not_contact"))
     if email:
-        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND email=?", (email,)):
+        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status IN ('SENT','DRAFTED') AND email=?", (email,)):
             matches.append({"type": "email_already_emailed", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]})
     if li:
-        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND linkedin_url=?", (li,)):
+        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status IN ('SENT','DRAFTED') AND linkedin_url=?", (li,)):
             matches.append({"type": "linkedin_already_contacted", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]})
     if p.get("job_id"):
-        for r in conn.execute("SELECT outreach_id, sent_at FROM outreach WHERE status='SENT' AND job_id=?", (p["job_id"],)):
+        for r in conn.execute("SELECT outreach_id, sent_at FROM outreach WHERE status IN ('SENT','DRAFTED') AND job_id=?", (p["job_id"],)):
             matches.append({"type": "job_already_has_outreach", "outreach_id": r["outreach_id"], "sent_at": r["sent_at"]})
     en = norm_employer(p.get("employer"))
     reason = _s(override_reason) or _s(p.get("override_reason"))
@@ -797,7 +850,7 @@ def dedupe_outreach(conn, p, now=None, override_reason=None, log_override=True):
     if en:
         nowdt = _dt(now, "now")
         cutoff = db.iso(nowdt - datetime.timedelta(days=EMPLOYER_WINDOW_DAYS))
-        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND employer_norm=? AND sent_at>=? AND sent_at<=?",
+        for r in conn.execute("SELECT outreach_id, job_id, COALESCE(sent_at, created_at) sent_at FROM outreach WHERE status IN ('SENT','DRAFTED') AND employer_norm=? AND COALESCE(sent_at, created_at)>=? AND COALESCE(sent_at, created_at)<=?",
                               (en, cutoff, db.iso(nowdt + datetime.timedelta(days=EMPLOYER_WINDOW_DAYS)))):
             m = {"type": "employer_contacted_within_30_days", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]}
             (overridden if reason else matches).append(m)
@@ -978,8 +1031,8 @@ def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, ov
 
 def outreach_record(conn, p):
     status = _s(p.get("status") or "SENT").upper()
-    if status not in ("SENT", "FAILED", "SKIPPED"):
-        raise UsageError("outreach status must be SENT|FAILED|SKIPPED")
+    if status not in ("SENT", "FAILED", "SKIPPED", "DRAFTED"):
+        raise UsageError("outreach status must be SENT|DRAFTED|FAILED|SKIPPED")
     run_id = p.get("run_id")
     now = db.now_iso()
     jid = _s(p.get("job_id"))
@@ -1005,6 +1058,8 @@ def outreach_record(conn, p):
                 upgrade_id = ex["outreach_id"]  # FAILED/SKIPPED row re-recorded as SENT: upgrade in place
         if status == "SENT" and not (ref or conf):
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
+        if status == "DRAFTED" and not conf:
+            return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "DRAFTED requires gmail_confirmation (draft subject+timestamp or permalink)"}
         sent_dt = _dt(p.get("sent_at"), "sent_at") if status == "SENT" else None
         sent_at = db.iso(sent_dt) if sent_dt else None
         if status == "SENT" and not ref and email and p.get("sent_at"):
@@ -1017,6 +1072,7 @@ def outreach_record(conn, p):
         violations = []
         if status == "SENT":
             violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason)
+        if status in ("SENT", "DRAFTED"):
             if not contact and (email or li):
                 cu = contact_upsert(conn, {"email": email, "linkedin_url": li, "employer": employer, "job_id": jid,
                                            "verification_status": p.get("verification_status"), "source_post_url": p.get("source_post_url"),
@@ -1199,7 +1255,8 @@ PHASE_OUTREACH = ("signal", "outreach")
 TRANSIENT_CODES = ("SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
                    "SKIPPED_CV_UNAVAILABLE")
 MAX_LOCK_TTL = 7 * 24 * 3600
-LOCK_PREFIXES = ("", "job:", "app:", "outreach:")
+LOCK_PREFIXES = ("", "job:", "app:", "outreach:")  # per-job keys (job_lock_keys); lock claim accepts any non-empty key
+WORK_LOCK_PREFIXES = ("source:", "country:")  # parallel discovery: `source next --claim` and `lock claim --key country:<ISO2>`
 
 
 def norm_phase(v):

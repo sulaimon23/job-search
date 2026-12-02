@@ -118,7 +118,11 @@ def h_preflight(ctx, a, j):
         prof = cvmod.load_profile(ctx.workspace)
     except (OSError, ValueError) as exc:
         return {"ok": False, "setup_required": True, "mode": mode, "config": cfg, "workspace": str(ctx.workspace),
-                "errors": ["cannot read candidate profile: %s" % exc], "setup_message": _SETUP_MESSAGE}, 0
+                "errors": ["cannot read candidate profile: %s" % exc], "setup_message": _SETUP_MESSAGE,
+                "parallel_browser_agents": configcheck.DEFAULT_PARALLEL_AGENTS,
+                "emails_as_drafts": configcheck.DEFAULT_EMAILS_AS_DRAFTS}, 0
+    parallel, parallel_warning = configcheck.parallel_browser_agents(prof)
+    drafts, drafts_warning = configcheck.emails_as_drafts(prof)
     ploc = prof.get("location") if isinstance(prof.get("location"), dict) else {}
     location = {"country_iso2": rules.home_from_profile(prof, localitymod.country_subregions(ctx.registry_dir), localitymod.country_regions(ctx.registry_dir))["iso2"], "region": str(ploc.get("region") or "").strip().lower() or None}
     cv_status = {k: cvmod.check_cv_file(ctx.workspace, v["file"]) for k, v in prof["cvs"].items()}
@@ -132,13 +136,18 @@ def h_preflight(ctx, a, j):
     run_id = ops.open_run(conn, mode) if db_ok else None
     cp = ops.checkpoint_load(conn, mode)
     warnings = ["CV unavailable: %s (%s)" % (k, cv_status[k].get("error")) for k in unavailable]
+    if parallel_warning:
+        warnings.append(parallel_warning)
+    if drafts_warning:
+        warnings.append(drafts_warning)
     if cfg["using_example"]:
         errors = errors + ["no personal config found in %s (using bundled example files)" % paths.user_config_dir(ctx.workspace)]
         warnings.append(_SETUP_MESSAGE)
     return {"ok": not errors, "mode": mode, "run_id": run_id, "route": routes.route(mode), "resume_checkpoint": cp,
             "email_quota_remaining": ops.email_quota(conn)["remaining"], "cv_status": cv_status, "cv_unavailable": unavailable,
             "cv_warnings": prof.get("cv_warnings", []), "warnings": warnings, "registry": {"counts": counts, "errors": errors, "missing": missing},
-            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(cfg["using_example"]), "location": location}, 0
+            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(cfg["using_example"]), "location": location,
+            "parallel_browser_agents": parallel, "emails_as_drafts": drafts}, 0
 
 
 def h_config_validate(ctx, a, j):
@@ -163,7 +172,16 @@ def _locality(ctx):
 
 
 def h_source_next(ctx, a, j):
-    return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+    if not a.claim:
+        if a.owner is not None or a.ttl is not None:
+            raise UsageError("--owner/--ttl only apply with --claim")
+        return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+    ttl = ops.SOURCE_LOCK_TTL if a.ttl is None else a.ttl
+    return ops.source_claim_next(ctx.conn, a.kind, a.owner, ttl, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+
+
+def h_source_release(ctx, a, j):
+    return ops.source_release(ctx.conn, a.id, a.owner), 0
 
 
 def h_source_update(ctx, a, j):
@@ -376,7 +394,10 @@ def _build():
     s = grp("run")
     cmd("run", "finish", h_run_finish, [("--run-id", dict(required=True)), ("--status", dict(default="completed", choices=["completed", "partial"]))], parent_group=s)
     s = grp("source")
-    cmd("source", "next", h_source_next, [("--kind", dict(required=True, choices=KINDS)), ("--include-blocked", dict(action="store_true"))], parent_group=s)
+    cmd("source", "next", h_source_next, [("--kind", dict(required=True, choices=KINDS)), ("--include-blocked", dict(action="store_true")),
+                                          ("--claim", dict(action="store_true")), ("--owner", dict(default=None)), ("--ttl", dict(type=int, default=None))],
+        parent_group=s)
+    cmd("source", "release", h_source_release, [("--id", dict(required=True)), ("--owner", dict(required=True))], parent_group=s)
     cmd("source", "update", h_source_update, [("--id", dict(required=True)), ("--status", dict(required=True, choices=ops.SOURCE_STATUS)),
                                               ("--last-page", dict(type=int, default=None)), ("--note", dict(default=None)), ("--run-id", dict(default=None))], parent_group=s)
     cmd("source", "get", h_source_get, [("--id", dict(required=True))], parent_group=s)

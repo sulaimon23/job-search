@@ -146,6 +146,31 @@ class ConfigValidateTests(unittest.TestCase):
         self._edit("candidate-profile.json", lambda o: o["minimum_compensation"].pop("basis"))
         self.assertTrue(self.validate()["ok"])
 
+    def test_run_settings_optional_and_valid_values(self):
+        self._edit("candidate-profile.json", lambda o: o.pop("run_settings", None))
+        self.assertTrue(self.validate()["ok"])
+        for rs in ({}, {"max_parallel_browser_agents": 1}, {"max_parallel_browser_agents": 5}, {"max_parallel_browser_agents": 10}):
+            self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", rs))
+            r = self.validate()
+            self.assertTrue(r["ok"], (rs, r["errors"]))
+
+    def test_run_settings_invalid_values(self):
+        for v in (0, 11, -1, True, "5", 2.5, None):
+            self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", {"max_parallel_browser_agents": v}))
+            self.assertFails("run_settings.max_parallel_browser_agents")
+        self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", 5))
+        r = self.assertFails("run_settings: expected object")
+        self.assertEqual(len([e for e in r["errors"] if "run_settings" in e]), 1)
+
+    def test_emails_as_drafts_valid_and_invalid(self):
+        for v in (True, False):
+            self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", {"emails_as_drafts": v}))
+            r = self.validate()
+            self.assertTrue(r["ok"], (v, r["errors"]))
+        for v in (0, 1, "false", "true", None, 2):
+            self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", {"emails_as_drafts": v}))
+            self.assertFails("run_settings.emails_as_drafts")
+
 
 if __name__ == "__main__":
     unittest.main()

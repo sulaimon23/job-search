@@ -16,6 +16,8 @@ def run_audit(conn):
         add("SUBMITTED_WITHOUT_EVIDENCE", "error", "SUBMITTED application has no confirmation evidence", application_id=r["id"], job_id=r["job_id"])
     for r in conn.execute("SELECT outreach_id, job_id FROM outreach WHERE status='SENT' AND COALESCE(trim(gmail_message_ref),'')='' AND COALESCE(trim(gmail_confirmation),'')=''"):
         add("SENT_WITHOUT_GMAIL_REF", "error", "SENT outreach has no Gmail message reference or confirmation", outreach_id=r["outreach_id"], job_id=r["job_id"])
+    for r in conn.execute("SELECT outreach_id, job_id FROM outreach WHERE status='DRAFTED' AND COALESCE(trim(gmail_confirmation),'')=''"):
+        add("DRAFTED_WITHOUT_EVIDENCE", "error", "DRAFTED outreach has no draft confirmation evidence", outreach_id=r["outreach_id"], job_id=r["job_id"])
     for r in conn.execute("SELECT followup_id, outreach_id FROM followups WHERE status='SENT' AND COALESCE(trim(gmail_message_ref),'')=''"):
         add("FOLLOWUP_SENT_WITHOUT_GMAIL_REF", "error", "SENT follow-up has no Gmail message reference", followup_id=r["followup_id"], outreach_id=r["outreach_id"])
     days = {}
@@ -40,7 +42,11 @@ def run_audit(conn):
                 add(c, "error", "%s %s recorded with violation %s" % (table, r["rid"], c), **{idcol: r["rid"]})
     for r in conn.execute("SELECT key, owner, expires_at FROM locks"):
         if r["expires_at"] <= db.now_iso():
-            add("ORPHAN_LOCK", "error", "expired lock still present", key=r["key"], owner=r["owner"], expires_at=r["expires_at"])
+            if r["key"].startswith(ops.WORK_LOCK_PREFIXES):  # discovery work locks: the next claim reclaims them, nothing is stuck
+                add("ORPHAN_LOCK", "warning", "expired source/country lock (reclaimable by the next claim)", key=r["key"], owner=r["owner"],
+                    expires_at=r["expires_at"], reclaimable=True)
+            else:
+                add("ORPHAN_LOCK", "error", "expired lock still present", key=r["key"], owner=r["owner"], expires_at=r["expires_at"])
     for r in conn.execute("SELECT job_id, updated_at FROM opportunities WHERE status='APPLYING'"):
         keys = ops.job_lock_keys(r["job_id"])
         if not conn.execute("SELECT 1 FROM locks WHERE key IN (%s) AND expires_at>?" % ",".join("?" * len(keys)), keys + [db.now_iso()]).fetchone():

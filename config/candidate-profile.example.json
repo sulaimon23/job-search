@@ -1,5 +1,5 @@
 {
-  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope).",
+  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope). Optional run_settings.max_parallel_browser_agents (integer 1-10, default 5) caps how many browser agents search sources/countries at the same time. Optional run_settings.emails_as_drafts (true/false, default true): true means outreach emails are saved as Gmail drafts with your CV attached and you send them yourself; false means emails are sent automatically.",
   "version": 1,
   "identity": {
     "first_name": "Jane",
@@ -45,6 +45,10 @@
     "regions": ["europe"],
     "countries": [],
     "include_home_country": true
+  },
+  "run_settings": {
+    "max_parallel_browser_agents": 5,
+    "emails_as_drafts": true
   },
   "cvs": {
     "ai": {
