@@ -410,6 +410,30 @@ def vacancy_specific_url(url):
     return False
 
 
+_LISTING_LAST = {"jobs", "job", "careers", "career", "positions", "openings", "vacancies", "listings", "roles", "search", "work", "hiring"}
+_LISTING_ANY = {"category", "categories", "search", "browse", "tag", "tags", "filter", "filters"}
+
+
+def listing_url(url):
+    """True for a board category/search/listing/careers page: not vacancy-specific, no digit, and either an empty path, a last
+    path segment naming a collection (``remote-dev-jobs``, ``careers``) or a category/search/browse path segment.
+
+    URLs with short numeric ids (``/jobs/42``, ``?id=1``) and plain slugs (``/careers/senior-engineer``) are kept as identities.
+    """
+    c = canonical_url(url)
+    if not c or vacancy_specific_url(c):
+        return False
+    sp = urlsplit(c)
+    if re.search(r"\d", sp.path + sp.query):
+        return False
+    segs = [unquote(x).lower() for x in sp.path.split("/") if x]
+    if not segs:
+        return True
+    if any(t in _LISTING_ANY for sg in segs for t in re.split(r"[^a-z]+", sg)):
+        return True
+    return any(t in _LISTING_LAST for t in re.split(r"[^a-z]+", segs[-1]))
+
+
 def _apply_key_bounds(c):
     """opp_keys range holding every ``apply:<c> <job_id>`` row (one row per opportunity that used this application URL)."""
     base = "apply:" + c.replace(" ", "%20") + " "
@@ -420,14 +444,15 @@ def _opp_keys(p):
     """Probe keys. The application URL is kept in its own ``apply:`` namespace (stored per opportunity as ``apply:<url> <job_id>``)."""
     keys = []
     c = canonical_url(p.get("job_url"))
-    if c:
+    en, tn = norm_employer(p.get("employer")), norm_title(p.get("title"))
+    # A category/search/listing page names no vacancy: it is never an identity (kept only when nothing else identifies the record).
+    if c and not (listing_url(c) and en and tn):
         keys.append("url:" + c)
     ac = canonical_url(p.get("application_url"))
     if ac:
         keys.append("apply:" + ac.replace(" ", "%20"))
     for k in _ats_identity(p):
         keys.append("ats:" + k)
-    en, tn = norm_employer(p.get("employer")), norm_title(p.get("title"))
     if en and _s(p.get("ats_req_id")):
         keys.append("req:%s|%s" % (en, _s(p["ats_req_id"]).lower()))
     if en and tn:
@@ -439,6 +464,11 @@ def _store_keys(conn, keys, jid):
     for k in keys:
         if k.startswith("apply:"):
             k = "%s %s" % (k, jid)
+        elif k.startswith(("et:", "req:")):
+            # drop a stale mapping to a row of another employer (left by a wrong merge) so this row can own the key
+            for r in conn.execute("SELECT job_id FROM opp_keys WHERE key=? AND job_id<>?", (k, jid)).fetchall():
+                if _foreign_employer_key(conn, r["job_id"], k):
+                    conn.execute("DELETE FROM opp_keys WHERE key=? AND job_id=?", (k, r["job_id"]))
         conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
 
 
@@ -525,12 +555,26 @@ def _et_conflict(conn, jid, p, merge=True):
     return False
 
 
+def _foreign_employer_key(conn, jid, key):
+    """True when an ``et:``/``req:`` key names an employer other than the row's own (non-empty) ``employer_norm``."""
+    row = conn.execute("SELECT employer_norm FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+    own = _s(row["employer_norm"]) if row else ""
+    return bool(own) and key.partition(":")[2].partition("|")[0] != own
+
+
 def _match_opp(conn, p, keys, merge=True):
     """[(job_id, [matched keys])] in key order, dropping untrustworthy employer+title matches (see ``_et_conflict``)."""
     found = {}
     order = []
+    probe_et = bool(norm_employer(p.get("employer")) and norm_title(p.get("title")))
     for k in keys:
         for jid, mk in _key_hits(conn, k):
+            # A listing page (also a legacy stored ``url:`` key) never joins two records that carry employer+title.
+            if mk.startswith("url:") and listing_url(mk[4:]) and (probe_et or conn.execute(
+                    "SELECT 1 FROM opp_keys WHERE job_id=? AND key LIKE 'et:%'", (jid,)).fetchone()):
+                continue
+            if mk.startswith(("et:", "req:")) and _foreign_employer_key(conn, jid, mk):
+                continue  # legacy key stored by a wrong merge: another employer's key is never this row's identity
             if k.startswith("et:") and _et_conflict(conn, jid, p, merge):
                 continue
             if jid not in found:

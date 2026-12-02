@@ -60,6 +60,63 @@ class OpportunityDedupeTests(BaseCase):
         self.assertNotEqual(a["job_id"], b["job_id"])
 
 
+class GenericUrlDedupeTests(BaseCase):
+    GENERIC = "https://remoteok.com/remote-dev-jobs"
+
+    def keys(self, jid):
+        return [r["key"] for r in self.env.sql("SELECT key FROM opp_keys WHERE job_id=?", (jid,))]
+
+    def test_generic_job_url_never_merges_different_vacancies(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Sanctuary Computer", "title": "Head of Technology", "job_url": self.GENERIC, "source_id": "remoteok"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Wrapbook", "title": "Senior Software Engineer II, Applied AI", "job_url": self.GENERIC, "source_id": "remoteok"})
+        self.assertNotEqual(a["job_id"], b["job_id"])
+        self.assertTrue(b["created"])
+        self.assertFalse(any(k.startswith("url:") for k in self.keys(a["job_id"]) + self.keys(b["job_id"])))
+        self.assertFalse(any("wrapbook" in k for k in self.keys(a["job_id"])))
+        self.assertTrue(any(k.startswith("et:wrapbook") for k in self.keys(b["job_id"])))
+        self.assertEqual(self.run_cli("opp", "get", "--job-id", b["job_id"])["opportunity"]["job_url"], self.GENERIC)
+
+    def test_legacy_generic_url_key_does_not_capture_other_vacancy(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Sanctuary Computer", "title": "Head of Technology", "job_url": "https://remoteok.com/remote-jobs/1"})
+        self.env.sql("INSERT INTO opp_keys(key,job_id) VALUES(?,?)", ("url:" + self.GENERIC, a["job_id"]))
+        b = self.run_cli("opp", "upsert", json={"employer": "Wrapbook", "title": "Senior Software Engineer", "job_url": self.GENERIC})
+        self.assertNotEqual(a["job_id"], b["job_id"])
+        self.assertTrue(b["created"])
+
+    def test_true_duplicates_still_merge(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Backend Engineer", "job_url": "https://remoteok.com/remote-jobs/remote-backend-acme-123456"})
+        same_url = self.run_cli("opp", "upsert", json={"employer": "Other", "title": "Else", "job_url": "https://remoteok.com/remote-jobs/remote-backend-acme-123456?utm_source=x"})
+        self.assertEqual(same_url["job_id"], a["job_id"])
+        c = self.run_cli("opp", "upsert", json={"employer": "Globex", "title": "Platform Engineer", "job_url": self.GENERIC})
+        d = self.run_cli("opp", "upsert", json={"employer": "Globex", "title": "Platform Engineer", "job_url": "https://remoteok.com/remote-python-jobs"})
+        self.assertEqual(c["job_id"], d["job_id"])
+        e = self.run_cli("opp", "upsert", json={"employer": "Globex", "title": "Platform Engineer", "job_url": "https://globex.example/jobs/98765"})
+        self.assertEqual(c["job_id"], e["job_id"])
+
+    def test_reupsert_of_wrongly_merged_vacancy_gets_own_row(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Sanctuary Computer", "title": "Head of Technology", "job_url": self.GENERIC})
+        self.env.sql("INSERT INTO opp_keys(key,job_id) VALUES(?,?)", ("url:" + self.GENERIC, a["job_id"]))
+        b = self.run_cli("opp", "upsert", json={"employer": "Wrapbook", "title": "Senior Software Engineer II", "job_url": self.GENERIC})
+        self.assertTrue(b["created"])
+
+
+class LegacyForeignKeyTests(BaseCase):
+    GENERIC = "https://remoteok.com/remote-dev-jobs"
+
+    def test_stray_foreign_et_key_does_not_capture_other_employer(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Sanctuary Computer", "title": "Head of Technology", "job_url": self.GENERIC})
+        for k in ("et:wrapbook|senior software engineer ii applied ai", "url:" + self.GENERIC, "req:wrapbook|r9"):
+            self.env.sql("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, a["job_id"]))
+        w = {"employer": "Wrapbook", "title": "Senior Software Engineer II, Applied AI", "job_url": self.GENERIC, "ats_req_id": "R9"}
+        b = self.run_cli("opp", "upsert", json=w)
+        self.assertTrue(b["created"])
+        self.assertNotEqual(a["job_id"], b["job_id"])
+        again = self.run_cli("opp", "upsert", json=w)
+        self.assertEqual(again["job_id"], b["job_id"])
+        s = self.run_cli("opp", "upsert", json={"employer": "Sanctuary Computer", "title": "Head of Technology (Remote)", "job_url": self.GENERIC})
+        self.assertEqual(s["job_id"], a["job_id"])
+
+
 class ApplicationDedupeTests(BaseCase):
     def setUp(self):
         super().setUp()
