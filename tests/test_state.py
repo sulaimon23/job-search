@@ -65,21 +65,45 @@ class CheckpointAndSourceTests(BaseCase):
         self.assertEqual(second["id"], "workafro")
         self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["search_terms"], ["software engineer", "frontend engineer", "ai engineer", "devops engineer"])
         self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress", "--last-page", "7", "--note", "page 7 of 12")
+        # registry order wins: pending workafro (seq 2) is served before in_progress ng-board (seq 3)
+        before = self.run_cli("source", "next", "--kind", "job_board")
+        self.assertEqual((before["source"]["id"], before["resumed"]), ("workafro", False))
+        self.run_cli("source", "update", "--id", "workafro", "--status", "done")
         nxt = self.run_cli("source", "next", "--kind", "job_board")
-        self.assertEqual(nxt["source"]["id"], "ng-board")  # in_progress resumes before pending
+        self.assertEqual(nxt["source"]["id"], "ng-board")  # in_progress resumes when its turn comes
         self.assertEqual(nxt["last_page"], 7)
         self.assertTrue(nxt["resumed"])
         self.assertEqual(nxt["country_scope"], "NG")
-        self.run_cli("source", "update", "--id", "ng-board", "--status", "done")
-        self.run_cli("source", "update", "--id", "workafro", "--status", "blocked")
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "blocked")
         self.assertFalse(self.run_cli("source", "next", "--kind", "job_board")["found"])  # done/skipped/blocked never offered again
         self.assertFalse(self.run_cli("source", "update", "--id", "unknown-id", "--status", "done")["updated"])
         self.assertEqual(self.run_cli("source", "list", "--kind", "job_board")["by_status"], {"done": 2, "blocked": 1})
+
+    def test_source_next_registry_order_beats_in_progress(self):
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress", "--last-page", "5")
+        a = self.run_cli("source", "next", "--kind", "job_board")
+        self.assertEqual((a["source"]["id"], a["resumed"], a["last_page"], a["remaining"]), ("globalboard", False, 0, 3))
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")
+        b = self.run_cli("source", "next", "--kind", "job_board")
+        self.assertEqual((b["source"]["id"], b["resumed"]), ("workafro", False))
+        self.run_cli("source", "update", "--id", "workafro", "--status", "done")
+        c = self.run_cli("source", "next", "--kind", "job_board")
+        self.assertEqual((c["source"]["id"], c["resumed"], c["last_page"], c["remaining"]), ("ng-board", True, 5, 1))
+
+    def test_source_next_blocked_after_active(self):
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "blocked")
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress")
+        got = self.run_cli("source", "next", "--kind", "job_board", "--include-blocked")["source"]["id"]
+        self.assertEqual(got, "workafro")  # pending/in_progress first even though blocked has lower seq
+        self.run_cli("source", "update", "--id", "workafro", "--status", "done")
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "done")
+        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board", "--include-blocked")["source"]["id"], "globalboard")
 
     def test_reinit_keeps_progress_and_refreshes_registry(self):
         self.run_cli("source", "update", "--id", "workafro", "--status", "in_progress", "--last-page", "3")
         r = self.run_cli("init")
         self.assertEqual(r["totals"]["sources"], 5 + 1 + 1 + 1 + 1)  # 5 job + li-posts + li-people + google + hunter
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")  # earlier registry entry goes first
         s = self.run_cli("source", "next", "--kind", "job_board")["source"]
         self.assertEqual((s["id"], s["last_page"]), ("workafro", 3))
         self.assertEqual(self.run_cli("source", "next", "--kind", "outreach_linkedin")["source"]["id"], "li-posts-1")
@@ -449,6 +473,7 @@ class ReviewStateFixTests(BaseCase):
         self.assertEqual(st["ng-board"], "in_progress")
         ids = [self.run_cli("source", "next", "--kind", "employer")["found"]]
         self.assertEqual(ids, [False])
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")  # lower seq, pending: served first otherwise
         self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["source"]["id"], "ng-board")
 
     def test_people_search_has_its_own_kind(self):
