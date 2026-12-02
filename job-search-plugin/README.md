@@ -1,0 +1,117 @@
+# job-search plugin
+
+Claude Code plugin that runs a rule-bound job search for you: it discovers vacancies, qualifies them against strict skip rules, submits eligible applications, finds hiring signals, sends verified outreach emails with the right CV, and follows up. State is kept in a local SQLite database through a Python CLI, so every run is resumable. Everything is driven by your own profile and CVs; nothing about a specific person is built in.
+
+## Safety: read before running
+
+- It sends real emails from your Gmail account and submits real job applications through your logged-in browser.
+- Commands are user-triggered only (`disable-model-invocation`); Claude never starts them on its own.
+- Outreach is capped at 10 emails per day (your profile's local day, follow-ups included).
+- Review your `job-search-config/` files and CVs first. The plugin only answers form questions you have explicitly configured, but it submits on your behalf: start with a short run and check the results (xlsx tracker, `audit`) before running unattended.
+- Sites needing login, CAPTCHA or MFA are skipped; it never creates accounts or guesses email addresses.
+
+## Requirements
+
+- Claude Code with the Claude in Chrome extension.
+- Python 3.9+ (standard library only; no packages to install).
+- A Chrome session already logged in to Gmail and LinkedIn.
+
+## Install
+
+```
+/plugin marketplace add sulaimon23/job-search
+/plugin install job-search@job-search
+```
+
+Or load a local checkout for one session:
+
+```
+claude --plugin-dir /path/to/job-search/job-search-plugin
+```
+
+## Quick start
+
+1. Install the plugin (above) and pick a workspace folder (any folder; the plugin uses the current directory unless you pass `--workspace` or set `JOB_SEARCH_WORKSPACE`).
+2. Put your CV PDF(s) in `<workspace>/cvs/`.
+3. Open Claude Code in the workspace and run `/job-search:setup`. It reads your CVs, asks a few things a CV cannot tell (minimum compensation, remote/relocation preferences, target roles), proposes the CV selection, writes `job-search-config/candidate-profile.json` and `cv-selection.json` after your confirmation, then runs `config validate` and `preflight`.
+4. Review the generated files, then run `/job-search:run` (or `/job-search:job-board`, `/job-search:emails`). If no personal config is found, `preflight` stops with a message pointing back to `/job-search:setup`.
+
+Prefer to configure by hand? Copy `config/candidate-profile.example.json` and `config/cv-selection.example.json` into `<workspace>/job-search-config/` (dropping `.example`), replace every value, and check them with `python3 scripts/jobsearch.py config validate --workspace <workspace>`.
+
+Both `job-search-config/` and `cvs/` should stay out of version control (the repo `.gitignore` already excludes them).
+
+## Configuration
+
+| File | Purpose |
+|---|---|
+| `<workspace>/job-search-config/candidate-profile.json` | Identity, links, `location` (country, ISO2, region), `timezone` (IANA name and UTC offset), `minimum_compensation`, CV files, `known_answers` (form answers) and `unknown_patterns` (questions never answered). |
+| `<workspace>/job-search-config/cv-selection.json` | Keyword scoring used to choose which CV to send for a vacancy. |
+| `<workspace>/cvs/*.pdf` | Your CVs. |
+
+If a file is missing from `job-search-config/`, the plugin falls back to `config/<name>.example.json` (placeholder data) and `preflight` reports `setup_required`. The example values are never meant to be used for real applications.
+
+Your `location.country_iso2` and `location.region` decide geography eligibility (a plain "Remote" is never enough: your country, your region or worldwide must be explicit, or the role must offer relocation). Your `timezone.name` defines the day used for the email cap and for timestamps without an offset (UTC if unset or invalid).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/job-search:setup` | One-time onboarding: generates your config from your CV PDF(s). Writes local config files only; sends nothing. |
+| `/job-search:run` | Everything: job-board discovery, qualification, applications, then hiring-signal discovery, outreach emails, follow-ups, audit, xlsx export, report. |
+| `/job-search:emails` | Outreach only: LinkedIn/Google hiring signals, one verified contact per employer, application email with CV, follow-ups. Uses existing opportunities from the database; never submits ATS forms. |
+| `/job-search:job-board` | Job boards, employer pages and ATS only: discovery, qualification, formal applications. Never sends email. |
+
+Every command is safe to re-run: state is in the database, so an interrupted run is picked up again by invoking the same command.
+
+Each run works through internal agents (job-discovery, hiring-signal-discovery, job-qualification, application-execution, outreach, database-auditor) dispatched one browser agent at a time. The orchestrator verifies the database after every batch.
+
+## State files
+
+- `<workspace>/.job-search-state/jobsearch.db` - all state (sources, opportunities, applications, outreach, skips, checkpoints).
+- `<workspace>/.job-search-state/fx-cache.json` - exchange rates (24h cache).
+- `<workspace>/.job-search-state/logs/` - run logs.
+- `<workspace>/job-search-tracker.xlsx` - generated tracker (11 tabs); regenerated at the end of each run.
+
+Workspace resolution: `--workspace` flag, then env `JOB_SEARCH_WORKSPACE`, then the current directory.
+
+## How resume works
+
+Every source and batch saves a checkpoint (phase, source, page, next action, pending ids). A new invocation of the same command runs `preflight`, which returns the latest checkpoint, and continues there; finished sources are not repeated. One run cannot exhaust all countries, so country coverage advances run by run (`coverage status` shows what is `searched`). The daily email limit (10 per day in your profile timezone, follow-ups included) also carries leftover candidates to the next day.
+
+## Skips: transient vs permanent
+
+Every skipped item is recorded with a code, reason and phase (`skips_by_reason` in the report).
+
+- Permanent skips (login required, CAPTCHA, closed vacancy, geo or pay rule, unknown mandatory field, duplicate, do-not-contact, and so on) mark the opportunity `SKIPPED` and it is not retried.
+- Transient skips (`SKIPPED_EMAIL_QUOTA_REACHED`, `SKIPPED_GMAIL_UNAVAILABLE`, `SKIPPED_BROWSER_UNAVAILABLE`, `SKIPPED_ATTACHMENT_FAILED`, `SKIPPED_CV_UNAVAILABLE`) leave the item retryable for the next run. Within one run an item is dispatched at most once, so a transient skip never makes a loop spin.
+- Outreach is capped at 10 emails per day in your profile timezone, follow-ups included; hitting the cap simply stops sending and carries the rest to the next day.
+
+## Unlocking more applications (known_answers)
+
+Forms with required questions the profile cannot answer are skipped (`SKIPPED_UNKNOWN_MANDATORY_FIELD` / `SKIPPED_UNKNOWN_LEGAL_DECLARATION`). To answer a recurring question truthfully, add a pattern to `known_answers` in `<workspace>/job-search-config/candidate-profile.json` (regex on the field label mapped to your real answer) and remove the matching entry from `unknown_patterns`. Only add answers that are true. Typical candidates: notice period, salary expectation, and work-authorisation statements (for example "authorised to work in X" or "do not require sponsorship"), each only if it is accurate for you. Patterns must match the whole normalised field label; an entry in `unknown_patterns` wins over `known_answers`, so remove the conflicting `unknown_patterns` entry. Yes/no questions are answered only by entries with `"boolean": true`. Without an answer the form is skipped, never guessed.
+
+## CV checks
+
+`preflight` verifies each CV listed in your profile exists in `<workspace>/cvs/` and is a PDF; a missing CV is reported with the expected folder and vacancies needing it are skipped (`SKIPPED_CV_UNAVAILABLE`, retryable). Keep the contact details in every CV consistent with your profile. The plugin never edits the PDFs.
+
+## Limitations
+
+- Sites needing login, registration, CAPTCHA or MFA are skipped and the run continues; the plugin never creates accounts, solves CAPTCHAs, enters passwords or buys credits.
+- Email-finder tools (Hunter, Apollo, Snov.io, Lusha) are used only where already logged in or free without an account; otherwise the contact is skipped as `SKIPPED_NO_VERIFIED_EMAIL`. Addresses are never guessed.
+- LinkedIn needs an existing logged-in browser session; without it LinkedIn sources are skipped and Google sources still run.
+- Workday, Proxify, micro1 and Mercor are excluded.
+- Plain "Remote" listings are not treated as open to you; your country, your region or worldwide must be explicit, or the role must offer relocation. Pay below your profile's `minimum_compensation` (lower bound of a range) or unverifiable pay is skipped.
+- One run cannot cover every country or source; it stops at its budget and the next invocation resumes from the checkpoint.
+- Claude may still ask for confirmation before irreversible actions (submitting forms, sending email) depending on the session's permission settings; in an unattended run an unanswered prompt blocks it, so set the permission mode deliberately.
+- If Chrome or Gmail is unavailable the run degrades (public web discovery only; sends skipped) instead of stopping.
+
+## Tests and validation
+
+```
+cd job-search-plugin
+python3 -m unittest discover -s tests
+claude plugin validate .
+claude plugin validate ..
+```
+
+The CLI is documented in `docs/CLI.md`; the full contract is `docs/BUILD-SPEC.md`. In the skills and agents, `JS` is shorthand for `python3 "<plugin_root>/scripts/jobsearch.py"`; it is always spelled out in full when run (zsh does not word-split a command stored in a variable).

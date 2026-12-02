@@ -1,0 +1,16 @@
+{
+  "name": "job-search",
+  "owner": {
+    "name": "job-search contributors"
+  },
+  "metadata": {
+    "description": "Marketplace for the job-search plugin: job-search automation for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "job-search",
+      "source": "./job-search-plugin",
+      "description": "Job search automation: discovery, qualification, applications, outreach and follow-ups."
+    }
+  ]
+}

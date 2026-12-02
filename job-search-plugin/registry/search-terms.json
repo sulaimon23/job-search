@@ -1,0 +1,138 @@
+{
+ "titles": {
+  "frontend": [
+   "Senior Frontend Engineer",
+   "Frontend Engineer",
+   "Frontend Developer",
+   "React Engineer",
+   "React Developer",
+   "Angular Engineer",
+   "Angular Developer",
+   "Next.js Engineer",
+   "TypeScript Engineer",
+   "UI Engineer",
+   "Web Application Engineer",
+   "Design Systems Engineer",
+   "Frontend Platform Engineer"
+  ],
+  "general": [
+   "Software Engineer",
+   "Senior Software Engineer",
+   "Product Engineer",
+   "Full Stack Engineer",
+   "Full Stack Developer",
+   "Web Engineer",
+   "Application Engineer",
+   "Software Developer",
+   "JavaScript Engineer"
+  ],
+  "ai": [
+   "AI Application Engineer",
+   "AI Product Engineer",
+   "LLM Application Engineer",
+   "AI Frontend Engineer",
+   "Full Stack AI Engineer",
+   "AI Software Engineer",
+   "Agent Platform Engineer",
+   "RAG Application Engineer",
+   "Conversational AI Engineer"
+  ],
+  "devops": [
+   "DevOps Engineer",
+   "Cloud Engineer",
+   "AWS Engineer",
+   "Azure Engineer",
+   "Cloud Infrastructure Engineer",
+   "Platform Engineer",
+   "Infrastructure Engineer",
+   "Site Reliability Engineer",
+   "Cloud Operations Engineer",
+   "Cloud Platform Engineer"
+  ]
+ },
+ "core_filters": [
+  "Senior Frontend Engineer",
+  "Frontend Engineer",
+  "React Engineer",
+  "Angular Engineer",
+  "TypeScript Engineer",
+  "Software Engineer",
+  "Senior Software Engineer",
+  "Product Engineer",
+  "Full Stack Engineer",
+  "AI Application Engineer",
+  "AI Product Engineer",
+  "DevOps Engineer",
+  "Cloud Engineer",
+  "AWS Engineer",
+  "Azure Engineer",
+  "Platform Engineer"
+ ],
+ "date_filters": [
+  "24h",
+  "7d",
+  "30d",
+  "older_if_open"
+ ],
+ "local_language_terms": {
+  "de": [
+   "Frontend-Entwickler",
+   "Softwareentwickler",
+   "Full-Stack-Entwickler",
+   "Webentwickler",
+   "DevOps-Ingenieur",
+   "Cloud-Ingenieur"
+  ],
+  "fr": [
+   "Développeur Frontend",
+   "Ingénieur logiciel",
+   "Développeur Full Stack",
+   "Ingénieur DevOps",
+   "Ingénieur Cloud"
+  ],
+  "es": [
+   "Desarrollador Frontend",
+   "Ingeniero de software",
+   "Desarrollador Full Stack",
+   "Ingeniero DevOps",
+   "Ingeniero Cloud"
+  ],
+  "pt": [
+   "Desenvolvedor Frontend",
+   "Engenheiro de software",
+   "Desenvolvedor Full Stack",
+   "Engenheiro DevOps",
+   "Engenheiro Cloud"
+  ],
+  "pl": [
+   "Programista Frontend",
+   "Inżynier oprogramowania",
+   "Programista Full Stack",
+   "Inżynier DevOps"
+  ],
+  "cs": [
+   "Frontend vývojář",
+   "Softwarový inženýr",
+   "Full Stack vývojář",
+   "DevOps inženýr"
+  ],
+  "it": [
+   "Sviluppatore Frontend",
+   "Ingegnere del software",
+   "Sviluppatore Full Stack",
+   "Ingegnere DevOps"
+  ],
+  "nl": [
+   "Frontend ontwikkelaar",
+   "Software engineer",
+   "Full stack ontwikkelaar",
+   "DevOps engineer"
+  ],
+  "ja": [
+   "フロントエンドエンジニア",
+   "ソフトウェアエンジニア",
+   "フルスタックエンジニア",
+   "DevOpsエンジニア"
+  ]
+ }
+}

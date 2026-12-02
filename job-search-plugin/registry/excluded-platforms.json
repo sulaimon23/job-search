@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "note": "Matched on URL hostname (and hostnames of URLs embedded in query-string/fragment redirect parameters), never on path text.",
+  "platforms": [
+    {
+      "id": "workday",
+      "name": "Workday",
+      "host_suffixes": [
+        "myworkdayjobs.com",
+        "myworkdaysite.com",
+        "workday.com"
+      ],
+      "host_regex": [
+        "(^|\\.)wd\\d{1,2}\\.myworkday[a-z]*\\.com$",
+        "(^|\\.)wd\\d{1,2}\\.workday[a-z]*\\.com$",
+        "(^|\\.)myworkday[a-z]*\\.com$"
+      ],
+      "host_contains": []
+    },
+    {
+      "id": "proxify",
+      "name": "Proxify",
+      "host_suffixes": [
+        "proxify.io"
+      ],
+      "host_regex": [],
+      "host_contains": [
+        "proxyfy",
+        "proxify"
+      ]
+    },
+    {
+      "id": "micro1",
+      "name": "Micro1",
+      "host_suffixes": [
+        "micro1.ai"
+      ],
+      "host_regex": [],
+      "host_contains": []
+    },
+    {
+      "id": "mercor",
+      "name": "Mercor",
+      "host_suffixes": [
+        "mercor.com",
+        "mercor.io",
+        "work.mercor.com"
+      ],
+      "host_regex": [],
+      "host_contains": []
+    }
+  ]
+}

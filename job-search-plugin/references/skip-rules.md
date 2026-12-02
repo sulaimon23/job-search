@@ -1,0 +1,26 @@
+# Skip rules (explanatory)
+
+The deterministic authority is `JS rules evaluate` (see `docs/BUILD-SPEC.md` section 4). Evaluation order: platform, access, geography, compensation, technical fit, form. The first failing check decides; all check results are returned.
+
+## Rules
+
+1. Excluded platforms: Workday hosts, Proxify, micro1, Mercor. Checked on every URL in a redirect chain before visiting. Skipped without visiting.
+2. Access: CAPTCHA/MFA/verification, account creation, login not already held, inaccessible site, closed vacancy: skip.
+3. Geography (the candidate's `location.country_iso2`, `location.region` and `timezone` from the profile): eligible only when the candidate's country or region is explicitly accepted, the role is explicitly worldwide, EMEA with the candidate's country explicitly included, or hybrid/onsite with relocation or visa sponsorship. Plain "Remote" is never sufficient. Residence-restricted, existing-work-authorization or roles excluding the candidate's country are skipped.
+4. Compensation: floor = the profile's `minimum_compensation` (per month, gross), using the lower bound of a range. Equity, bonus and commission do not count. "Up to X", missing figures or unverifiable FX are skipped as unverified. Conversion factors: hour x 173.33, day x 21.67, week x 52/12, year / 12.
+5. Technical fit below 0.5 is skipped.
+6. Forms: required unknown fields or legal declarations are skipped. Optional unknown fields stay blank. EEO/self-ID questions are answered only with an explicit decline option. A required cover-letter file is unknown unless optional.
+
+## Skip codes (closed set)
+
+SKIPPED_EXCLUDED_PLATFORM, SKIPPED_LOGIN_REQUIRED, SKIPPED_ACCOUNT_CREATION_REQUIRED, SKIPPED_CAPTCHA_OR_VERIFICATION, SKIPPED_SITE_INACCESSIBLE, SKIPPED_VACANCY_CLOSED, SKIPPED_EMPLOYER_UNVERIFIED, SKIPPED_UNKNOWN_MANDATORY_FIELD, SKIPPED_UNKNOWN_LEGAL_DECLARATION, SKIPPED_GEO_RESTRICTED, SKIPPED_GEO_UNVERIFIED, SKIPPED_WORK_AUTH_REQUIRED, SKIPPED_BELOW_MIN_COMPENSATION, SKIPPED_COMPENSATION_UNVERIFIED, SKIPPED_TECHNICAL_MISMATCH, SKIPPED_CV_UNAVAILABLE, SKIPPED_DUPLICATE_APPLICATION, SKIPPED_DUPLICATE_OUTREACH, SKIPPED_DO_NOT_CONTACT, SKIPPED_NO_VERIFIED_EMAIL, SKIPPED_NO_CONTACT_FOUND, SKIPPED_EMAIL_QUOTA_REACHED, SKIPPED_GMAIL_UNAVAILABLE, SKIPPED_ATTACHMENT_FAILED, SKIPPED_BROWSER_UNAVAILABLE, SKIPPED_MODE_FORBIDDEN.
+
+A skip is recorded with `skip record` and the run continues. A skip is not a failure.
+
+## Outreach rules
+
+Never guess pattern-based email addresses; require a verified or officially published address. Duplicate checks: same recipient, same LinkedIn contact, same job, same employer within 30 days, and the do-not-contact list. Maximum 10 emails per day in the profile timezone including follow-ups.
+
+## Transient skips
+
+SKIPPED_EMAIL_QUOTA_REACHED, SKIPPED_GMAIL_UNAVAILABLE, SKIPPED_BROWSER_UNAVAILABLE, SKIPPED_ATTACHMENT_FAILED and SKIPPED_CV_UNAVAILABLE are transient: they are logged but leave the opportunity retryable on a later run. `skip record` always carries a `phase` (discovery, qualification, application, signal, outreach, followup). On quota the agent simply stops sending.

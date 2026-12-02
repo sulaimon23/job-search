@@ -1,0 +1,1192 @@
+"""Business operations: sources, coverage, opportunities, applications, outreach, follow-ups, DNC, skips, locks, checkpoints."""
+import datetime
+import json
+import math
+import os
+
+from . import db
+from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
+from .paths import UsageError
+from .rules import SKIP_CODES
+
+QUOTA_LIMIT = 10
+FOLLOWUP_DAYS = 7
+EMPLOYER_WINDOW_DAYS = 30
+OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED"]
+APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED"]
+OUT_STATUS = ["", "PENDING", "SENT", "SKIPPED", "FAILED", "REPLIED"]
+SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked"]
+COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
+FORBIDDEN = {
+    "job-board": {"send_email", "followup_email"},
+    "emails": {"formal_application"},
+    "run": set(),
+}
+VERIFIED_STATUSES = ("verified", "valid", "deliverable", "published_official")
+DUP_CODES = ("SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH")
+
+
+def mode_forbids(mode, action):
+    return bool(mode) and action in FORBIDDEN.get(mode, set())
+
+
+def forbidden_result(mode, action):
+    return {"recorded": False, "decision": "skip", "code": "SKIPPED_MODE_FORBIDDEN", "mode": mode, "action": action,
+            "reason": "action %r is forbidden in mode %r" % (action, mode)}
+
+
+def _s(v):
+    return "" if v is None else str(v).strip()
+
+
+def _event(conn, run_id, typ, ref, detail=""):
+    conn.execute("INSERT OR IGNORE INTO events(run_id,type,ref,detail,at) VALUES(?,?,?,?,?)",
+                 (run_id or "", typ, ref, detail, db.now_iso()))
+
+
+# ------------------------------------------------------------------ runs
+def open_run(conn, mode):
+    run_id = "R-%s-%s" % (datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S"), os.urandom(2).hex())
+    with db.tx(conn):
+        conn.execute("INSERT INTO runs(run_id,mode,started_at,status) VALUES(?,?,?,'running')", (run_id, mode, db.now_iso()))
+    return run_id
+
+
+def finish_run(conn, run_id, status="completed"):
+    with db.tx(conn):
+        cur = conn.execute("UPDATE runs SET finished_at=?, status=? WHERE run_id=?", (db.now_iso(), status, run_id))
+    return {"run_id": run_id, "status": status, "updated": cur.rowcount > 0}
+
+
+# ------------------------------------------------------------------ sources
+def _src(row):
+    d = db.rd(row)
+    d["urls"] = db.jload(d.pop("urls_json"), [])
+    d["search_terms"] = db.jload(d.pop("search_terms_json"), [])
+    d["actions"] = db.jload(d.pop("actions_json"), [])
+    d["extra"] = db.jload(d.pop("extra_json"), {})
+    return d
+
+
+def source_next(conn, kind, default_terms=None, include_blocked=False):
+    statuses = ["in_progress", "pending"] + (["blocked"] if include_blocked else [])
+    for st in statuses:
+        row = conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id LIMIT 1", (kind, st)).fetchone()
+        if row:
+            s = _src(row)
+            remaining = conn.execute("SELECT count(*) FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,)).fetchone()[0]
+            terms = s["search_terms"] or list(default_terms or [])
+            return {"found": True, "source": s, "last_page": s["last_page"], "resumed": st == "in_progress", "search_terms": terms,
+                    "country_scope": s["country"] or s["region"], "remaining": remaining}
+    return {"found": False, "kind": kind, "source": None, "remaining": 0}
+
+
+def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
+    if status not in SOURCE_STATUS:
+        raise UsageError("invalid source status %r" % status)
+    now = db.now_iso()
+    with db.tx(conn):
+        row = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+        if not row:
+            return {"updated": False, "error": "unknown source id %r" % sid}
+        lp = row["last_page"] if last_page is None else int(last_page)
+        conn.execute("UPDATE sources SET status=?, last_page=?, note=COALESCE(?,note), last_run_id=COALESCE(?,last_run_id), updated_at=? WHERE id=?",
+                     (status, lp, note, run_id, now, sid))
+        conn.execute("INSERT INTO source_events(source_id,run_id,status,last_page,note,at) VALUES(?,?,?,?,?,?)",
+                     (sid, run_id or "", status, lp, note, now))
+    return {"updated": True, "id": sid, "status": status, "last_page": lp}
+
+
+def source_get(conn, sid):
+    row = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+    if not row:
+        return {"found": False, "id": sid}
+    d = _src(row)
+    d["events"] = db.rds(conn.execute("SELECT run_id, status, last_page, note, at FROM source_events WHERE source_id=? ORDER BY id DESC LIMIT 20", (sid,)))
+    return {"found": True, "source": d}
+
+
+def source_list(conn, kind=None, status=None):
+    q, a = "SELECT * FROM sources WHERE 1=1", []
+    if kind:
+        q += " AND kind=?"
+        a.append(kind)
+    if status:
+        q += " AND status=?"
+        a.append(status)
+    rows = [_src(r) for r in conn.execute(q + " ORDER BY seq, id", a).fetchall()]
+    by = {}
+    for r in rows:
+        by[r["status"]] = by.get(r["status"], 0) + 1
+    return {"count": len(rows), "by_status": by,
+            "sources": [{k: r[k] for k in ("id", "name", "kind", "region", "country", "status", "last_page", "updated_at", "urls")} for r in rows]}
+
+
+# ------------------------------------------------------------------ coverage
+def _scope_for(conn, source_id, explicit):
+    if explicit:
+        return explicit
+    row = conn.execute("SELECT kind, region, id, name FROM sources WHERE id=?", (source_id or "",)).fetchone()
+    if row:
+        if row["kind"] == "outreach_google" or "google" in (row["id"] or "").lower():
+            return "google"
+        if (row["region"] or "").lower() == "global":
+            return "global_remote"
+    return "country"
+
+
+def coverage_record(conn, country, source_id, query, results, qualifying=0, run_id=None, scope=None):
+    iso = _s(country).upper()
+    if not iso:
+        raise UsageError("country required")
+    with db.tx(conn):
+        sc = _scope_for(conn, source_id, scope)
+        conn.execute("INSERT INTO coverage(country,source_id,query,results,qualifying,scope,run_id,at) VALUES(?,?,?,?,?,?,?,?)",
+                     (iso, source_id, query, int(results or 0), int(qualifying or 0), sc, run_id or "", db.now_iso()))
+    return {"recorded": True, "country": iso, "scope": sc, "status": _country_status(conn, iso)["status"]}
+
+
+def _country_status(conn, iso):
+    row = conn.execute("SELECT status_override FROM countries WHERE iso2=?", (iso,)).fetchone()
+    agg = conn.execute(
+        """SELECT count(*) n, COALESCE(sum(qualifying),0) q,
+                  COALESCE(sum(CASE WHEN scope='global_remote' THEN 1 ELSE 0 END),0) g,
+                  COALESCE(sum(CASE WHEN scope IN ('country','google') THEN 1 ELSE 0 END),0) c,
+                  max(at) last_at FROM coverage WHERE country=?""", (iso,)).fetchone()
+    if agg["g"] >= 1 and agg["c"] >= 1:
+        derived = "searched"
+    elif agg["n"] >= 1:
+        derived = "in_progress"
+    else:
+        derived = "not_started"
+    ov = row["status_override"] if row else None
+    return {"iso2": iso, "status": ov or derived, "derived_status": derived, "override": ov, "searches": agg["n"],
+            "global_remote_searches": agg["g"], "country_specific_searches": agg["c"], "qualifying": agg["q"], "last_searched": agg["last_at"]}
+
+
+def coverage_status(conn, region=None, country=None):
+    rows = conn.execute("SELECT iso2, name, region, subregion FROM countries ORDER BY iso2").fetchall()
+    known = {r["iso2"] for r in rows}
+    items = []
+    for r in rows:
+        if region and (r["region"] or "").lower() != region.lower():
+            continue
+        if country and r["iso2"] != country.upper():
+            continue
+        d = _country_status(conn, r["iso2"])
+        d.update({"name": r["name"], "region": r["region"], "subregion": r["subregion"]})
+        items.append(d)
+    if not region:
+        for r in conn.execute("SELECT DISTINCT country FROM coverage").fetchall():
+            if r["country"] not in known and (not country or r["country"] == country.upper()):
+                d = _country_status(conn, r["country"])
+                d.update({"name": None, "region": None, "subregion": None})
+                items.append(d)
+    summary = {}
+    for d in items:
+        summary[d["status"]] = summary.get(d["status"], 0) + 1
+    return {"count": len(items), "summary": summary, "countries": items}
+
+
+def coverage_mark(conn, country, status):
+    if status not in COVERAGE_MARKS:
+        raise UsageError("invalid coverage status %r" % status)
+    iso = country.upper()
+    with db.tx(conn):
+        row = conn.execute("SELECT iso2 FROM countries WHERE iso2=?", (iso,)).fetchone()
+        if not row:
+            return {"updated": False, "error": "unknown country %s" % iso}
+        conn.execute("UPDATE countries SET status_override=?, updated_at=? WHERE iso2=?",
+                     (None if status == "auto" else status, db.now_iso(), iso))
+    return {"updated": True, "country": iso, "status": _country_status(conn, iso)["status"]}
+
+
+# ------------------------------------------------------------------ opportunities
+OPP_TEXT_FIELDS = ["employer", "title", "ats_req_id", "country", "region", "location", "job_url", "original_employer_url",
+                   "application_url", "source_id", "source_platform", "salary", "currency", "salary_qualification", "work_mode",
+                   "nigeria_eligibility", "visa_sponsorship", "technical_fit", "cv_selected", "last_verified", "notes",
+                   "description", "posted_at", "source_url", "source_post_url", "post_author_name", "post_author_title", "post_author_linkedin",
+                   "origin", "salary_text", "geo_facts", "comp_facts"]
+OPP_JSON_FIELDS = ("geo_facts", "comp_facts")
+OPP_ALIASES = {"apply_url": "application_url", "canonical_url": "job_url", "location_text": "location"}
+OPP_META_KEYS = {"run_id", "status", "application_status", "outreach_status", "gross_monthly_usd", "post_author", "mode"}
+OPP_SETTABLE = {"status", "application_status", "outreach_status", "cv_selected", "notes", "nigeria_eligibility", "technical_fit",
+                "last_verified", "duplicate_status", "salary_qualification", "gross_monthly_usd", "salary", "currency", "work_mode",
+                "visa_sponsorship", "country", "region", "location", "source_platform", "application_url", "original_employer_url",
+                "geo_facts", "comp_facts", "description", "posted_at", "source_url", "source_post_url", "post_author_name", "post_author_title",
+                "post_author_linkedin", "origin", "salary_text"}
+ORIGINS = ("board", "signal")
+DESCRIPTION_MAX = 20000
+STATUS_ALIASES = {"DISCOVERED": "NEW"}
+
+
+def norm_opp_status(v):
+    s = _s(v).upper()
+    return STATUS_ALIASES.get(s, s)
+
+
+def _json_text(field, v):
+    """geo_facts / comp_facts: accept an object/array or a JSON string; store compact JSON."""
+    if v is None or v == "":
+        return ""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            raise UsageError("%s must be valid JSON" % field)
+    return db.jdump(v)
+
+
+def _finite_or_none(field, v):
+    if v is None or v == "":
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise UsageError("%s must be a number" % field)
+    if isinstance(v, bool) or not math.isfinite(f):
+        raise UsageError("%s must be a finite number" % field)
+    return f
+
+
+def _normalise_opp_input(p):
+    """Apply aliases, flatten post_author, coerce types. Returns (clean dict, ignored_keys, truncated)."""
+    p = dict(p or {})
+    ignored = []
+    out = {}
+    for k in list(p):
+        if k in OPP_ALIASES:
+            target = OPP_ALIASES[k]
+            if not _s(p.get(target)):
+                p[target] = p[k]
+        elif k not in OPP_TEXT_FIELDS and k not in OPP_META_KEYS:
+            ignored.append(k)
+    pa = p.get("post_author")
+    if isinstance(pa, dict):
+        for src, dst in (("name", "post_author_name"), ("title", "post_author_title"), ("position", "post_author_title"),
+                         ("linkedin", "post_author_linkedin"), ("linkedin_url", "post_author_linkedin")):
+            if _s(pa.get(src)) and not _s(p.get(dst)):
+                p[dst] = pa[src]
+    elif pa not in (None, ""):
+        ignored.append("post_author")
+    truncated = []
+    for f in OPP_TEXT_FIELDS:
+        v = p.get(f)
+        if f in OPP_JSON_FIELDS:
+            out[f] = _json_text(f, v)
+        elif f == "technical_fit" and v is not None and not isinstance(v, str):
+            out[f] = str(v)
+        else:
+            out[f] = _s(v)
+    if len(out["description"]) > DESCRIPTION_MAX:
+        out["description"] = out["description"][:DESCRIPTION_MAX]
+        truncated.append("description")
+    if out["origin"]:
+        out["origin"] = out["origin"].lower()
+        if out["origin"] not in ORIGINS:
+            raise UsageError("origin must be board|signal")
+    out["gross_monthly_usd"] = _finite_or_none("gross_monthly_usd", p.get("gross_monthly_usd"))
+    out["run_id"] = _s(p.get("run_id"))
+    out["status"] = norm_opp_status(p.get("status"))
+    out["application_status"] = _s(p.get("application_status")).upper()
+    out["outreach_status"] = _s(p.get("outreach_status")).upper()
+    return out, ignored, truncated
+
+
+def _ats_identity(p):
+    keys = []
+    for f in ("job_url", "application_url", "original_employer_url"):
+        for k in ats_keys(p.get(f)):
+            if k not in keys:
+                keys.append(k)
+    return keys
+
+
+def _opp_keys(p):
+    keys = []
+    for u in (p.get("job_url"), p.get("application_url")):
+        c = canonical_url(u)
+        if c and "url:" + c not in keys:
+            keys.append("url:" + c)
+    for k in _ats_identity(p):
+        keys.append("ats:" + k)
+    en, tn = norm_employer(p.get("employer")), norm_title(p.get("title"))
+    if en and _s(p.get("ats_req_id")):
+        keys.append("req:%s|%s" % (en, _s(p["ats_req_id"]).lower()))
+    if en and tn:
+        keys.append("et:%s|%s" % (en, tn))
+    return keys
+
+
+def _row_identity(conn, jid):
+    row = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+    if not row:
+        return None
+    d = db.rd(row)
+    ats = set(_ats_identity(d)) | {k[4:] for (k,) in conn.execute("SELECT key FROM opp_keys WHERE job_id=? AND key LIKE 'ats:%'", (jid,)).fetchall()}
+    return {"row": d, "req": _s(d.get("ats_req_id")).lower(), "ats": ats}
+
+
+def _et_conflict(conn, jid, p):
+    """True when an employer+title match must not be trusted: both sides carry different requisition ids or disjoint ATS identities."""
+    ident = _row_identity(conn, jid)
+    if not ident:
+        return False
+    req = _s(p.get("ats_req_id")).lower()
+    if req and ident["req"] and req != ident["req"]:
+        return True
+    mine = set(_ats_identity(p))
+    if mine and ident["ats"] and not (mine & ident["ats"]):
+        return True
+    return False
+
+
+def _match_opp(conn, p, keys):
+    """[(job_id, [matched keys])] in key order, dropping untrustworthy employer+title matches."""
+    found = {}
+    order = []
+    for k in keys:
+        r = conn.execute("SELECT job_id FROM opp_keys WHERE key=?", (k,)).fetchone()
+        if not r:
+            continue
+        jid = r["job_id"]
+        if k.startswith("et:") and _et_conflict(conn, jid, p):
+            continue
+        if jid not in found:
+            found[jid] = []
+            order.append(jid)
+        found[jid].append(k)
+    return [(j, found[j]) for j in order]
+
+
+def opp_upsert(conn, raw):
+    p, ignored, truncated = _normalise_opp_input(raw)
+    keys = _opp_keys(p)
+    if not keys:
+        raise UsageError("opp upsert needs job_url/application_url or employer+title")
+    canon = canonical_url(p.get("job_url")) or canonical_url(p.get("application_url"))
+    en, tn = norm_employer(p.get("employer")), norm_title(p.get("title"))
+    now = db.now_iso()
+    run_id = p["run_id"]
+    extra = {"ignored_keys": ignored}
+    if truncated:
+        extra["truncated"] = truncated
+    with db.tx(conn):
+        matched = _match_opp(conn, p, keys)
+        if matched:
+            jid = matched[0][0]
+            mkeys = [k for _j, ks in matched for k in ks]
+            cur = db.rd(conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone())
+            sets, args, filled = [], [], []
+            for f in OPP_TEXT_FIELDS:
+                v = p.get(f)
+                if not v:
+                    continue
+                old = _s(cur.get(f))
+                if f == "notes":
+                    if not old:
+                        sets.append("notes=?")
+                        args.append(v)
+                        filled.append(f)
+                    elif v not in old.split("\n---\n"):
+                        sets.append("notes=?")
+                        args.append(old + "\n---\n" + v)
+                        filled.append(f)
+                elif not old:
+                    sets.append("%s=?" % f)
+                    args.append(v)
+                    filled.append(f)
+            if p["gross_monthly_usd"] is not None and cur.get("gross_monthly_usd") is None:
+                sets.append("gross_monthly_usd=?")
+                args.append(p["gross_monthly_usd"])
+                filled.append("gross_monthly_usd")
+            if "employer" in filled:
+                sets.append("employer_norm=?")
+                args.append(en)
+            if "title" in filled:
+                sets.append("title_norm=?")
+                args.append(tn)
+            if not _s(cur.get("canonical_url")) and canon:
+                sets.append("canonical_url=?")
+                args.append(canon)
+            sets += ["duplicate_status=?", "updated_at=?"]
+            args += ["DUPLICATE_MERGED", now]
+            conn.execute("UPDATE opportunities SET %s WHERE job_id=?" % ", ".join(sets), args + [jid])
+            for k in keys:
+                conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
+            _event(conn, run_id, "duplicate_prevented", "opportunity:" + jid, "merged on %s" % ",".join(mkeys))
+            out = {"job_id": jid, "created": False, "merged_into": jid, "duplicate_keys": mkeys, "canonical_url": canon, "filled": filled}
+            if len(matched) > 1:
+                out["also_matched"] = [j for j, _k in matched[1:]]
+            out.update(extra)
+            return out
+        jid = job_id_for(canon or ("et:%s|%s" % (en, tn)))
+        if conn.execute("SELECT 1 FROM opportunities WHERE job_id=?", (jid,)).fetchone():
+            jid = job_id_for("%s|%s" % (canon or ("et:%s|%s" % (en, tn)), "|".join(keys)))
+        status = p["status"] or "NEW"
+        if status not in OPP_STATUS:
+            raise UsageError("invalid opportunity status %r" % status)
+        if p["application_status"] not in APP_STATUS:
+            raise UsageError("invalid application_status %r" % p["application_status"])
+        if p["outreach_status"] not in OUT_STATUS:
+            raise UsageError("invalid outreach_status %r" % p["outreach_status"])
+        vals = {f: p.get(f) or "" for f in OPP_TEXT_FIELDS}
+        vals["origin"] = vals["origin"] or "board"
+        cols = ["job_id", "canonical_url", "employer_norm", "title_norm", "gross_monthly_usd", "duplicate_status", "status", "application_status",
+                "outreach_status", "created_run_id", "qualified_run_id", "qualified_at", "created_at", "updated_at"] + OPP_TEXT_FIELDS
+        row = [jid, canon, en, tn, p["gross_monthly_usd"], "UNIQUE", status, p["application_status"], p["outreach_status"], run_id,
+               run_id if status == "QUALIFIED" else None, now if status == "QUALIFIED" else None, now, now] + [vals[f] for f in OPP_TEXT_FIELDS]
+        conn.execute("INSERT INTO opportunities(%s) VALUES(%s)" % (",".join(cols), ",".join("?" * len(cols))), row)
+        for k in keys:
+            conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
+    out = {"job_id": jid, "created": True, "merged_into": None, "duplicate_keys": [], "canonical_url": canon}
+    out.update(extra)
+    return out
+
+
+def backfill_keys(conn):
+    """Schema upgrade: add ATS identity keys and location-stripped title keys for rows written by an older version."""
+    rows = conn.execute("SELECT * FROM opportunities").fetchall()
+    for r in rows:
+        d = db.rd(r)
+        tn = norm_title(d.get("title"))
+        if tn and tn != d.get("title_norm"):
+            conn.execute("UPDATE opportunities SET title_norm=? WHERE job_id=?", (tn, d["job_id"]))
+        for k in _opp_keys(d):
+            conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, d["job_id"]))
+    return len(rows)
+
+
+def _opp_out(d):
+    if d is None:
+        return None
+    for f in OPP_JSON_FIELDS:
+        d[f] = db.jload(d.get(f), None) if d.get(f) else None
+    return d
+
+
+def opp_get(conn, job_id):
+    row = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (job_id,)).fetchone()
+    if not row:
+        return {"found": False, "job_id": job_id}
+    outreach = db.rds(conn.execute("SELECT * FROM outreach WHERE job_id=? ORDER BY outreach_id", (job_id,)))
+    for o in outreach:
+        o["violations"] = db.jload(o.get("violations"), [])
+    return {"found": True, "opportunity": _opp_out(db.rd(row)),
+            "applications": db.rds(conn.execute("SELECT * FROM applications WHERE job_id=? ORDER BY id", (job_id,))),
+            "outreach": outreach,
+            "contacts": db.rds(conn.execute("SELECT * FROM contacts WHERE job_id=? ORDER BY created_at, contact_id", (job_id,))),
+            "keys": [r["key"] for r in conn.execute("SELECT key FROM opp_keys WHERE job_id=? ORDER BY key", (job_id,))]}
+
+
+def _check_enum(name, v, allowed):
+    if v not in allowed:
+        raise UsageError("invalid %s %r (allowed: %s)" % (name, v, ", ".join(repr(x) for x in allowed)))
+
+
+def opp_list(conn, status=None, application_status=None, outreach_status=None, limit=100, origin=None):
+    q, a = "SELECT * FROM opportunities WHERE 1=1", []
+    if status is not None:
+        status = norm_opp_status(status)
+        _check_enum("status", status, OPP_STATUS)
+    if application_status is not None:
+        _check_enum("application_status", application_status, APP_STATUS)
+    if outreach_status is not None:
+        _check_enum("outreach_status", outreach_status, OUT_STATUS)
+    if origin is not None:
+        _check_enum("origin", origin, ORIGINS)
+    for col, v in (("status", status), ("application_status", application_status), ("outreach_status", outreach_status), ("origin", origin)):
+        if v is not None:
+            q += " AND %s=?" % col
+            a.append(v)
+    q += " ORDER BY created_at, job_id LIMIT ?"
+    a.append(int(limit))
+    rows = [_opp_out(r) for r in db.rds(conn.execute(q, a))]
+    return {"count": len(rows), "opportunities": rows}
+
+
+def opp_set(conn, job_id, fields, run_id=None):
+    sets, args = [], []
+    clean = {}
+    for k, v in fields.items():
+        if k not in OPP_SETTABLE:
+            raise UsageError("field %r cannot be set" % k)
+        if k == "status":
+            v = norm_opp_status(v)
+            _check_enum("status", v, OPP_STATUS)
+        elif k == "application_status":
+            _check_enum("application_status", v, APP_STATUS)
+        elif k == "outreach_status":
+            _check_enum("outreach_status", v, OUT_STATUS)
+        elif k == "origin":
+            v = _s(v).lower()
+            _check_enum("origin", v, ORIGINS)
+        elif k in OPP_JSON_FIELDS:
+            v = _json_text(k, v)
+        elif k == "gross_monthly_usd":
+            v = _finite_or_none(k, v)
+        elif k == "description":
+            v = _s(v)[:DESCRIPTION_MAX]
+        elif v is not None and not isinstance(v, str):
+            v = str(v)
+        clean[k] = v
+        sets.append("%s=?" % k)
+        args.append(v)
+    if not sets:
+        raise UsageError("nothing to set")
+    now = db.now_iso()
+    if clean.get("status") == "QUALIFIED":
+        sets += ["qualified_at=?", "qualified_run_id=?"]
+        args += [now, run_id or ""]
+    sets.append("updated_at=?")
+    args.append(now)
+    with db.tx(conn):
+        cur = conn.execute("UPDATE opportunities SET %s WHERE job_id=?" % ", ".join(sets), args + [job_id])
+    return {"updated": cur.rowcount > 0, "job_id": job_id, "fields": sorted(clean)}
+
+
+def opp_outreach_candidates(conn, limit=50):
+    rows = conn.execute(
+        """SELECT * FROM opportunities
+           WHERE (status IN ('QUALIFIED','APPLIED') OR (status='NEW' AND origin='signal'))
+             AND COALESCE(outreach_status,'') IN ('','PENDING')
+           ORDER BY CASE WHEN COALESCE(origin,'board')='signal' THEN 1 ELSE 0 END, created_at, job_id""").fetchall()
+    out = []
+    for r in rows:
+        d = _opp_out(db.rd(r))
+        if _dnc_hits(conn, employer=d["employer"], domain=None, email=None, extra_domains=[x for x in [_host(d.get("original_employer_url"))] if x]):
+            continue
+        out.append(d)
+        if len(out) >= int(limit):
+            break
+    return {"count": len(out), "candidates": out}
+
+
+def _host(url):
+    from .canon import host_of
+    h = host_of(url) if url else ""
+    return h[4:] if h.startswith("www.") else h
+
+
+# ------------------------------------------------------------------ DNC
+def dnc_add(conn, p):
+    n = 0
+    now = db.now_iso()
+    added = []
+    with db.tx(conn):
+        for kind, val in (("email", norm_email(p.get("email"))), ("domain", _s(p.get("domain")).lower().lstrip("@")),
+                          ("employer", norm_employer(p.get("employer")))):
+            if val:
+                conn.execute("INSERT INTO dnc(kind,value,reason,added_at) VALUES(?,?,?,?) ON CONFLICT(kind,value) DO UPDATE SET reason=excluded.reason",
+                             (kind, val, p.get("reason"), now))
+                added.append({"kind": kind, "value": val})
+                n += 1
+    if not n:
+        raise UsageError("dnc add needs email, domain or employer")
+    return {"added": added}
+
+
+def _dnc_hits(conn, employer=None, domain=None, email=None, extra_domains=None):
+    hits = []
+    e = norm_email(email)
+    doms = [d for d in [(domain or "").lower().lstrip("@"), email_domain(e)] + list(extra_domains or []) if d]
+    if e and conn.execute("SELECT 1 FROM dnc WHERE kind='email' AND value=?", (e,)).fetchone():
+        hits.append({"type": "dnc_email", "value": e})
+    for d in doms:
+        parts = d.split(".")
+        for i in range(len(parts) - 1):
+            cand = ".".join(parts[i:])
+            if conn.execute("SELECT 1 FROM dnc WHERE kind='domain' AND value=?", (cand,)).fetchone():
+                hits.append({"type": "dnc_domain", "value": cand})
+                break
+    en = norm_employer(employer)
+    if en and conn.execute("SELECT 1 FROM dnc WHERE kind='employer' AND value=?", (en,)).fetchone():
+        hits.append({"type": "dnc_employer", "value": en})
+    return hits
+
+
+def dnc_check(conn, p):
+    hits = _dnc_hits(conn, employer=p.get("employer"), domain=p.get("domain"), email=p.get("email"))
+    return {"dnc": bool(hits), "code": "SKIPPED_DO_NOT_CONTACT" if hits else None, "matches": hits}
+
+
+# ------------------------------------------------------------------ dedupe
+KEY_REASON = {"url": "same_url", "ats": "same_ats_identity", "req": "same_ats_req", "et": "same_employer_title"}
+
+
+def dedupe_application(conn, p):
+    matches = []
+    seen = set()
+    probe = {"job_url": p.get("canonical_url") or p.get("job_url"), "application_url": p.get("application_url"),
+             "original_employer_url": p.get("original_employer_url"), "employer": p.get("employer"), "title": p.get("title"),
+             "ats_req_id": p.get("ats_req_id")}
+    cands = []
+    if p.get("job_id"):
+        cands.append((p["job_id"], "same_job_id"))
+    for jid, ks in _match_opp(conn, probe, _opp_keys(probe)):
+        for k in ks:
+            cands.append((jid, KEY_REASON[k.split(":", 1)[0]]))
+    for jid, why in cands:
+        for a in conn.execute("SELECT id, submitted_at, created_at FROM applications WHERE job_id=? AND result='SUBMITTED'", (jid,)).fetchall():
+            if (jid, a["id"]) not in seen:
+                seen.add((jid, a["id"]))
+                matches.append({"job_id": jid, "application_id": a["id"], "submitted_at": a["submitted_at"] or a["created_at"], "reason": why})
+    return {"duplicate": bool(matches), "code": "SKIPPED_DUPLICATE_APPLICATION" if matches else None, "matches": matches}
+
+
+def _sent_day_count(conn, day):
+    a = conn.execute("SELECT count(*) FROM outreach WHERE status='SENT' AND sent_day=?", (day,)).fetchone()[0]
+    b = conn.execute("SELECT count(*) FROM followups WHERE status='SENT' AND sent_day=?", (day,)).fetchone()[0]
+    return a + b
+
+
+def dedupe_outreach(conn, p, now=None, override_reason=None, log_override=True):
+    email = norm_email(p.get("email"))
+    li = canonical_linkedin(p.get("linkedin_url"))
+    matches = []
+    dnc = _dnc_hits(conn, employer=p.get("employer"), email=email, domain=p.get("domain"))
+    for h in dnc:
+        matches.append(dict(h, reason="do_not_contact"))
+    if email:
+        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND email=?", (email,)):
+            matches.append({"type": "email_already_emailed", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]})
+    if li:
+        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND linkedin_url=?", (li,)):
+            matches.append({"type": "linkedin_already_contacted", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]})
+    if p.get("job_id"):
+        for r in conn.execute("SELECT outreach_id, sent_at FROM outreach WHERE status='SENT' AND job_id=?", (p["job_id"],)):
+            matches.append({"type": "job_already_has_outreach", "outreach_id": r["outreach_id"], "sent_at": r["sent_at"]})
+    en = norm_employer(p.get("employer"))
+    reason = _s(override_reason) or _s(p.get("override_reason"))
+    overridden = []
+    if en:
+        nowdt = _dt(now, "now")
+        cutoff = db.iso(nowdt - datetime.timedelta(days=EMPLOYER_WINDOW_DAYS))
+        for r in conn.execute("SELECT outreach_id, job_id, sent_at FROM outreach WHERE status='SENT' AND employer_norm=? AND sent_at>=? AND sent_at<=?",
+                              (en, cutoff, db.iso(nowdt + datetime.timedelta(days=EMPLOYER_WINDOW_DAYS)))):
+            m = {"type": "employer_contacted_within_30_days", "outreach_id": r["outreach_id"], "job_id": r["job_id"], "sent_at": r["sent_at"]}
+            (overridden if reason else matches).append(m)
+    if overridden and log_override:
+        with db.tx(conn):
+            _event(conn, p.get("run_id"), "employer_window_override", "outreach:%s|%s|%s" % (p.get("job_id") or "", email, en), reason)
+    code = None
+    if dnc:
+        code = "SKIPPED_DO_NOT_CONTACT"
+    elif matches:
+        code = "SKIPPED_DUPLICATE_OUTREACH"
+    out = {"duplicate": bool(matches), "dnc": bool(dnc), "code": code, "matches": matches}
+    if overridden:
+        out.update({"override_reason": reason, "overridden": overridden})
+    return out
+
+
+# ------------------------------------------------------------------ applications
+def app_record(conn, p):
+    jid = _s(p.get("job_id"))
+    result = _s(p.get("result")).upper()
+    if not jid or result not in ("SUBMITTED", "FAILED", "SKIPPED"):
+        raise UsageError("app record needs job_id and result SUBMITTED|FAILED|SKIPPED")
+    run_id = p.get("run_id")
+    now = db.now_iso()
+    with db.tx(conn):
+        opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+        if not opp:
+            return {"recorded": False, "code": "UNKNOWN_JOB", "reason": "job_id %s not in opportunities" % jid}
+        if result == "SUBMITTED":
+            if not _s(p.get("confirmation_evidence")):
+                return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SUBMITTED requires non-empty confirmation_evidence"}
+            d = dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": _s(p.get("application_url")) or opp["application_url"],
+                                          "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
+                                          "ats_req_id": opp["ats_req_id"]})
+            if d["duplicate"]:
+                _event(conn, run_id, "duplicate_prevented", "application:" + jid, "SUBMITTED rejected: " + ",".join(sorted({m["reason"] for m in d["matches"]})))
+                first = d["matches"][0]
+                return {"recorded": False, "code": "SKIPPED_DUPLICATE_APPLICATION", "existing_application_id": first["application_id"],
+                        "existing_job_id": first["job_id"], "matches": d["matches"],
+                        "reason": "vacancy already has a SUBMITTED application (job %s)" % first["job_id"]}
+        cur = conn.execute(
+            """INSERT INTO applications(job_id,application_url,cv_filename,result,code,confirmation_evidence,ats_reference,reason,run_id,submitted_at,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (jid, p.get("application_url") or opp["application_url"], p.get("cv_filename"), result, p.get("code"), p.get("confirmation_evidence"),
+             p.get("ats_reference"), p.get("reason"), run_id or "", now if result == "SUBMITTED" else None, now))
+        if result == "SUBMITTED":
+            conn.execute("UPDATE opportunities SET status='APPLIED', application_status='SUBMITTED', cv_selected=COALESCE(NULLIF(?,''),cv_selected), updated_at=? WHERE job_id=?",
+                         (_s(p.get("cv_filename")), now, jid))
+        elif result == "FAILED":
+            conn.execute("UPDATE opportunities SET application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'FAILED' END, "
+                         "status=CASE WHEN status='APPLYING' THEN 'QUALIFIED' ELSE status END, updated_at=? WHERE job_id=?", (now, jid))
+        else:
+            conn.execute("UPDATE opportunities SET application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'SKIPPED' END, "
+                         "status=CASE WHEN status='APPLIED' THEN status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+    return {"recorded": True, "application_id": cur.lastrowid, "job_id": jid, "result": result}
+
+
+# ------------------------------------------------------------------ contacts
+def _contact_key(email, linkedin):
+    e = norm_email(email)
+    return e if e else canonical_linkedin(linkedin)
+
+
+def _norm_person(name):
+    import re
+    import unicodedata
+    s = "".join(c for c in unicodedata.normalize("NFKD", str(name or "")) if not unicodedata.combining(c)).lower()
+    return " ".join(re.findall(r"[a-z0-9]+", s))
+
+
+def _contact_merge_candidate(conn, flds):
+    """Row of the same job and person (same LinkedIn, or same name when neither has LinkedIn) that can take this data without
+    overwriting a different email. Returns None when job_id is missing or nothing matches."""
+    jid = flds["job_id"]
+    if not jid:
+        return None
+    for r in conn.execute("SELECT * FROM contacts WHERE job_id=? ORDER BY created_at, contact_id", (jid,)).fetchall():
+        old_email = norm_email(r["email"])
+        if old_email and old_email != flds["email"]:
+            continue
+        li, rli = flds["linkedin_url"], canonical_linkedin(r["linkedin_url"])
+        if li or rli:
+            same = bool(li) and li == rli
+        else:
+            same = bool(_norm_person(flds["name"])) and _norm_person(flds["name"]) == _norm_person(r["name"])
+        if same:
+            return r
+    return None
+
+
+def contact_upsert(conn, p):
+    key = _contact_key(p.get("email"), p.get("linkedin_url"))
+    if not key:
+        raise UsageError("contact upsert needs email or linkedin_url")
+    cid = "C-" + sha1_hex(key)[:10]
+    now = db.now_iso()
+    with db.tx(conn):
+        row = conn.execute("SELECT * FROM contacts WHERE contact_key=?", (key,)).fetchone()
+        flds = {"employer": _s(p.get("employer")), "name": _s(p.get("name")), "position": _s(p.get("position")) or _s(p.get("title")),
+                "email": norm_email(p.get("email")), "linkedin_url": canonical_linkedin(p.get("linkedin_url")),
+                "verification_status": _s(p.get("verification_status")), "source_post_url": _s(p.get("source_post_url")),
+                "job_id": _s(p.get("job_id")), "notes": _s(p.get("notes")), "email_source": _s(p.get("email_source"))}
+        merged = False
+        if not row:
+            row = _contact_merge_candidate(conn, flds)
+            merged = row is not None
+        if row:
+            sets = ["%s=?" % k for k, v in flds.items() if v]
+            args = [v for v in flds.values() if v]
+            if flds["employer"]:
+                sets.append("employer_norm=?")
+                args.append(norm_employer(flds["employer"]))
+            sets += ["run_id=COALESCE(NULLIF(?,''),run_id)", "updated_at=?"]
+            args += [_s(p.get("run_id")), now]
+            conn.execute("UPDATE contacts SET %s WHERE contact_id=?" % ", ".join(sets), args + [row["contact_id"]])
+            out = {"contact_id": row["contact_id"], "created": False}
+            if merged:
+                out["merged"] = True
+            return out
+        conn.execute(
+            """INSERT INTO contacts(contact_id,contact_key,employer,employer_norm,name,position,email,linkedin_url,verification_status,source_post_url,
+                 job_id,notes,run_id,created_at,updated_at,email_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (cid, key, flds["employer"], norm_employer(flds["employer"]), flds["name"], flds["position"], flds["email"], flds["linkedin_url"],
+             flds["verification_status"], flds["source_post_url"], flds["job_id"], flds["notes"], _s(p.get("run_id")), now, now, flds["email_source"]))
+    return {"contact_id": cid, "created": True}
+
+
+def contact_list(conn, job_id=None, employer=None, limit=500):
+    q, a = "SELECT * FROM contacts WHERE 1=1", []
+    if job_id:
+        q += " AND job_id=?"
+        a.append(job_id)
+    if employer:
+        q += " AND employer_norm=?"
+        a.append(norm_employer(employer))
+    q += " ORDER BY created_at, contact_id LIMIT ?"
+    a.append(int(limit))
+    rows = db.rds(conn.execute(q, a))
+    for r in rows:
+        r["dnc"] = bool(_dnc_hits(conn, employer=r.get("employer"), email=r.get("email")))
+    return {"count": len(rows), "contacts": rows}
+
+
+# ------------------------------------------------------------------ outreach
+def _dt(value, field="timestamp"):
+    try:
+        return db.parse_dt(value)
+    except ValueError:
+        raise UsageError("%s is not an ISO-8601 timestamp: %r" % (field, value))
+
+
+def email_quota(conn, now=None):
+    day = db.local_day(_dt(now, "now"))
+    n = _sent_day_count(conn, day)
+    return {"sent_today": n, "limit": QUOTA_LIMIT, "remaining": max(0, QUOTA_LIMIT - n), "date_lagos": day}
+
+
+def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason):
+    v = []
+    if not email:
+        v.append({"code": "MISSING_RECIPIENT", "detail": "SENT recorded without a recipient email"})
+    d = dedupe_outreach(conn, {"job_id": jid, "employer": employer, "email": email, "linkedin_url": li, "run_id": p.get("run_id")},
+                        now=sent_at, override_reason=override_reason)
+    if d["dnc"]:
+        v.append({"code": "DNC_CONTACTED", "matches": [m for m in d["matches"] if m.get("reason") == "do_not_contact"]})
+    dups = [m for m in d["matches"] if m.get("reason") != "do_not_contact"]
+    if dups:
+        v.append({"code": "DUPLICATE_OUTREACH", "matches": dups})
+    day = db.local_day(sent_dt)
+    n = _sent_day_count(conn, day)
+    if n >= QUOTA_LIMIT:
+        v.append({"code": "QUOTA_EXCEEDED", "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
+    return v
+
+
+def outreach_record(conn, p):
+    status = _s(p.get("status") or "SENT").upper()
+    if status not in ("SENT", "FAILED", "SKIPPED"):
+        raise UsageError("outreach status must be SENT|FAILED|SKIPPED")
+    run_id = p.get("run_id")
+    now = db.now_iso()
+    jid = _s(p.get("job_id"))
+    override_reason = _s(p.get("override_reason"))
+    with db.tx(conn):
+        contact = None
+        if p.get("contact_id"):
+            contact = db.rd(conn.execute("SELECT * FROM contacts WHERE contact_id=?", (p["contact_id"],)).fetchone())
+        email = norm_email(p.get("email") or (contact or {}).get("email"))
+        li = canonical_linkedin(p.get("linkedin_url") or (contact or {}).get("linkedin_url"))
+        employer = _s(p.get("employer") or (contact or {}).get("employer"))
+        if not employer and jid:
+            r = conn.execute("SELECT employer FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+            employer = r["employer"] if r else ""
+        ref = _s(p.get("gmail_message_ref"))
+        conf = _s(p.get("gmail_confirmation"))
+        upgrade_id = None
+        if ref:
+            ex = conn.execute("SELECT outreach_id, status FROM outreach WHERE gmail_message_ref=?", (ref,)).fetchone()
+            if ex:
+                if ex["status"] == "SENT" or status != "SENT":
+                    return {"recorded": True, "idempotent": True, "outreach_id": ex["outreach_id"], "status": ex["status"]}
+                upgrade_id = ex["outreach_id"]  # FAILED/SKIPPED row re-recorded as SENT: upgrade in place
+        if status == "SENT" and not (ref or conf):
+            return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
+        sent_dt = _dt(p.get("sent_at"), "sent_at") if status == "SENT" else None
+        sent_at = db.iso(sent_dt) if sent_dt else None
+        violations = []
+        if status == "SENT":
+            violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason)
+            if not contact and (email or li):
+                cu = contact_upsert(conn, {"email": email, "linkedin_url": li, "employer": employer, "job_id": jid,
+                                           "verification_status": p.get("verification_status"), "source_post_url": p.get("source_post_url"),
+                                           "run_id": run_id})
+                contact = {"contact_id": cu["contact_id"]}
+        vals = (jid or None, (contact or {}).get("contact_id") or p.get("contact_id"), employer, norm_employer(employer), email or None, li or None,
+                p.get("subject"), p.get("body"), p.get("cv_filename"), ref or None, conf or None, sent_at, db.local_day(sent_dt) if sent_dt else None,
+                status, p.get("code"), p.get("reason"), p.get("source_post_url"), p.get("verification_status"), run_id or "", db.jdump(violations),
+                override_reason or None)
+        cols = ("job_id,contact_id,employer,employer_norm,email,linkedin_url,subject,body,cv_filename,gmail_message_ref,gmail_confirmation,"
+                "sent_at,sent_day,status,code,reason,source_post_url,verification_status,run_id,violations,override_reason")
+        if upgrade_id is not None:
+            conn.execute("UPDATE outreach SET %s WHERE outreach_id=?" % ", ".join("%s=?" % c for c in cols.split(",")), vals + (upgrade_id,))
+            oid = upgrade_id
+        else:
+            cur = conn.execute("INSERT INTO outreach(%s, created_at) VALUES(%s)" % (cols, ",".join("?" * (len(vals) + 1))), vals + (now,))
+            oid = cur.lastrowid
+        out = {"recorded": True, "outreach_id": oid, "status": status, "job_id": jid or None}
+        if upgrade_id is not None:
+            out["upgraded_from_failed"] = True
+        if status == "SENT":
+            due = db.iso(sent_dt + datetime.timedelta(days=FOLLOWUP_DAYS))
+            conn.execute("INSERT OR IGNORE INTO followups(outreach_id,due_at,status,run_id,created_at) VALUES(?,?,'SCHEDULED',?,?)",
+                         (oid, due, run_id or "", now))
+            out["followup_due_at"] = due
+            q = email_quota(conn, sent_at)
+            out.update({"sent_today": q["sent_today"], "remaining": q["remaining"]})
+            out["violations"] = [v["code"] for v in violations]
+            if violations:
+                out["violation_details"] = violations
+                _event(conn, run_id, "outreach_violation", "outreach:%s" % oid, ",".join(out["violations"]))
+        if jid:
+            conn.execute("UPDATE opportunities SET outreach_status=?, updated_at=? WHERE job_id=? AND outreach_status NOT IN ('REPLIED','SENT')",
+                         (status, now, jid))
+    return out
+
+
+# ------------------------------------------------------------------ follow-ups
+def _followup_blockers(conn, o, fu):
+    """Return (code, reason) if a follow-up must not be sent (used by `followup due` and as violations at record time)."""
+    if o["reply_status"]:
+        return "FOLLOWUP_BLOCKED_REPLY", "a reply was recorded"
+    if fu["status"] == "SENT":
+        return "FOLLOWUP_ALREADY_SENT", "only one follow-up per outreach"
+    if fu["status"] in ("CANCELLED", "SKIPPED"):
+        return "FOLLOWUP_CANCELLED", "follow-up is %s" % fu["status"].lower()
+    hits = _dnc_hits(conn, employer=o["employer"], email=o["email"])
+    if hits:
+        return "SKIPPED_DO_NOT_CONTACT", "recipient/employer is on the do-not-contact list"
+    return None, None
+
+
+def followup_due(conn, now=None):
+    nowdt = _dt(now, "now")
+    rows = conn.execute(
+        """SELECT f.followup_id, f.outreach_id, f.due_at, f.status f_status, o.job_id, o.employer, o.email, o.subject, o.sent_at, o.reply_status
+           FROM followups f JOIN outreach o ON o.outreach_id=f.outreach_id
+           WHERE f.status='SCHEDULED' AND f.due_at<=? AND o.status='SENT' ORDER BY f.due_at""", (db.iso(nowdt),)).fetchall()
+    due = []
+    for r in rows:
+        o = db.rd(conn.execute("SELECT * FROM outreach WHERE outreach_id=?", (r["outreach_id"],)).fetchone())
+        code, _ = _followup_blockers(conn, o, {"status": r["f_status"]})
+        if not code:
+            due.append({k: r[k] for k in ("followup_id", "outreach_id", "job_id", "employer", "email", "subject", "sent_at", "due_at")})
+    q = email_quota(conn, db.iso(nowdt))
+    return {"count": len(due), "due": due, "quota_remaining": q["remaining"]}
+
+
+FUTURE_TOLERANCE = datetime.timedelta(hours=12)
+FOLLOWUP_VIOLATION = {"FOLLOWUP_BLOCKED_REPLY": "FOLLOWUP_AFTER_REPLY", "FOLLOWUP_CANCELLED": "FOLLOWUP_CANCELLED_SENT",
+                      "SKIPPED_DO_NOT_CONTACT": "DNC_CONTACTED"}
+
+
+def followup_record(conn, p, now=None):
+    oid = p.get("outreach_id")
+    status = _s(p.get("status") or "SENT").upper()
+    if oid is None or status not in ("SENT", "FAILED", "SKIPPED"):
+        raise UsageError("followup record needs outreach_id and status SENT|FAILED|SKIPPED")
+    if "allow_early" in p:
+        raise UsageError("allow_early is no longer supported: a follow-up may only be sent >= 7 days after the original")
+    run_id = p.get("run_id")
+    with db.tx(conn):
+        o = db.rd(conn.execute("SELECT * FROM outreach WHERE outreach_id=?", (oid,)).fetchone())
+        fu = db.rd(conn.execute("SELECT * FROM followups WHERE outreach_id=?", (oid,)).fetchone())
+        if not o or not fu:
+            return {"recorded": False, "code": "UNKNOWN_OUTREACH", "reason": "no scheduled follow-up for outreach %s" % oid}
+        if status != "SENT":
+            if status == "SKIPPED":
+                conn.execute("UPDATE followups SET status='SKIPPED', last_error=? WHERE followup_id=? AND status='SCHEDULED'", (p.get("reason"), fu["followup_id"]))
+            else:
+                conn.execute("UPDATE followups SET attempts=attempts+1, last_error=? WHERE followup_id=? AND status='SCHEDULED'", (p.get("reason"), fu["followup_id"]))
+            return {"recorded": True, "status": status, "outreach_id": oid}
+        ref = _s(p.get("gmail_message_ref")) or _s(p.get("gmail_confirmation"))
+        if not ref:
+            return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
+        if fu["status"] == "SENT" and fu["gmail_message_ref"] == ref:
+            return {"recorded": True, "idempotent": True, "status": "SENT", "outreach_id": oid, "followup_id": fu["followup_id"]}
+        if ref in (_s(o.get("gmail_message_ref")), _s(o.get("gmail_confirmation"))) or \
+                conn.execute("SELECT 1 FROM outreach WHERE gmail_message_ref=? OR gmail_confirmation=?", (ref, ref)).fetchone() or \
+                conn.execute("SELECT 1 FROM followups WHERE gmail_message_ref=? AND followup_id<>?", (ref, fu["followup_id"])).fetchone():
+            return {"recorded": False, "code": "FOLLOWUP_REF_REUSED",
+                    "reason": "the follow-up's Gmail reference must identify a new message, not the original outreach or another email"}
+        sent_dt = _dt(p.get("sent_at"), "sent_at")
+        if sent_dt > db.utcnow() + FUTURE_TOLERANCE:
+            return {"recorded": False, "code": "INVALID_SENT_AT", "reason": "sent_at %s is in the future" % db.iso(sent_dt)}
+        if not o.get("sent_at") or o.get("status") != "SENT":
+            return {"recorded": False, "code": "UNKNOWN_OUTREACH", "reason": "original outreach %s was not SENT" % oid}
+        earliest = db.parse_dt(o["sent_at"]) + datetime.timedelta(days=FOLLOWUP_DAYS)
+        if sent_dt < earliest:
+            return {"recorded": False, "code": "FOLLOWUP_NOT_DUE", "due_at": db.iso(earliest),
+                    "reason": "a follow-up may only be sent >= 7 days after the original (%s)" % o["sent_at"]}
+        day = db.local_day(sent_dt)
+        violations = []
+        if fu["status"] == "SENT":
+            # a second follow-up really went out: keep the first row, log the extra send as a violation on it
+            extra = db.jload(fu.get("violations"), []) + [{"code": "DUPLICATE_FOLLOWUP", "gmail_message_ref": ref, "sent_at": db.iso(sent_dt),
+                                                            "subject": p.get("subject")}]
+            conn.execute("UPDATE followups SET violations=? WHERE followup_id=?", (db.jdump(extra), fu["followup_id"]))
+            _event(conn, run_id, "outreach_violation", "followup:%s:%s" % (fu["followup_id"], ref), "DUPLICATE_FOLLOWUP")
+            return {"recorded": True, "status": "SENT", "outreach_id": oid, "followup_id": fu["followup_id"], "violations": ["DUPLICATE_FOLLOWUP"],
+                    "reason": "only one follow-up per outreach; the extra send was logged as a violation"}
+        code, reason = _followup_blockers(conn, o, fu)
+        if code:
+            violations.append({"code": FOLLOWUP_VIOLATION.get(code, code), "detail": reason})
+        n = _sent_day_count(conn, day)
+        if n >= QUOTA_LIMIT:
+            violations.append({"code": "QUOTA_EXCEEDED", "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
+        conn.execute("UPDATE followups SET status='SENT', subject=?, body=?, gmail_message_ref=?, sent_at=?, sent_day=?, run_id=?, violations=? WHERE followup_id=?",
+                     (p.get("subject"), p.get("body"), ref, db.iso(sent_dt), day, run_id or "", db.jdump(violations), fu["followup_id"]))
+        if violations:
+            _event(conn, run_id, "outreach_violation", "followup:%s" % fu["followup_id"], ",".join(v["code"] for v in violations))
+    out = {"recorded": True, "status": "SENT", "outreach_id": oid, "followup_id": fu["followup_id"], "violations": [v["code"] for v in violations]}
+    if violations:
+        out["violation_details"] = violations
+    return out
+
+
+def reply_update(conn, p):
+    oid = p.get("outreach_id")
+    rs = _s(p.get("reply_status"))
+    if oid is None or not rs:
+        raise UsageError("reply update needs outreach_id and reply_status")
+    now = db.now_iso()
+    replied = db.iso(_dt(p.get("replied_at"), "replied_at")) if p.get("replied_at") else now
+    with db.tx(conn):
+        o = conn.execute("SELECT job_id FROM outreach WHERE outreach_id=?", (oid,)).fetchone()
+        if not o:
+            return {"updated": False, "error": "unknown outreach_id"}
+        conn.execute("UPDATE outreach SET reply_status=?, replied_at=?, reply_note=? WHERE outreach_id=?", (rs, replied, p.get("note"), oid))
+        conn.execute("UPDATE followups SET status='CANCELLED' WHERE outreach_id=? AND status='SCHEDULED'", (oid,))
+        if o["job_id"]:
+            conn.execute("UPDATE opportunities SET outreach_status='REPLIED', updated_at=? WHERE job_id=?", (now, o["job_id"]))
+    return {"updated": True, "outreach_id": oid, "reply_status": rs, "followup_cancelled": True}
+
+
+# ------------------------------------------------------------------ skips / locks / checkpoints
+PHASES = ("discovery", "qualification", "application", "signal", "outreach", "followup")
+PHASE_ALIASES = {"job_discovery": "discovery", "job_qualification": "qualification", "application_execution": "application",
+                 "hiring_signal_discovery": "signal", "signals": "signal", "followups": "followup"}
+PHASE_JOB = ("discovery", "qualification", "application")
+PHASE_OUTREACH = ("signal", "outreach")
+TRANSIENT_CODES = ("SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
+                   "SKIPPED_CV_UNAVAILABLE")
+LOCK_PREFIXES = ("", "job:", "app:", "outreach:")
+
+
+def norm_phase(v):
+    ph = _s(v).lower()
+    ph = PHASE_ALIASES.get(ph, ph)
+    if ph not in PHASES:
+        raise UsageError("skip record needs phase in %s (got %r)" % ("|".join(PHASES), v))
+    return ph
+
+
+def job_lock_keys(jid):
+    return [pre + jid for pre in LOCK_PREFIXES] if jid else []
+
+
+def lock_release_keys(conn, keys, owner=None):
+    n = 0
+    nowi = db.now_iso()
+    for k in keys:
+        if not k:
+            continue
+        if owner:
+            n += conn.execute("DELETE FROM locks WHERE key=? AND (owner=? OR expires_at<=?)", (k, owner, nowi)).rowcount
+        else:
+            n += conn.execute("DELETE FROM locks WHERE key=?", (k,)).rowcount
+    return n
+
+
+def skip_record(conn, p):
+    code = _s(p.get("code"))
+    if code not in SKIP_CODES:
+        raise UsageError("unknown skip code %r" % code)
+    phase = norm_phase(p.get("phase"))
+    transient = code in TRANSIENT_CODES
+    run_id = _s(p.get("run_id"))
+    url = _s(p.get("url"))
+    now = db.now_iso()
+    reason = p.get("reason")
+    if isinstance(reason, (list, tuple)):
+        reason = "; ".join(_s(x) for x in reason if _s(x))
+    elif reason is not None and not isinstance(reason, str):
+        reason = json.dumps(reason) if isinstance(reason, dict) else str(reason)
+    with db.tx(conn):
+        jid = _s(p.get("job_id"))
+        if not jid:
+            probe = {"job_url": url, "employer": p.get("employer"), "title": p.get("title")}
+            m = _match_opp(conn, probe, _opp_keys(probe))
+            if m:
+                jid = m[0][0]
+        if not jid and not transient and phase in PHASE_JOB and (url or (_s(p.get("employer")) and _s(p.get("title")))):
+            jid = opp_upsert(conn, {"job_url": url, "employer": p.get("employer"), "title": p.get("title"), "country": p.get("country"),
+                                    "source_id": p.get("source_id"), "status": "SKIPPED", "application_status": "SKIPPED", "run_id": run_id})["job_id"]
+        key = sha1_hex("|".join([url, _s(p.get("employer")), _s(p.get("title")), phase, code, run_id, jid]))
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO skipped_items(skip_key,url,employer,title,source_id,country,code,reason,alternative_source_used,job_id,phase,run_id,created_at,transient)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (key, url, p.get("employer"), p.get("title"), p.get("source_id"), p.get("country"), code, reason,
+             _s(p.get("alternative_source_used")), jid, phase, run_id, now, 1 if transient else 0))
+        if jid:
+            if transient:
+                if phase in PHASE_OUTREACH:
+                    conn.execute("UPDATE opportunities SET outreach_status='PENDING', updated_at=? WHERE job_id=? AND outreach_status IN ('','PENDING','FAILED')", (now, jid))
+                elif phase in PHASE_JOB:
+                    conn.execute("UPDATE opportunities SET status='QUALIFIED', updated_at=? WHERE job_id=? AND status='APPLYING'", (now, jid))
+            elif phase in PHASE_OUTREACH:
+                conn.execute("UPDATE opportunities SET outreach_status=CASE WHEN outreach_status IN ('SENT','REPLIED') THEN outreach_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+            elif phase in PHASE_JOB:
+                conn.execute("UPDATE opportunities SET status=CASE WHEN status IN ('APPLIED') THEN status ELSE 'SKIPPED' END, "
+                             "application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+        if code in DUP_CODES:
+            _event(conn, run_id, "duplicate_prevented", "%s:%s" % ("application" if "APPLICATION" in code else "outreach", jid or url or _s(p.get("employer"))), code)
+        released = lock_release_keys(conn, job_lock_keys(jid) + [url, canonical_url(url) if url else "", _s(p.get("lock_key"))], owner=_s(p.get("owner")) or None)
+    sid = conn.execute("SELECT id FROM skipped_items WHERE skip_key=?", (key,)).fetchone()["id"]
+    return {"recorded": True, "next": "continue", "skip_id": sid, "created": cur.rowcount > 0, "job_id": jid or None, "locks_released": released,
+            "phase": phase, "transient": transient, "retryable": transient}
+
+
+def lock_claim(conn, key, ttl=1800, owner=None):
+    owner = _s(owner)
+    if not owner:
+        raise UsageError("lock claim requires --owner (use <run_id>:<agent>)")
+    if not _s(key):
+        raise UsageError("lock claim requires --key")
+    if int(ttl) <= 0:
+        raise UsageError("--ttl must be a positive number of seconds")
+    now = db.utcnow()
+    nowi = db.iso(now)
+    exp = db.iso(now + datetime.timedelta(seconds=int(ttl)))
+    with db.tx(conn):
+        conn.execute("DELETE FROM locks WHERE expires_at<=?", (nowi,))
+        row = conn.execute("SELECT * FROM locks WHERE key=?", (key,)).fetchone()
+        if row and row["owner"] != owner:
+            return {"claimed": False, "key": key, "held_by": row["owner"], "expires_at": row["expires_at"]}
+        conn.execute("INSERT INTO locks(key,owner,claimed_at,expires_at) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET expires_at=excluded.expires_at, owner=excluded.owner",
+                     (key, owner, nowi, exp))
+    return {"claimed": True, "key": key, "owner": owner, "expires_at": exp, "refreshed": bool(row)}
+
+
+def lock_release(conn, key, owner=None):
+    owner = _s(owner)
+    if not owner:
+        raise UsageError("lock release requires --owner (the owner that claimed it)")
+    with db.tx(conn):
+        row = conn.execute("SELECT * FROM locks WHERE key=?", (key,)).fetchone()
+        if not row:
+            return {"released": False, "key": key, "reason": "no such lock"}
+        expired = row["expires_at"] <= db.now_iso()
+        if row["owner"] != owner and not expired:
+            return {"released": False, "key": key, "code": "LOCK_HELD_BY_OTHER", "held_by": row["owner"], "expires_at": row["expires_at"]}
+        conn.execute("DELETE FROM locks WHERE key=?", (key,))
+    return {"released": True, "key": key, "was_expired": expired}
+
+
+def checkpoint_save(conn, p):
+    mode = _s(p.get("mode"))
+    if mode not in ("run", "emails", "job-board"):
+        raise UsageError("checkpoint mode must be run|emails|job-board")
+    known = {"mode", "run_id", "phase", "source_id", "country", "page", "next_action", "pending"}
+    extra = {k: v for k, v in p.items() if k not in known}
+    with db.tx(conn):
+        cur = conn.execute("INSERT INTO checkpoints(mode,run_id,phase,source_id,country,page,next_action,pending_json,extra_json,saved_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (mode, p.get("run_id"), p.get("phase"), p.get("source_id"), p.get("country"), p.get("page"), p.get("next_action"),
+                            db.jdump(p.get("pending") or []), db.jdump(extra), db.now_iso()))
+        conn.execute("DELETE FROM checkpoints WHERE mode=? AND id NOT IN (SELECT id FROM checkpoints WHERE mode=? ORDER BY id DESC LIMIT 50)", (mode, mode))
+    return {"saved": True, "checkpoint_id": cur.lastrowid, "mode": mode}
+
+
+def _cp(row):
+    if not row:
+        return None
+    d = db.rd(row)
+    d["pending"] = db.jload(d.pop("pending_json"), [])
+    d["extra"] = db.jload(d.pop("extra_json"), {})
+    return d
+
+
+def checkpoint_load(conn, mode):
+    own = _cp(conn.execute("SELECT * FROM checkpoints WHERE mode=? ORDER BY id DESC LIMIT 1", (mode,)).fetchone())
+    out = {"found": own is not None, "mode": mode, "checkpoint": own, "sub_checkpoints": {}}
+    latest = own
+    if mode == "run":
+        for sub in ("job-board", "emails"):
+            c = _cp(conn.execute("SELECT * FROM checkpoints WHERE mode=? ORDER BY id DESC LIMIT 1", (sub,)).fetchone())
+            if c:
+                out["sub_checkpoints"][sub] = c
+                if latest is None or c["id"] > latest["id"]:
+                    latest = c
+        out["found"] = latest is not None
+        out["resume_from"] = latest
+    else:
+        out["resume_from"] = own
+    out["in_progress_sources"] = [{"id": r["id"], "kind": r["kind"], "last_page": r["last_page"]} for r in
+                                  conn.execute("SELECT id, kind, last_page FROM sources WHERE status='in_progress' ORDER BY seq")]
+    return out

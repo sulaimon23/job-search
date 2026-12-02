@@ -1,0 +1,1916 @@
+{
+ "version": 1,
+ "sources": [
+  {
+   "id": "workafro",
+   "name": "WorkAfro",
+   "kind": "job_board",
+   "region": "africa",
+   "country": null,
+   "urls": [
+    "https://workafro.com/",
+    "https://workafro.com/remote-jobs/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_nigeria",
+    "search_remote_for_africans",
+    "filter_african_countries",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Search Nigeria, remote for Africans, African country filters; frontend/React/Angular/SWE/full-stack/AI/cloud. Follow employer links to the original apply page."
+  },
+  {
+   "id": "freshtalent-africa",
+   "name": "FreshTalent Africa",
+   "kind": "job_board",
+   "region": "africa",
+   "country": null,
+   "urls": [
+    "https://jobs.freshtalent.africa/",
+    "https://jobs.freshtalent.africa/remote-jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Africa-focused board; check remote jobs page and Nigeria filter."
+  },
+  {
+   "id": "opentoafrica",
+   "name": "OpenToAfrica",
+   "kind": "job_board",
+   "region": "africa",
+   "country": null,
+   "urls": [
+    "https://opentoafrica.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Africa-focused board."
+  },
+  {
+   "id": "aworkado",
+   "name": "Aworkado",
+   "kind": "job_board",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://aworkado.co/",
+    "https://aworkado.co/remote/software-engineering/nigeria"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Nigeria software-engineering remote listing page included."
+  },
+  {
+   "id": "abl-jobs",
+   "name": "ABL Jobs",
+   "kind": "job_board",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://abljobs.com/jobs/nigeria/field/software-engineering/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Nigeria software-engineering field listing."
+  },
+  {
+   "id": "myjobmag",
+   "name": "MyJobMag",
+   "kind": "job_board",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://www.myjobmag.com/jobs-by-title/frontend"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Frontend jobs-by-title page; also check other title pages (react, angular, software engineer) via site navigation."
+  },
+  {
+   "id": "remotefrontendjobs",
+   "name": "Remote Frontend Jobs",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.remotefrontendjobs.com/",
+    "https://www.remotefrontendjobs.com/remote-frontend-jobs/africa",
+    "https://www.remotefrontendjobs.com/cmx3cv57c1me7k96buf743p8d-senior-full-stack-software-engineer"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_location",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_employer_link"
+   ],
+   "notes": "Global remote frontend board with an Africa page. The listing URL is a known example vacancy; verify it is still open before using."
+  },
+  {
+   "id": "weworkremotely",
+   "name": "We Work Remotely",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://weworkremotely.com/",
+    "https://weworkremotely.com/categories/remote-programming-jobs",
+    "https://weworkremotely.com/categories/remote-front-end-programming-jobs",
+    "https://weworkremotely.com/categories/remote-full-stack-programming-jobs",
+    "https://weworkremotely.com/categories/remote-back-end-programming-jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Check each category page; region eligibility must be explicit (Anywhere in the World / Africa / Nigeria)."
+  },
+  {
+   "id": "remotive",
+   "name": "Remotive",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://remotive.com/remote-jobs/software-development"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "himalayas",
+   "name": "Himalayas",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://himalayas.app/jobs/engineering"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Use location filters (worldwide / Africa)."
+  },
+  {
+   "id": "remoteok",
+   "name": "Remote OK",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://remoteok.com/remote-software-jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "wellfound",
+   "name": "Wellfound",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://wellfound.com/role/frontend-engineer",
+    "https://wellfound.com/role/r/software-engineer"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Often login-walled for applying: read public listings, skip apply if login/account required."
+  },
+  {
+   "id": "ycombinator",
+   "name": "Y Combinator Work at a Startup",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.ycombinator.com/jobs"
+   ],
+   "search_terms": [
+    "software engineer",
+    "frontend",
+    "full stack",
+    "product engineer",
+    "ai engineer"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "inspect_company_careers_page",
+    "follow_apply_link"
+   ],
+   "notes": "Search SWE, Frontend, Full Stack, Product, AI Engineer; inspect each company's own careers page for the real application."
+  },
+  {
+   "id": "hackernews",
+   "name": "Hacker News Who Is Hiring",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://news.ycombinator.com/",
+    "https://hn.algolia.com/?q=Who%20is%20Hiring&sort=byDate"
+   ],
+   "search_terms": [
+    "remote",
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "ai",
+    "devops"
+   ],
+   "actions": [
+    "open_current_who_is_hiring_thread",
+    "read_all_comments",
+    "open_who_wants_to_be_hired_thread",
+    "follow_apply_link"
+   ],
+   "notes": "Current monthly 'Ask HN: Who is hiring?' thread: read all comments (all pages). Also the 'Who wants to be hired?' thread for employers browsing. Verify remote/region eligibility per comment."
+  },
+  {
+   "id": "workingnomads",
+   "name": "Working Nomads",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.workingnomads.com/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "builtin",
+   "name": "Built In",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://builtin.com/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Regions: global + americas (also listed under D). Single entry."
+  },
+  {
+   "id": "dice",
+   "name": "Dice",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.dice.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Regions: global + americas (also listed under D). Single entry. Mostly US-based; require explicit remote/sponsorship eligibility."
+  },
+  {
+   "id": "eures",
+   "name": "EURES",
+   "kind": "job_board",
+   "region": "europe",
+   "country": null,
+   "urls": [
+    "https://eures.europa.eu/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "EU job mobility portal; filter by occupation and country."
+  },
+  {
+   "id": "make-it-in-germany",
+   "name": "Make it in Germany",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "DE",
+   "urls": [
+    "https://www.make-it-in-germany.com/en/working-in-germany/job-listings"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Official German portal for foreign skilled workers."
+  },
+  {
+   "id": "uk-find-a-job",
+   "name": "UK Find a Job",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "GB",
+   "urls": [
+    "https://findajob.dwp.gov.uk/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Filter for sponsorship where possible."
+  },
+  {
+   "id": "jobsireland",
+   "name": "JobsIreland",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "IE",
+   "urls": [
+    "https://jobsireland.ie/en-us/browse-jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "jobs-ch",
+   "name": "jobs.ch",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "CH",
+   "urls": [
+    "https://www.jobs.ch/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "stepstone-de",
+   "name": "StepStone Germany",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "DE",
+   "urls": [
+    "https://www.stepstone.de/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Use German terms from search-terms.json local_language_terms.de."
+  },
+  {
+   "id": "apec",
+   "name": "APEC",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "FR",
+   "urls": [
+    "https://www.apec.fr/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Use French terms from local_language_terms.fr."
+  },
+  {
+   "id": "infojobs-es",
+   "name": "InfoJobs Spain",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "ES",
+   "urls": [
+    "https://www.infojobs.net/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Use Spanish terms from local_language_terms.es."
+  },
+  {
+   "id": "justjoin-it",
+   "name": "Just Join IT",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "PL",
+   "urls": [
+    "https://justjoin.it/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Polish IT board; salary ranges usually shown."
+  },
+  {
+   "id": "startupjobs-cz",
+   "name": "StartupJobs",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "CZ",
+   "urls": [
+    "https://www.startupjobs.cz/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "net-empregos",
+   "name": "Net-Empregos",
+   "kind": "job_board",
+   "region": "europe",
+   "country": "PT",
+   "urls": [
+    "https://www.net-empregos.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Use Portuguese terms from local_language_terms.pt."
+  },
+  {
+   "id": "canada-job-bank",
+   "name": "Canada Job Bank (foreign candidates)",
+   "kind": "job_board",
+   "region": "americas",
+   "country": "CA",
+   "urls": [
+    "https://www.jobbank.gc.ca/findajob/foreign-candidates"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Check LMIA / work-permit wording; skip if existing work authorization is required."
+  },
+  {
+   "id": "getonboard",
+   "name": "Get on Board",
+   "kind": "job_board",
+   "region": "americas",
+   "country": null,
+   "urls": [
+    "https://www.getonbrd.com/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "LATAM-focused; many remote roles restricted to LATAM residents."
+  },
+  {
+   "id": "torre",
+   "name": "Torre",
+   "kind": "job_board",
+   "region": "americas",
+   "country": null,
+   "urls": [
+    "https://torre.ai/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Often requires profile/login: skip apply when an account is needed."
+  },
+  {
+   "id": "japan-dev",
+   "name": "Japan Dev",
+   "kind": "job_board",
+   "region": "asia",
+   "country": "JP",
+   "urls": [
+    "https://japan-dev.com/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Filter visa sponsorship / relocation support."
+  },
+  {
+   "id": "tokyodev",
+   "name": "TokyoDev",
+   "kind": "job_board",
+   "region": "asia",
+   "country": "JP",
+   "urls": [
+    "https://www.tokyodev.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Filter visa sponsorship / relocation support."
+  },
+  {
+   "id": "mycareersfuture",
+   "name": "MyCareersFuture",
+   "kind": "job_board",
+   "region": "asia",
+   "country": "SG",
+   "urls": [
+    "https://www.mycareersfuture.gov.sg/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Often requires SingPass login to apply: skip apply when login is needed."
+  },
+  {
+   "id": "bayt",
+   "name": "Bayt",
+   "kind": "job_board",
+   "region": "asia",
+   "country": null,
+   "urls": [
+    "https://www.bayt.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Middle East and North Africa."
+  },
+  {
+   "id": "gulftalent",
+   "name": "GulfTalent",
+   "kind": "job_board",
+   "region": "asia",
+   "country": null,
+   "urls": [
+    "https://www.gulftalent.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Gulf states."
+  },
+  {
+   "id": "jobstreet-my",
+   "name": "JobStreet Malaysia",
+   "kind": "job_board",
+   "region": "asia",
+   "country": "MY",
+   "urls": [
+    "https://www.jobstreet.com.my/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "seek-au-482",
+   "name": "SEEK Australia (482 sponsorship)",
+   "kind": "job_board",
+   "region": "oceania",
+   "country": "AU",
+   "urls": [
+    "https://au.seek.com/482-visa-sponsorship-software-engineer-jobs?utm_source=chatgpt.com&jobId=96169215&type=standard",
+    "https://au.seek.com/software-developer-sponsorship-jobs",
+    "https://au.seek.com/software-engineer-sponsorship-jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Sponsorship-focused search pages. SEEK applications usually need a SEEK login: read listings, follow to employer apply page, skip if login required."
+  },
+  {
+   "id": "seek-nz",
+   "name": "SEEK New Zealand",
+   "kind": "job_board",
+   "region": "oceania",
+   "country": "NZ",
+   "urls": [
+    "https://www.seek.co.nz/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "search_local_language_terms",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "paystack",
+   "name": "Paystack",
+   "kind": "employer",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://paystack.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "moniepoint",
+   "name": "Moniepoint",
+   "kind": "employer",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://moniepoint.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "flutterwave",
+   "name": "Flutterwave",
+   "kind": "employer",
+   "region": "africa",
+   "country": null,
+   "urls": [
+    "https://flutterwave.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "interswitch",
+   "name": "Interswitch",
+   "kind": "employer",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://interswitchgroup.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "kuda",
+   "name": "Kuda",
+   "kind": "employer",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://kuda.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "fairmoney",
+   "name": "FairMoney",
+   "kind": "employer",
+   "region": "africa",
+   "country": "NG",
+   "urls": [
+    "https://fairmoney.io/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "m-kopa",
+   "name": "M-KOPA",
+   "kind": "employer",
+   "region": "africa",
+   "country": "KE",
+   "urls": [
+    "https://m-kopa.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "canonical",
+   "name": "Canonical",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://canonical.com/careers"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "cloudflare",
+   "name": "Cloudflare",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.cloudflare.com/careers/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "gitlab",
+   "name": "GitLab",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://about.gitlab.com/jobs/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "automattic",
+   "name": "Automattic",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://automattic.com/work-with-us/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "toptal",
+   "name": "Toptal",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.toptal.com/careers"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "crossover",
+   "name": "Crossover",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.crossover.com/jobs"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "deel",
+   "name": "Deel",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.deel.com/careers"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "remote-com",
+   "name": "Remote",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://remote.com/careers"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "revolut",
+   "name": "Revolut",
+   "kind": "employer",
+   "region": "europe",
+   "country": null,
+   "urls": [
+    "https://www.revolut.com/careers/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "shopify",
+   "name": "Shopify",
+   "kind": "employer",
+   "region": "americas",
+   "country": null,
+   "urls": [
+    "https://www.shopify.com/careers"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai",
+    "devops",
+    "cloud",
+    "platform"
+   ],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "search_by_title",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+  },
+  {
+   "id": "myscriptic",
+   "name": "MyScriptic",
+   "kind": "employer",
+   "region": "africa",
+   "country": null,
+   "urls": [],
+   "actions": [
+    "discover_careers_page_via_search",
+    "verify_employer",
+    "search_by_title",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Lead with no URL given: discover careers page via search; verify before applying."
+  },
+  {
+   "id": "orbit360",
+   "name": "Orbit360",
+   "kind": "employer",
+   "region": "africa",
+   "country": null,
+   "urls": [],
+   "actions": [
+    "discover_careers_page_via_search",
+    "verify_employer",
+    "search_by_title",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Lead with no URL given: discover careers page via search; verify before applying."
+  },
+  {
+   "id": "boolean-africa",
+   "name": "Boolean Africa",
+   "kind": "employer",
+   "region": "africa",
+   "country": null,
+   "urls": [],
+   "actions": [
+    "discover_careers_page_via_search",
+    "verify_employer",
+    "search_by_title",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Lead with no URL given: discover careers page via search; verify before applying."
+  },
+  {
+   "id": "unteering",
+   "name": "Unteering",
+   "kind": "employer",
+   "region": "africa",
+   "country": null,
+   "urls": [],
+   "actions": [
+    "discover_careers_page_via_search",
+    "verify_employer",
+    "search_by_title",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Lead with no URL given: discover careers page via search; verify before applying."
+  },
+  {
+   "id": "greenhouse",
+   "name": "Greenhouse boards",
+   "kind": "ats",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://boards.greenhouse.io/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "search_by_title",
+    "filter_by_remote",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+  },
+  {
+   "id": "lever",
+   "name": "Lever",
+   "kind": "ats",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://jobs.lever.co/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "search_by_title",
+    "filter_by_remote",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+  },
+  {
+   "id": "ashby",
+   "name": "Ashby",
+   "kind": "ats",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://jobs.ashbyhq.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "search_by_title",
+    "filter_by_remote",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+  },
+  {
+   "id": "workable",
+   "name": "Workable",
+   "kind": "ats",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://jobs.workable.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "search_by_title",
+    "filter_by_remote",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+  }
+ ]
+}

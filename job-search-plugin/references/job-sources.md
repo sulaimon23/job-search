@@ -1,0 +1,23 @@
+# Job sources (explanatory)
+
+The runtime source of truth is `registry/job-sources.json`. The scripts' `init` seeds the database from it; skills read sources with `source next`, never from this file.
+
+| Group | Region | Sources (ids) |
+|---|---|---|
+| A | Africa | workafro, freshtalent-africa, opentoafrica, aworkado, abl-jobs, myjobmag, remotefrontendjobs |
+| B | Global remote | weworkremotely, remotive, himalayas, remoteok, wellfound, ycombinator, hackernews, workingnomads, builtin, dice |
+| C | Europe | eures, make-it-in-germany, uk-find-a-job, jobsireland, jobs-ch, stepstone-de, apec, infojobs-es, justjoin-it, startupjobs-cz, net-empregos |
+| D | Americas | canada-job-bank, getonboard, torre (Built In and Dice are in B, noted as global + americas) |
+| E | Asia | japan-dev, tokyodev, mycareersfuture, bayt, gulftalent, jobstreet-my |
+| F | Oceania | seek-au-482 (three SEEK Australia sponsorship pages), seek-nz |
+| G | Direct employers | Paystack, Moniepoint, Flutterwave, Interswitch, Kuda, FairMoney, M-KOPA, Canonical, Cloudflare, GitLab, Automattic, Toptal, Crossover, Deel, Remote, Revolut, Shopify; leads without URL: MyScriptic, Orbit360, Boolean Africa, Unteering |
+| H | ATS | Greenhouse, Lever, Ashby, Workable |
+
+## Notes
+
+- Sources are processed one at a time, page by page; `last_page` is checkpointed so a run resumes where it stopped.
+- Leads with no URL (`urls: []`) need a careers page found by search and the employer verified before any application.
+- ATS entries are aggregators/hosts. Never proceed to Workday (excluded). Skip any ATS flow that needs account creation or login.
+- Source status values: `pending`, `in_progress`, `done`, `skipped`, `blocked`. A login wall, registration or CAPTCHA on a source marks it `skipped` with a note.
+- National portals for other countries live in `registry/countries.json` under `national_portals`, not as primary sources.
+- Search titles and filters come from `registry/search-terms.json`.

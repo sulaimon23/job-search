@@ -1,0 +1,168 @@
+{
+ "version": 1,
+ "linkedin_post_searches": [
+  {
+   "id": "li-post-base",
+   "label": "LinkedIn content search (base)",
+   "url": "https://www.linkedin.com/search/results/content/"
+  },
+  {
+   "id": "li-post-frontend-hiring",
+   "label": "Frontend Engineer #Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Frontend%20Engineer%20%23Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-react-hiring",
+   "label": "React Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=React%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-angular-hiring",
+   "label": "Angular Developer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Angular%20Developer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-typescript-hiring",
+   "label": "TypeScript Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=TypeScript%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-senior-swe-hiring",
+   "label": "Senior Software Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Senior%20Software%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-fullstack-hiring",
+   "label": "Full Stack Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Full%20Stack%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-nextjs-hiring",
+   "label": "Next.js Developer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Next.js%20Developer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-ai-swe-hiring",
+   "label": "AI Software Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=AI%20Software%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-product-eng-hiring",
+   "label": "Product Engineer Hiring",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=Product%20Engineer%20Hiring&origin=GLOBAL_SEARCH_HEADER"
+  },
+  {
+   "id": "li-post-were-hiring-frontend",
+   "label": "\"We're hiring\" Frontend",
+   "url": "https://www.linkedin.com/search/results/content/?keywords=%22We%27re%20hiring%22%20Frontend&origin=GLOBAL_SEARCH_HEADER"
+  }
+ ],
+ "linkedin_people_search": {
+  "id": "li-people",
+  "url": "https://www.linkedin.com/search/results/people/"
+ },
+ "google_searches": [
+  {
+   "id": "g-li-frontend",
+   "label": "LinkedIn posts: we're hiring frontend engineer",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22we%27re+hiring%22+%22frontend+engineer%22"
+  },
+  {
+   "id": "g-li-react",
+   "label": "LinkedIn posts: React Engineer hiring",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22React+Engineer%22+%22hiring%22"
+  },
+  {
+   "id": "g-li-angular",
+   "label": "LinkedIn posts: Angular Developer hiring",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22Angular+Developer%22+%22hiring%22"
+  },
+  {
+   "id": "g-li-fullstack",
+   "label": "LinkedIn posts: Full Stack Engineer hiring",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22Full+Stack+Engineer%22+%22hiring%22"
+  },
+  {
+   "id": "g-li-senior-swe",
+   "label": "LinkedIn posts: Senior Software Engineer we're hiring",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22Senior+Software+Engineer%22+%22we%27re+hiring%22"
+  },
+  {
+   "id": "g-li-ai-react",
+   "label": "LinkedIn posts: AI Engineer React hiring",
+   "url": "https://www.google.com/search?q=site%3Alinkedin.com%2Fposts+%22AI+Engineer%22+%22React%22+%22hiring%22"
+  },
+  {
+   "id": "g-open-we-are-hiring",
+   "label": "Open web: frontend engineer we are hiring company",
+   "url": "https://www.google.com/search?q=%22frontend+engineer%22+%22we+are+hiring%22+company"
+  },
+  {
+   "id": "g-open-remote-worldwide",
+   "label": "Open web: frontend engineer remote worldwide hiring",
+   "url": "https://www.google.com/search?q=%22frontend+engineer%22+%22remote%22+%22worldwide%22+hiring"
+  }
+ ],
+ "google_query_patterns": [
+  "\"We're hiring\" \"[ROLE]\" \"[COUNTRY]\"",
+  "\"We are hiring\" \"[ROLE]\" \"[COUNTRY]\"",
+  "\"Looking for a [ROLE]\" \"[COUNTRY]\"",
+  "\"Join our engineering team\" \"[ROLE]\"",
+  "\"Hiring now\" \"[ROLE]\" \"remote\"",
+  "\"Senior [ROLE]\" \"apply\" \"remote\"",
+  "\"Frontend Engineer\" \"visa sponsorship\" \"[COUNTRY]\"",
+  "\"React Engineer\" \"relocation\" \"[COUNTRY]\""
+ ],
+ "people_query_patterns": [
+  "site:linkedin.com/in \"COMPANY\" \"Engineering Manager\"",
+  "site:linkedin.com/in \"COMPANY\" \"Head of Engineering\"",
+  "site:linkedin.com/in \"COMPANY\" \"Talent Acquisition\"",
+  "site:linkedin.com/in \"COMPANY\" \"CTO\""
+ ],
+ "email_tools": [
+  {
+   "id": "hunter",
+   "name": "Hunter",
+   "urls": [
+    "https://hunter.io/",
+    "https://hunter.io/domain-search",
+    "https://hunter.io/email-finder",
+    "https://hunter.io/email-verifier"
+   ]
+  },
+  {
+   "id": "apollo",
+   "name": "Apollo",
+   "urls": [
+    "https://www.apollo.io/"
+   ]
+  },
+  {
+   "id": "snov",
+   "name": "Snov.io",
+   "urls": [
+    "https://snov.io/",
+    "https://snov.io/email-finder"
+   ]
+  },
+  {
+   "id": "lusha",
+   "name": "Lusha",
+   "urls": [
+    "https://www.lusha.com/"
+   ]
+  }
+ ],
+ "contact_roles_priority": [
+  "post author",
+  "internal recruiter",
+  "technical recruiter",
+  "Talent Acquisition Manager",
+  "Engineering Manager",
+  "Head of Engineering",
+  "Director of Engineering",
+  "VP Engineering",
+  "CTO",
+  "Founder (when appropriate)"
+ ]
+}

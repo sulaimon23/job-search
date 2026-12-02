@@ -1,0 +1,11 @@
+# personal data
+*.pdf
+*.xlsx
+.job-search-state/
+job-search-config/
+cvs/
+*.db*
+
+# misc
+.DS_Store
+__pycache__/

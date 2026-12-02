@@ -1,0 +1,1500 @@
+{
+ "version": 1,
+ "countries": [
+  {
+   "iso2": "GB",
+   "name": "United Kingdom",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://www.reed.co.uk/"
+   ]
+  },
+  {
+   "iso2": "IE",
+   "name": "Ireland",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://www.irishjobs.ie/"
+   ]
+  },
+  {
+   "iso2": "DE",
+   "name": "Germany",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.arbeitsagentur.de/"
+   ]
+  },
+  {
+   "iso2": "NL",
+   "name": "Netherlands",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.werk.nl/"
+   ]
+  },
+  {
+   "iso2": "FR",
+   "name": "France",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.francetravail.fr/"
+   ]
+  },
+  {
+   "iso2": "BE",
+   "name": "Belgium",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.vdab.be/"
+   ]
+  },
+  {
+   "iso2": "LU",
+   "name": "Luxembourg",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "CH",
+   "name": "Switzerland",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.jobs.ch/"
+   ]
+  },
+  {
+   "iso2": "AT",
+   "name": "Austria",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": [
+    "https://www.karriere.at/"
+   ]
+  },
+  {
+   "iso2": "LI",
+   "name": "Liechtenstein",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "MC",
+   "name": "Monaco",
+   "region": "europe",
+   "subregion": "Western Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "AD",
+   "name": "Andorra",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "ES",
+   "name": "Spain",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "PT",
+   "name": "Portugal",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": [
+    "https://www.itjobs.pt/"
+   ]
+  },
+  {
+   "iso2": "IT",
+   "name": "Italy",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "SM",
+   "name": "San Marino",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "VA",
+   "name": "Vatican City",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "MT",
+   "name": "Malta",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "DK",
+   "name": "Denmark",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://www.jobindex.dk/"
+   ]
+  },
+  {
+   "iso2": "SE",
+   "name": "Sweden",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://arbetsformedlingen.se/"
+   ]
+  },
+  {
+   "iso2": "NO",
+   "name": "Norway",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://www.nav.no/"
+   ]
+  },
+  {
+   "iso2": "FI",
+   "name": "Finland",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": [
+    "https://duunitori.fi/"
+   ]
+  },
+  {
+   "iso2": "IS",
+   "name": "Iceland",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "EE",
+   "name": "Estonia",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "LV",
+   "name": "Latvia",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "LT",
+   "name": "Lithuania",
+   "region": "europe",
+   "subregion": "Northern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "PL",
+   "name": "Poland",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.pracuj.pl/"
+   ]
+  },
+  {
+   "iso2": "CZ",
+   "name": "Czechia",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.jobs.cz/"
+   ]
+  },
+  {
+   "iso2": "SK",
+   "name": "Slovakia",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.profesia.sk/"
+   ]
+  },
+  {
+   "iso2": "HU",
+   "name": "Hungary",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.profession.hu/"
+   ]
+  },
+  {
+   "iso2": "RO",
+   "name": "Romania",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.ejobs.ro/"
+   ]
+  },
+  {
+   "iso2": "BG",
+   "name": "Bulgaria",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.jobs.bg/"
+   ]
+  },
+  {
+   "iso2": "GR",
+   "name": "Greece",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": [
+    "https://www.kariera.gr/"
+   ]
+  },
+  {
+   "iso2": "CY",
+   "name": "Cyprus",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "HR",
+   "name": "Croatia",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "SI",
+   "name": "Slovenia",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "RS",
+   "name": "Serbia",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "ME",
+   "name": "Montenegro",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "AL",
+   "name": "Albania",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "BA",
+   "name": "Bosnia and Herzegovina",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "MK",
+   "name": "North Macedonia",
+   "region": "europe",
+   "subregion": "Southern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "MD",
+   "name": "Moldova",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "UA",
+   "name": "Ukraine",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": [
+    "https://www.work.ua/"
+   ]
+  },
+  {
+   "iso2": "BY",
+   "name": "Belarus",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "RU",
+   "name": "Russia",
+   "region": "europe",
+   "subregion": "Central/Eastern Europe",
+   "national_portals": []
+  },
+  {
+   "iso2": "TR",
+   "name": "Türkiye",
+   "region": "europe",
+   "subregion": "Transcontinental (Southeast Europe / Western Asia)",
+   "also_regions": [
+    "asia"
+   ],
+   "national_portals": [
+    "https://www.kariyer.net/"
+   ]
+  },
+  {
+   "iso2": "GE",
+   "name": "Georgia",
+   "region": "europe",
+   "subregion": "Transcontinental (Caucasus)",
+   "also_regions": [
+    "asia"
+   ],
+   "national_portals": []
+  },
+  {
+   "iso2": "AM",
+   "name": "Armenia",
+   "region": "europe",
+   "subregion": "Transcontinental (Caucasus)",
+   "also_regions": [
+    "asia"
+   ],
+   "national_portals": []
+  },
+  {
+   "iso2": "AZ",
+   "name": "Azerbaijan",
+   "region": "europe",
+   "subregion": "Transcontinental (Caucasus)",
+   "also_regions": [
+    "asia"
+   ],
+   "national_portals": []
+  },
+  {
+   "iso2": "KZ",
+   "name": "Kazakhstan",
+   "region": "europe",
+   "subregion": "Transcontinental (Central Asia / Eastern Europe)",
+   "also_regions": [
+    "asia"
+   ],
+   "note": "Supplementary transcontinental country; listed once under europe.",
+   "national_portals": []
+  },
+  {
+   "iso2": "US",
+   "name": "United States",
+   "region": "americas",
+   "subregion": "Northern America",
+   "national_portals": [
+    "https://www.usajobs.gov/"
+   ]
+  },
+  {
+   "iso2": "CA",
+   "name": "Canada",
+   "region": "americas",
+   "subregion": "Northern America",
+   "national_portals": [
+    "https://www.jobbank.gc.ca/"
+   ]
+  },
+  {
+   "iso2": "MX",
+   "name": "Mexico",
+   "region": "americas",
+   "subregion": "Northern America",
+   "national_portals": [
+    "https://www.computrabajo.com.mx/"
+   ]
+  },
+  {
+   "iso2": "BZ",
+   "name": "Belize",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "CR",
+   "name": "Costa Rica",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "SV",
+   "name": "El Salvador",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "GT",
+   "name": "Guatemala",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "HN",
+   "name": "Honduras",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "NI",
+   "name": "Nicaragua",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "PA",
+   "name": "Panama",
+   "region": "americas",
+   "subregion": "Central America",
+   "national_portals": []
+  },
+  {
+   "iso2": "AR",
+   "name": "Argentina",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": [
+    "https://www.bumeran.com.ar/"
+   ]
+  },
+  {
+   "iso2": "BO",
+   "name": "Bolivia",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "BR",
+   "name": "Brazil",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": [
+    "https://www.catho.com.br/"
+   ]
+  },
+  {
+   "iso2": "CL",
+   "name": "Chile",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "CO",
+   "name": "Colombia",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": [
+    "https://www.computrabajo.com.co/"
+   ]
+  },
+  {
+   "iso2": "EC",
+   "name": "Ecuador",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "GY",
+   "name": "Guyana",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "PY",
+   "name": "Paraguay",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "PE",
+   "name": "Peru",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "SR",
+   "name": "Suriname",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "UY",
+   "name": "Uruguay",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "VE",
+   "name": "Venezuela",
+   "region": "americas",
+   "subregion": "South America",
+   "national_portals": []
+  },
+  {
+   "iso2": "AG",
+   "name": "Antigua and Barbuda",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "BS",
+   "name": "Bahamas",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "BB",
+   "name": "Barbados",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "CU",
+   "name": "Cuba",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "DM",
+   "name": "Dominica",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "DO",
+   "name": "Dominican Republic",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "GD",
+   "name": "Grenada",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "HT",
+   "name": "Haiti",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "JM",
+   "name": "Jamaica",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "KN",
+   "name": "Saint Kitts and Nevis",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "LC",
+   "name": "Saint Lucia",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "VC",
+   "name": "Saint Vincent and the Grenadines",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "TT",
+   "name": "Trinidad and Tobago",
+   "region": "americas",
+   "subregion": "Caribbean",
+   "national_portals": []
+  },
+  {
+   "iso2": "NG",
+   "name": "Nigeria",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": [
+    "https://www.jobberman.com/"
+   ]
+  },
+  {
+   "iso2": "ZA",
+   "name": "South Africa",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": [
+    "https://www.pnet.co.za/"
+   ]
+  },
+  {
+   "iso2": "KE",
+   "name": "Kenya",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": [
+    "https://www.brightermonday.co.ke/"
+   ]
+  },
+  {
+   "iso2": "GH",
+   "name": "Ghana",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "EG",
+   "name": "Egypt",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": [
+    "https://wuzzuf.net/"
+   ]
+  },
+  {
+   "iso2": "MA",
+   "name": "Morocco",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": [
+    "https://www.rekrute.com/"
+   ]
+  },
+  {
+   "iso2": "DZ",
+   "name": "Algeria",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "TN",
+   "name": "Tunisia",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "LY",
+   "name": "Libya",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SD",
+   "name": "Sudan",
+   "region": "africa",
+   "subregion": "Northern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SS",
+   "name": "South Sudan",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ET",
+   "name": "Ethiopia",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ER",
+   "name": "Eritrea",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "DJ",
+   "name": "Djibouti",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SO",
+   "name": "Somalia",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "UG",
+   "name": "Uganda",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "TZ",
+   "name": "Tanzania",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "RW",
+   "name": "Rwanda",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "BI",
+   "name": "Burundi",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CD",
+   "name": "DR Congo",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CG",
+   "name": "Republic of the Congo",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CF",
+   "name": "Central African Republic",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "TD",
+   "name": "Chad",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CM",
+   "name": "Cameroon",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "GA",
+   "name": "Gabon",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "GQ",
+   "name": "Equatorial Guinea",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ST",
+   "name": "São Tomé and Príncipe",
+   "region": "africa",
+   "subregion": "Central Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "AO",
+   "name": "Angola",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ZM",
+   "name": "Zambia",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ZW",
+   "name": "Zimbabwe",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "MW",
+   "name": "Malawi",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "MZ",
+   "name": "Mozambique",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "BW",
+   "name": "Botswana",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "NA",
+   "name": "Namibia",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "LS",
+   "name": "Lesotho",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SZ",
+   "name": "Eswatini",
+   "region": "africa",
+   "subregion": "Southern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "MG",
+   "name": "Madagascar",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "MU",
+   "name": "Mauritius",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SC",
+   "name": "Seychelles",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "KM",
+   "name": "Comoros",
+   "region": "africa",
+   "subregion": "Eastern Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CV",
+   "name": "Cabo Verde",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SN",
+   "name": "Senegal",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "GM",
+   "name": "Gambia",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "GN",
+   "name": "Guinea",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "GW",
+   "name": "Guinea-Bissau",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "SL",
+   "name": "Sierra Leone",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "LR",
+   "name": "Liberia",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CI",
+   "name": "Côte d'Ivoire",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "BF",
+   "name": "Burkina Faso",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "ML",
+   "name": "Mali",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "NE",
+   "name": "Niger",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "TG",
+   "name": "Togo",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "BJ",
+   "name": "Benin",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "MR",
+   "name": "Mauritania",
+   "region": "africa",
+   "subregion": "Western Africa",
+   "national_portals": []
+  },
+  {
+   "iso2": "CN",
+   "name": "China",
+   "region": "asia",
+   "subregion": "Eastern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "JP",
+   "name": "Japan",
+   "region": "asia",
+   "subregion": "Eastern Asia",
+   "national_portals": [
+    "https://www.wantedly.com/"
+   ]
+  },
+  {
+   "iso2": "KR",
+   "name": "South Korea",
+   "region": "asia",
+   "subregion": "Eastern Asia",
+   "national_portals": [
+    "https://www.saramin.co.kr/"
+   ]
+  },
+  {
+   "iso2": "KP",
+   "name": "North Korea",
+   "region": "asia",
+   "subregion": "Eastern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "IN",
+   "name": "India",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": [
+    "https://www.naukri.com/"
+   ]
+  },
+  {
+   "iso2": "PK",
+   "name": "Pakistan",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": [
+    "https://www.rozee.pk/"
+   ]
+  },
+  {
+   "iso2": "BD",
+   "name": "Bangladesh",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": [
+    "https://jobs.bdjobs.com/"
+   ]
+  },
+  {
+   "iso2": "LK",
+   "name": "Sri Lanka",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": [
+    "https://www.topjobs.lk/"
+   ]
+  },
+  {
+   "iso2": "NP",
+   "name": "Nepal",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "BT",
+   "name": "Bhutan",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "MV",
+   "name": "Maldives",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "AF",
+   "name": "Afghanistan",
+   "region": "asia",
+   "subregion": "Southern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "IR",
+   "name": "Iran",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "IQ",
+   "name": "Iraq",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "IL",
+   "name": "Israel",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": [
+    "https://www.alljobs.co.il/"
+   ]
+  },
+  {
+   "iso2": "PS",
+   "name": "Palestine",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "JO",
+   "name": "Jordan",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "LB",
+   "name": "Lebanon",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "SY",
+   "name": "Syria",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "SA",
+   "name": "Saudi Arabia",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "AE",
+   "name": "United Arab Emirates",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "QA",
+   "name": "Qatar",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "KW",
+   "name": "Kuwait",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "BH",
+   "name": "Bahrain",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "OM",
+   "name": "Oman",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "YE",
+   "name": "Yemen",
+   "region": "asia",
+   "subregion": "Western Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "UZ",
+   "name": "Uzbekistan",
+   "region": "asia",
+   "subregion": "Central Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "TM",
+   "name": "Turkmenistan",
+   "region": "asia",
+   "subregion": "Central Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "KG",
+   "name": "Kyrgyzstan",
+   "region": "asia",
+   "subregion": "Central Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "TJ",
+   "name": "Tajikistan",
+   "region": "asia",
+   "subregion": "Central Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "MN",
+   "name": "Mongolia",
+   "region": "asia",
+   "subregion": "Eastern Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "SG",
+   "name": "Singapore",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://www.mycareersfuture.gov.sg/"
+   ]
+  },
+  {
+   "iso2": "MY",
+   "name": "Malaysia",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://www.jobstreet.com.my/"
+   ]
+  },
+  {
+   "iso2": "ID",
+   "name": "Indonesia",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://www.jobstreet.co.id/"
+   ]
+  },
+  {
+   "iso2": "PH",
+   "name": "Philippines",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://www.jobstreet.com.ph/"
+   ]
+  },
+  {
+   "iso2": "TH",
+   "name": "Thailand",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://th.jobsdb.com/"
+   ]
+  },
+  {
+   "iso2": "VN",
+   "name": "Vietnam",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": [
+    "https://www.topcv.vn/"
+   ]
+  },
+  {
+   "iso2": "KH",
+   "name": "Cambodia",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "LA",
+   "name": "Laos",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "MM",
+   "name": "Myanmar",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "BN",
+   "name": "Brunei",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "TL",
+   "name": "Timor-Leste",
+   "region": "asia",
+   "subregion": "Southeast Asia",
+   "national_portals": []
+  },
+  {
+   "iso2": "HK",
+   "name": "Hong Kong",
+   "region": "asia",
+   "subregion": "Eastern Asia (distinct employment market)",
+   "national_portals": [
+    "https://hk.jobsdb.com/"
+   ]
+  },
+  {
+   "iso2": "TW",
+   "name": "Taiwan",
+   "region": "asia",
+   "subregion": "Eastern Asia (distinct employment market)",
+   "national_portals": [
+    "https://www.104.com.tw/"
+   ]
+  },
+  {
+   "iso2": "AU",
+   "name": "Australia",
+   "region": "oceania",
+   "subregion": "Australia and New Zealand",
+   "national_portals": [
+    "https://au.jora.com/"
+   ]
+  },
+  {
+   "iso2": "NZ",
+   "name": "New Zealand",
+   "region": "oceania",
+   "subregion": "Australia and New Zealand",
+   "national_portals": [
+    "https://www.trademe.co.nz/a/jobs"
+   ]
+  },
+  {
+   "iso2": "PG",
+   "name": "Papua New Guinea",
+   "region": "oceania",
+   "subregion": "Melanesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "FJ",
+   "name": "Fiji",
+   "region": "oceania",
+   "subregion": "Melanesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "VU",
+   "name": "Vanuatu",
+   "region": "oceania",
+   "subregion": "Melanesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "SB",
+   "name": "Solomon Islands",
+   "region": "oceania",
+   "subregion": "Melanesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "WS",
+   "name": "Samoa",
+   "region": "oceania",
+   "subregion": "Polynesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "TO",
+   "name": "Tonga",
+   "region": "oceania",
+   "subregion": "Polynesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "TV",
+   "name": "Tuvalu",
+   "region": "oceania",
+   "subregion": "Polynesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "KI",
+   "name": "Kiribati",
+   "region": "oceania",
+   "subregion": "Micronesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "NR",
+   "name": "Nauru",
+   "region": "oceania",
+   "subregion": "Micronesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "PW",
+   "name": "Palau",
+   "region": "oceania",
+   "subregion": "Micronesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "MH",
+   "name": "Marshall Islands",
+   "region": "oceania",
+   "subregion": "Micronesia",
+   "national_portals": []
+  },
+  {
+   "iso2": "FM",
+   "name": "Micronesia",
+   "region": "oceania",
+   "subregion": "Micronesia",
+   "national_portals": []
+  }
+ ]
+}
