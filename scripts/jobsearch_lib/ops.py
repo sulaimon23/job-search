@@ -87,18 +87,20 @@ def _in_locality(row, locality):
 
 
 def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
-    statuses = ["in_progress", "pending"] + (["blocked"] if include_blocked else [])
-    for st in statuses:
-        row = next((r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id", (kind, st))
-                    if _in_locality(r, locality)), None)
-        if row:
-            s = _src(row)
-            remaining = sum(1 for r in conn.execute("SELECT region, country FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,))
-                            if _in_locality(r, locality))
-            terms = s["search_terms"] or list(default_terms or [])
-            return {"found": True, "source": s, "last_page": s["last_page"], "resumed": st == "in_progress", "search_terms": terms,
-                    "country_scope": s["country"] or s["region"], "remaining": remaining}
-    return {"found": False, "kind": kind, "source": None, "remaining": 0}
+    """Registry order (seq, id) wins among in_progress/pending sources; an in_progress source keeps its
+    last_page and is resumed (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
+    rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status IN ('in_progress','pending') ORDER BY seq, id", (kind,))
+            if _in_locality(r, locality)]
+    remaining = len(rows)
+    if include_blocked:
+        rows += [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status='blocked' ORDER BY seq, id", (kind,))
+                 if _in_locality(r, locality)]
+    if not rows:
+        return {"found": False, "kind": kind, "source": None, "remaining": 0}
+    s = _src(rows[0])
+    terms = s["search_terms"] or list(default_terms or [])
+    return {"found": True, "source": s, "last_page": s["last_page"], "resumed": s["status"] == "in_progress", "search_terms": terms,
+            "country_scope": s["country"] or s["region"], "remaining": remaining}
 
 
 def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
