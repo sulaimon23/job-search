@@ -1,0 +1,676 @@
+{
+  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university').",
+  "version": 1,
+  "identity": {
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "full_name": "Jane Doe",
+    "email": "jane@example.com",
+    "phone": "+254 700 000000",
+    "phone_country_code": "+254",
+    "phone_national": "700 000000"
+  },
+  "links": {
+    "portfolio": "https://janedoe.example.com/",
+    "linkedin": "https://www.linkedin.com/in/jane-doe-example/",
+    "github": "https://github.com/janedoe-example"
+  },
+  "location": {
+    "city": "Nairobi",
+    "country": "Kenya",
+    "country_iso2": "KE",
+    "region": "africa",
+    "display": "Nairobi, Kenya"
+  },
+  "timezone": {
+    "name": "Africa/Nairobi",
+    "utc_offset_hours": 3,
+    "label": "UTC+3"
+  },
+  "years_experience": 7,
+  "work_preferences": {
+    "fully_remote": true,
+    "international_remote": true,
+    "hybrid": true,
+    "relocation": true
+  },
+  "minimum_compensation": {
+    "amount": 3000,
+    "currency": "USD",
+    "period": "month",
+    "basis": "gross"
+  },
+  "cvs": {
+    "ai": {
+      "file": "Jane_Doe_AI.pdf",
+      "title": "AI Engineer / Evaluator",
+      "header_email": "jane@example.com"
+    },
+    "devops": {
+      "file": "Jane_Doe_DevOps.pdf",
+      "title": "DevOps & Cloud Engineer",
+      "header_email": "jane@example.com"
+    },
+    "generalist": {
+      "file": "Jane_Doe_Resume.pdf",
+      "title": "Senior Software Engineer",
+      "header_email": "jane@example.com"
+    }
+  },
+  "cv_tie_breaker": "generalist",
+  "experience": [
+    {
+      "name": "Example Corp",
+      "kind": "employment",
+      "cvs": [
+        "generalist",
+        "devops"
+      ]
+    },
+    {
+      "name": "Sample Contract Work",
+      "kind": "contract",
+      "cvs": [
+        "ai"
+      ]
+    }
+  ],
+  "education": [
+    {
+      "qualification": "BSc Computer Science",
+      "institution": "Example University",
+      "year": 2018,
+      "note": "Set year to null if your CVs disagree: the engine then treats it as UNKNOWN and never answers it."
+    }
+  ],
+  "certifications": [
+    {
+      "name": "Example Cloud Practitioner",
+      "issuer": "Example Issuer",
+      "date": "Jan 2025"
+    }
+  ],
+  "cv_warnings": [],
+  "known_answers": [
+    {
+      "key": "first_name",
+      "patterns": [
+        "(legal |given )?first name( \\(legal\\))?",
+        "given name",
+        "forename"
+      ],
+      "value": "Jane",
+      "source": "identity"
+    },
+    {
+      "key": "last_name",
+      "patterns": [
+        "(legal )?(last|family) name( \\(legal\\))?",
+        "surname"
+      ],
+      "value": "Doe",
+      "source": "identity"
+    },
+    {
+      "key": "preferred_name",
+      "patterns": [
+        "preferred (first )?name"
+      ],
+      "value": "Jane",
+      "source": "identity"
+    },
+    {
+      "key": "full_name",
+      "patterns": [
+        "(full |legal |full legal |complete )?name",
+        "(candidate|applicant) name",
+        "(first and last|first & last) name",
+        "name \\(first and last\\)"
+      ],
+      "value": "Jane Doe",
+      "source": "identity"
+    },
+    {
+      "key": "email",
+      "patterns": [
+        "(personal |contact |primary )?e-?mail( address)?",
+        "(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"
+      ],
+      "value": "jane@example.com",
+      "source": "identity.email"
+    },
+    {
+      "key": "phone_country_code",
+      "patterns": [
+        "(phone |mobile |telephone )?(number )?country (calling )?code",
+        "(phone )?dial(l)?ing code",
+        "phone prefix"
+      ],
+      "value": "+254",
+      "source": "identity.phone"
+    },
+    {
+      "key": "phone_national",
+      "patterns": [
+        "(mobile |cell |contact )?(phone|mobile|telephone|cell ?phone|cell)( number| no\\.?)?( \\((mobile|cell)\\))?\\W*(without|excluding|no|do not include|don'?t include|omit|exclude)( the)? (country|international|dial(l)?ing) ?(code|prefix)\\)?( please)?"
+      ],
+      "value": "700 000000",
+      "source": "identity.phone (national format)"
+    },
+    {
+      "key": "phone",
+      "patterns": [
+        "((mobile|cell|contact|primary|personal) )?(phone|mobile|telephone|cell ?phone|cell)( number| no\\.?)?( \\((mobile|cell|with country code|including country code)\\))?",
+        "contact (phone )?number",
+        "whatsapp( number)?",
+        "mobile phone( number)?",
+        "phone number (with|including) (the )?country code"
+      ],
+      "value": "+254 700 000000",
+      "source": "identity.phone"
+    },
+    {
+      "key": "city",
+      "patterns": [
+        "(current |home )?city",
+        "city of residence",
+        "city \\(current\\)",
+        "(which|what) city (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)"
+      ],
+      "value": "Nairobi",
+      "source": "location.city"
+    },
+    {
+      "key": "state",
+      "patterns": [
+        "(current )?(state|province)( ?/ ?(province|region|state))?"
+      ],
+      "value": "Nairobi County",
+      "source": "location (state/province, derived from city)"
+    },
+    {
+      "key": "country",
+      "patterns": [
+        "(current )?country( of residence)?",
+        "country \\(current\\)",
+        "residence country",
+        "(which|what) country (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)",
+        "in which country do you (currently )?(live|reside)",
+        "country (where )?you (currently )?(live|reside)( in)?"
+      ],
+      "value": "Kenya",
+      "source": "location.country"
+    },
+    {
+      "key": "resides_in_kenya",
+      "patterns": [
+        "(do you|are you) (currently )?(reside|live|living|based|located|resident) (in|within) (kenya|nairobi)(, kenya)?",
+        "(are you )?(currently )?(a )?resident (of|in) kenya"
+      ],
+      "value": "Yes",
+      "source": "location",
+      "boolean": true
+    },
+    {
+      "key": "location",
+      "patterns": [
+        "(current |home )?location",
+        "location \\(city(,| and) country\\)",
+        "location \\(city\\)",
+        "city(,| and) country",
+        "current city and country",
+        "where are you (currently )?(based|located)",
+        "where do you (currently )?(live|reside)"
+      ],
+      "value": "Nairobi, Kenya",
+      "source": "location.display"
+    },
+    {
+      "key": "timezone",
+      "patterns": [
+        "(current )?time ?zone",
+        "(what|which) time ?zone are you (currently )?(in|based in|located in)"
+      ],
+      "value": "Africa/Nairobi (UTC+3, EAT)",
+      "source": "timezone"
+    },
+    {
+      "key": "linkedin",
+      "patterns": [
+        "(link to (your )?)?linked ?in( profile)?( url| link| address)?",
+        "linked ?in profile url"
+      ],
+      "value": "https://www.linkedin.com/in/jane-doe-example/",
+      "source": "links.linkedin"
+    },
+    {
+      "key": "github",
+      "patterns": [
+        "(link to (your )?)?git ?hub( profile)?( url| link| address)?"
+      ],
+      "value": "https://github.com/janedoe-example",
+      "source": "links.github"
+    },
+    {
+      "key": "portfolio",
+      "patterns": [
+        "(personal )?(website|web site|homepage|portfolio)( url| link| address)?",
+        "personal (site|url)",
+        "(link to (your )?)?portfolio( website)?( url| link)?",
+        "portfolio ?(/|or|&) ?(personal )?website( url| link)?",
+        "(personal )?website ?(/|or|&) ?portfolio( url| link)?"
+      ],
+      "value": "https://janedoe.example.com/",
+      "source": "links.portfolio"
+    },
+    {
+      "key": "years_experience_total",
+      "patterns": [
+        "(total )?(number of )?years of (total |overall )?(professional )?(software (engineering |development )?)?(work(ing)? )?experience",
+        "how many years of (total |overall )?(professional )?(software (engineering |development )?)?(work(ing)? )?experience do you have( in total| overall)?",
+        "(total )?(professional )?experience \\((in )?years\\)",
+        "total (professional )?experience in years"
+      ],
+      "value": "7",
+      "source": "profile: years of professional experience (generic total-years questions only)"
+    },
+    {
+      "key": "willing_to_relocate",
+      "patterns": [
+        "(are you |would you be )?(willing|open) to relocat(e|ion)",
+        "willingness to relocate"
+      ],
+      "value": "Yes",
+      "source": "work_preferences.relocation",
+      "boolean": true
+    },
+    {
+      "key": "open_to_remote",
+      "patterns": [
+        "(are you )?(open|comfortable|willing|happy|able) (to work(ing)?|working|with working) (fully |100% )?remote(ly)?",
+        "(are you )?(open|comfortable) (to|with) remote work"
+      ],
+      "value": "Yes",
+      "source": "work_preferences.remote",
+      "boolean": true
+    },
+    {
+      "key": "highest_education",
+      "patterns": [
+        "(highest|current) (level of )?(education|degree|qualification)( level| attained| obtained| completed)?",
+        "education( level)?",
+        "level of education",
+        "what is (your )?highest (level of education|degree|qualification)( attained| obtained| completed)?"
+      ],
+      "value": "BSc Computer Science, Example University",
+      "source": "education"
+    },
+    {
+      "key": "graduation_year_bachelor",
+      "patterns": [
+        "(example\\s+university|bachelor'?s?( degree)?|bsc|highest (level of )?(education|degree|qualification)) (graduation|completion) year",
+        "(example\\s+university|bachelor'?s?( degree)?|bsc|highest (level of )?(education|degree|qualification)) year of (graduation|completion)",
+        "(graduation|completion) year \\((example\\s+university|bachelor'?s?( degree)?|bsc)\\)",
+        "year of (graduation|completion) \\((example\\s+university|bachelor'?s?( degree)?|bsc)\\)"
+      ],
+      "value": "2018",
+      "source": "education (only labels that name the bachelor/BSc or highest degree)"
+    },
+    {
+      "key": "school",
+      "patterns": [
+        "(school|university|college|institution|educational institution|school ?/ ?university|university ?/ ?college|college ?/ ?university|school or university)( name)?",
+        "name of (your )?(school|university|college|institution)"
+      ],
+      "value": "Example University",
+      "source": "education"
+    },
+    {
+      "key": "degree",
+      "patterns": [
+        "degree( name| title)?"
+      ],
+      "value": "BSc Computer Science",
+      "source": "education"
+    },
+    {
+      "key": "field_of_study",
+      "patterns": [
+        "field of study",
+        "major",
+        "discipline",
+        "area of study",
+        "major ?/ ?field of study",
+        "field of study ?/ ?major"
+      ],
+      "value": "Computer Science",
+      "source": "education"
+    },
+    {
+      "key": "how_did_you_hear",
+      "patterns": [
+        "how did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening)|the (job|role|position|opportunity))",
+        "where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
+        "how did you find us",
+        "(referral|application|candidate) source",
+        "source"
+      ],
+      "value": "<SOURCE>",
+      "source": "placeholder: replace with the name of the job source"
+    },
+    {
+      "key": "resume_cv",
+      "patterns": [
+        "((upload|attach) )?(your )?(resume|résumé|cv|curriculum vitae)( ?(/|or) ?(resume|résumé|cv))?( (file|upload|document))?( \\([^)]*\\))?"
+      ],
+      "value": "<CV>",
+      "source": "placeholder: replace with the selected CV file",
+      "kinds": [
+        "file"
+      ]
+    }
+  ],
+  "unknown_patterns": [
+    {
+      "category": "third_party",
+      "legal": false,
+      "patterns": [
+        "\\breferr(er|ers|er's|ee|ees)\\b",
+        "\\breferee",
+        "\\bwho\\s+referred\\b",
+        "\\breferral('s)?\\s+(name|email|e-mail|phone|contact|linkedin)\\b",
+        "\\brecruiter",
+        "\\bhiring\\s+manager",
+        "\\bmanager",
+        "\\bsupervisor",
+        "\\bemployer",
+        "\\bcompany('s)?\\b",
+        "\\bemergency\\b",
+        "\\bnext\\s+of\\s+kin\\b",
+        "\\b(spouse|guardian|parent|parents|relative|colleague|contact\\s+person)\\b",
+        "\\bposting\\b",
+        "\\bjob\\s+(post|ad|advert|advertisement|listing)\\b",
+        "\\bsaw\\s+(this|the)\\s+(job|role|position|opening|vacancy|ad)\\b",
+        "\\bjob\\s+location\\b",
+        "\\b(job|posting|vacancy|role|position)\\s+(url|link)\\b",
+        "\\bapplying\\s+(for|to)\\b",
+        "\\boffice\\b",
+        "\\bprevious\\b",
+        "\\bformer\\b",
+        "\\bpast\\s+(employer|role|job|position)",
+        "\\bwork\\s+location\\b",
+        "\\bpreferred\\s+(\\w+\\s+)?location\\b",
+        "\\blocation\\s+(preference|you\\s+are\\s+applying)",
+        "\\b(which|what)\\s+location\\b"
+      ]
+    },
+    {
+      "category": "cover_letter",
+      "legal": false,
+      "patterns": [
+        "\\bcover\\s*letter\\b",
+        "\\bmotivation\\s+letter\\b",
+        "\\bletter\\s+of\\s+(motivation|interest)\\b"
+      ]
+    },
+    {
+      "category": "consent_declaration",
+      "legal": true,
+      "patterns": [
+        "\\bconsent",
+        "\\bagree\\b",
+        "\\bagreement\\b",
+        "\\backnowledg",
+        "\\bprivacy\\b",
+        "\\bterms\\b",
+        "\\bcertify\\b",
+        "\\battest",
+        "\\bdeclar(e|ation)\\b",
+        "\\bgdpr\\b",
+        "\\bdata\\s+(processing|protection|retention)\\b"
+      ]
+    },
+    {
+      "category": "contact_preference",
+      "legal": false,
+      "patterns": [
+        "\\bopt[\\s-]?(in|out)\\b",
+        "\\btext\\s+messages?\\b",
+        "\\bsms\\b",
+        "\\bmarketing\\b",
+        "\\bnewsletter",
+        "\\bsubscri",
+        "\\b(contact|contacting|call|calling|text|texting|email|e-mail|emailing|message|reach)\\s+(you|me)\\b",
+        "\\bmay\\s+we\\b",
+        "\\bcan\\s+we\\s+(contact|email|call|text|reach)",
+        "\\bokay\\s+with\\s+us\\b",
+        "\\bok\\s+with\\s+us\\b",
+        "\\bpermission\\b",
+        "\\b(email|e-mail|communication|contact)\\s+preference",
+        "\\bother\\s+(roles|opportunities|positions|jobs)\\b",
+        "\\bwhatsapp\\s+(updates|messages)\\b",
+        "\\bfuture\\s+(roles|opportunities|openings)\\b"
+      ]
+    },
+    {
+      "category": "timezone_commitment",
+      "legal": false,
+      "patterns": [
+        "\\boverlap",
+        "\\b(est|edt|pst|pdt|cst|cdt|mst|mdt|cet|cest|bst|aest|ist|sgt|jst)\\b",
+        "\\b(pacific|eastern|central|mountain)\\s+(standard\\s+)?time\\b",
+        "\\b(can|could|are|will|would|do)\\s+you\\b.{0,50}\\btime\\s*-?zones?\\b",
+        "\\btime\\s*-?zones?\\b.{0,40}\\b(work|overlap|available|able|commit|willing|hours|flexib)",
+        "\\b(work|working|available|availability)\\b.{0,40}\\b(business|working|office|core)\\s+hours\\b"
+      ]
+    },
+    {
+      "category": "education_status",
+      "legal": false,
+      "patterns": [
+        "\\benrolled\\b",
+        "\\bcurrently\\s+(studying|a\\s+student|attending|pursuing|in\\s+school)",
+        "\\bstudent\\b",
+        "\\bdid\\s+you\\s+(attend|graduate|complete|study|finish)",
+        "\\bhave\\s+you\\s+(attended|completed|graduated|studied|obtained|earned|finished)",
+        "\\b(high|secondary|primary)\\s+school\\b",
+        "\\bdo\\s+you\\s+have\\s+an?\\s+(degree|bachelor|master|phd|diploma|university)",
+        "\\bdegree\\s+(in|of)\\b",
+        "\\b(computer\\s+science|cs|stem|engineering|technical|related)\\s+(degree|field)\\b",
+        "\\b(bachelor|master|phd|doctorate|mba|bsc|msc)('?s)?\\s+(degree\\s+)?(in|of)\\b"
+      ]
+    },
+    {
+      "category": "work_authorization",
+      "legal": true,
+      "patterns": [
+        "\\b(legally\\s+)?(authori[sz]ed|eligible|entitled|permitted|allowed)\\s+to\\s+work\\b",
+        "\\bright\\s+to\\s+work\\b",
+        "\\bwork\\s+(authori[sz]ation|permit|eligibility|rights)\\b",
+        "\\bemployment\\s+(authori[sz]ation|eligibility)\\b",
+        "\\blegal(ly)?\\s+(able|permitted)\\s+to\\s+work"
+      ]
+    },
+    {
+      "category": "visa_sponsorship",
+      "legal": true,
+      "patterns": [
+        "\\bsponsor(ship|ed)?\\b",
+        "\\bvisa\\b",
+        "\\bimmigration\\b",
+        "\\bresidence\\s+permit\\b"
+      ]
+    },
+    {
+      "category": "security_clearance",
+      "legal": true,
+      "patterns": [
+        "\\b(security\\s+)?clearance\\b"
+      ]
+    },
+    {
+      "category": "criminal_record",
+      "legal": true,
+      "patterns": [
+        "\\bcriminal\\b",
+        "\\bconvict(ed|ions?)\\b",
+        "\\bfelony\\b",
+        "\\bbackground\\s+check\\b"
+      ]
+    },
+    {
+      "category": "nationality_citizenship",
+      "legal": false,
+      "patterns": [
+        "\\bnationalit(y|ies)\\b",
+        "\\bcitizen(ship)?\\b"
+      ]
+    },
+    {
+      "category": "passport_identity",
+      "legal": false,
+      "patterns": [
+        "\\bpassport\\b",
+        "\\bnational\\s+id\\b",
+        "\\bid\\s+number\\b",
+        "\\bsocial\\s+security\\b",
+        "\\bssn\\b",
+        "\\btax\\s+id\\b"
+      ]
+    },
+    {
+      "category": "references",
+      "legal": false,
+      "patterns": [
+        "\\breferences?\\b(?!\\s+(number|code|id)\\b)",
+        "\\breferees?\\b"
+      ]
+    },
+    {
+      "category": "availability_notice",
+      "legal": false,
+      "patterns": [
+        "\\bnotice\\s+period\\b",
+        "\\bstart\\s+date\\b",
+        "\\bearliest\\s+start",
+        "\\bavailab(le|ility)\\s+(date|to\\s+start)",
+        "\\bwhen\\s+(can|could)\\s+you\\s+(start|join)",
+        "\\bavailable\\s+from\\b",
+        "\\bdate\\s+available\\b",
+        "\\bhow\\s+soon\\b"
+      ]
+    },
+    {
+      "category": "current_salary",
+      "legal": false,
+      "patterns": [
+        "\\bcurrent\\s+(salary|compensation|pay|ctc|remuneration|package|earnings?)\\b",
+        "\\bpresent\\s+salary\\b",
+        "\\bsalary\\s+history\\b",
+        "\\bcurrent\\s+annual\\b"
+      ]
+    },
+    {
+      "category": "expected_salary",
+      "legal": false,
+      "patterns": [
+        "\\b(expected|desired|target|required|preferred)\\s+(base\\s+)?(salary|compensation|pay|rate|remuneration|ctc)\\b",
+        "\\bsalary\\s+(expectations?|requirements?)\\b",
+        "\\bcompensation\\s+expectations?\\b",
+        "\\bexpected\\s+(hourly|annual|monthly)\\b",
+        "\\b(hourly|day)\\s+rate\\b"
+      ]
+    },
+    {
+      "category": "degree_classification_gpa",
+      "legal": false,
+      "patterns": [
+        "\\bgpa\\b",
+        "\\bcgpa\\b",
+        "\\bgrade\\s+point\\b",
+        "\\bdegree\\s+(classification|class|result|grade)\\b",
+        "\\bclass\\s+of\\s+degree\\b",
+        "\\bfinal\\s+grade\\b"
+      ]
+    },
+    {
+      "category": "graduation_year",
+      "legal": false,
+      "patterns": [
+        "^(?!(?=.*\\b(example\\s+university|bachelor|bsc)|.*\\bhighest\\s+(level\\s+of\\s+)?(education|degree|qualification)\\b)(?!.*\\b(diploma|master|phd|doctorate|nd)\\b)(?=.*\\b(graduation|completion)\\s+year\\b|.*\\byear\\s+of\\s+(graduation|completion)\\b)(?!.*\\b(gpa|date|month|expected|status)\\b)).*\\bgraduat(ed|ion)\\b",
+        "^(?!(?=.*\\b(example\\s+university|bachelor|bsc)|.*\\bhighest\\s+(level\\s+of\\s+)?(education|degree|qualification)\\b)(?!.*\\b(diploma|master|phd|doctorate|nd)\\b)(?=.*\\b(graduation|completion)\\s+year\\b|.*\\byear\\s+of\\s+(graduation|completion)\\b)(?!.*\\b(gpa|date|month|expected|status)\\b)).*\\byear\\s+of\\s+(graduation|completion)\\b",
+        "^(?!(?=.*\\b(example\\s+university|bachelor|bsc)|.*\\bhighest\\s+(level\\s+of\\s+)?(education|degree|qualification)\\b)(?!.*\\b(diploma|master|phd|doctorate|nd)\\b)(?=.*\\b(graduation|completion)\\s+year\\b|.*\\byear\\s+of\\s+(graduation|completion)\\b)(?!.*\\b(gpa|date|month|expected|status)\\b)).*\\bcompletion\\s+(year|date)\\b",
+        "\\bend\\s+year\\b"
+      ]
+    },
+    {
+      "category": "date_of_birth_age",
+      "legal": false,
+      "patterns": [
+        "\\bdate\\s+of\\s+birth\\b",
+        "\\bdob\\b",
+        "\\bbirth\\s*date\\b",
+        "\\bbirthday\\b",
+        "\\bhow\\s+old\\b",
+        "\\bage\\b"
+      ]
+    },
+    {
+      "category": "eeo",
+      "legal": false,
+      "patterns": [
+        "\\bgender\\b",
+        "\\bsex\\b",
+        "\\bpronouns?\\b",
+        "\\bethnic",
+        "\\brace\\b",
+        "\\bracial\\b",
+        "\\bveteran\\b",
+        "\\bdisabilit",
+        "\\bhispanic",
+        "\\blatino",
+        "\\bsexual\\s+orientation\\b",
+        "\\bself[- ]?identif",
+        "\\btransgender\\b",
+        "\\bmilitary\\s+(status|service)\\b",
+        "\\bprotected\\s+class"
+      ]
+    },
+    {
+      "category": "years_experience_technology",
+      "legal": false,
+      "patterns": [
+        "\\byears?\\b.{0,50}\\bexperience\\b.{0,40}\\b(with|using|in|on|working\\s+with)\\s+(?!(software|professional|total|overall|web|full|front|back|engineering|development|programming|the\\s+(industry|field)|this\\s+(field|industry|role)|your\\s+(career|field)|a\\s+professional|tech|it)\\b)[a-z0-9.#+]",
+        "\\byears?\\s+of\\s+(?!(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|experience|web|full|front|back)\\b)[a-z0-9.#+/-]{2,}(\\s+[a-z0-9.#+/-]+){0,2}\\s+experience\\b",
+        "\\bexperience\\b.{0,30}\\b(with|in|using)\\b.{0,40}\\(?\\byears?\\b"
+      ]
+    },
+    {
+      "category": "residence_outside_kenya",
+      "legal": false,
+      "patterns": [
+        "\\b(currently\\s+)?(reside|live|living|based|located)\\s+(in|within)\\s+(the\\s+)?(?!kenya\\b|nairobi\\b)[a-z]",
+        "\\bresident\\s+of\\s+(the\\s+)?(?!kenya\\b|nairobi\\b)[a-z]",
+        "\\bcurrent(ly)?\\s+resident\\s+in\\b(?!\\s+kenya)"
+      ]
+    },
+    {
+      "category": "certifications",
+      "legal": false,
+      "patterns": [
+        "\\bcertifications?\\b",
+        "\\blicen[sc]es?\\b",
+        "\\bprofessional\\s+certif"
+      ]
+    },
+    {
+      "category": "total_experience_qualified",
+      "legal": false,
+      "patterns": [
+        "\\byears?\\b.{0,60}\\b(outside|abroad|international|managing|leading|lead|management|leadership|remote|remotely|startup|enterprise|agency|freelanc(?:e|ing)|contract|consult)",
+        "\\b(managing|leading)\\s+(teams?|people|engineers)\\b"
+      ]
+    }
+  ],
+  "form_matching_note": "known_answers patterns must match the WHOLE normalised label (lower-case; leading 'your', trailing '*', '(required)' and punctuation removed). unknown_patterns are searched anywhere in the label and win over known_answers; category third_party is checked first. Entries with boolean:true are the only ones allowed to answer yes/no questions. kinds restricts the field kinds an entry may answer (file fields are only answered by entries whose kinds include 'file'). Choice fields (select/radio/checkbox) are answered only with an exact (case-insensitive) option."
+}

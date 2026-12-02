@@ -9,3 +9,6 @@ cvs/
 # misc
 .DS_Store
 __pycache__/
+
+# local Claude Code settings
+.claude/settings.local.json
