@@ -113,7 +113,7 @@ def source_next(conn, kind, default_terms=None, include_blocked=False, locality=
     return _next_payload(rows[0], default_terms, remaining)
 
 
-SOURCE_LOCK_TTL = 3600
+SOURCE_LOCK_TTL = 900  # short so a dead agent's claim frees quickly; live agents heartbeat via source_update
 
 
 def source_lock_key(sid):
@@ -159,11 +159,16 @@ def source_release(conn, sid, owner):
 def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
     if status not in SOURCE_STATUS:
         raise UsageError("invalid source status %r" % status)
-    now = db.now_iso()
+    nowdt = db.utcnow()
+    now = db.iso(nowdt)
     with db.tx(conn):
         row = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
         if not row:
             return {"updated": False, "error": "unknown source id %r" % sid}
+        # Heartbeat: extend a LIVE source:<id> lock (any owner) to at least now+SOURCE_LOCK_TTL. Never creates a lock,
+        # never revives an expired one, never shortens a longer explicit --ttl.
+        conn.execute("UPDATE locks SET expires_at=MAX(expires_at, ?) WHERE key=? AND expires_at>?",
+                     (db.iso(nowdt + datetime.timedelta(seconds=SOURCE_LOCK_TTL)), source_lock_key(sid), now))
         lp = row["last_page"] if last_page is None else int(last_page)
         conn.execute("UPDATE sources SET status=?, last_page=?, note=COALESCE(?,note), last_run_id=COALESCE(?,last_run_id), updated_at=? WHERE id=?",
                      (status, lp, note, run_id, now, sid))

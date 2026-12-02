@@ -108,10 +108,51 @@ class SourceClaimTests(BaseCase):
 
     def test_ttl_default_and_explicit(self):
         r = self.claim("R-1:a")
-        self.assertAlmostEqual(self.env.sql("SELECT (julianday(expires_at)-julianday(claimed_at))*86400 d FROM locks")[0]["d"], 3600, delta=1)
+        self.assertAlmostEqual(self.env.sql("SELECT (julianday(expires_at)-julianday(claimed_at))*86400 d FROM locks")[0]["d"], 900, delta=1)
         self.assertEqual(r["expires_at"], self.env.sql("SELECT expires_at FROM locks")[0]["expires_at"])
         self.claim("R-1:b", "job_board", "--ttl", "60")
         self.assertAlmostEqual(self.env.sql("SELECT (julianday(expires_at)-julianday(claimed_at))*86400 d FROM locks WHERE owner='R-1:b'")[0]["d"], 60, delta=1)
+
+    def _lock(self, key="source:globalboard"):
+        rows = self.env.sql("SELECT owner, expires_at FROM locks WHERE key=?", (key,))
+        return rows[0] if rows else None
+
+    def test_source_update_heartbeat_extends_live_lock(self):
+        self.claim("R-1:a")
+        self.env.sql("UPDATE locks SET expires_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','+60 seconds') WHERE key='source:globalboard'")
+        before = self._lock()["expires_at"]
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--last-page", "2")
+        lock = self._lock()
+        self.assertGreater(lock["expires_at"], before)
+        self.assertEqual(lock["owner"], "R-1:a")  # owner untouched
+        left = self.env.sql("SELECT (julianday(expires_at)-julianday('now'))*86400 d FROM locks WHERE key='source:globalboard'")[0]["d"]
+        self.assertAlmostEqual(left, 900, delta=5)
+        self.assertIsNone(self._lock("source:workafro"))  # other sources untouched
+
+    def test_source_update_heartbeat_never_shortens_longer_ttl(self):
+        self.claim("R-1:a", "job_board", "--ttl", "3000")
+        before = self._lock()["expires_at"]
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress")
+        self.assertEqual(self._lock()["expires_at"], before)
+
+    def test_source_update_heartbeat_ignores_missing_and_expired_locks(self):
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress")
+        self.assertFalse(self.env.sql("SELECT 1 FROM locks"))  # never creates a lock
+        self.claim("R-1:crashed")
+        self.env.sql("UPDATE locks SET expires_at='2000-01-01T00:00:00Z' WHERE key='source:globalboard'")
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--last-page", "3")
+        self.assertEqual(self._lock()["expires_at"], "2000-01-01T00:00:00Z")  # not revived
+        r = self.claim("R-1:new")
+        self.assertEqual((r["source"]["id"], r["in_flight"]), ("globalboard", 0))
+        self.assertEqual(self._lock()["owner"], "R-1:new")
+
+    def test_source_update_heartbeat_leaves_country_and_unrelated_locks(self):
+        self.run_cli("lock", "claim", "--key", "country:NG", "--owner", "R-1:o", "--ttl", "60")
+        self.run_cli("lock", "claim", "--key", "globalboard", "--owner", "R-1:o", "--ttl", "60")
+        before = {r["key"]: r["expires_at"] for r in self.env.sql("SELECT key, expires_at FROM locks")}
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress")
+        after = {r["key"]: r["expires_at"] for r in self.env.sql("SELECT key, expires_at FROM locks")}
+        self.assertEqual(before, after)
 
     def test_include_blocked_and_payload_matches_plain_next(self):
         plain = self.run_cli("source", "next", "--kind", "job_board")
