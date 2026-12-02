@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "tie_breaker": "generalist",
+  "title_multiplier": 1.5,
+  "notes": "Example. Copy to <workspace>/job-search-config/cv-selection.json. Keys must match the keys under `cvs` in candidate-profile.json. score = category_bonus (if a category_titles regex matches the title) + sum of keyword weights found in title+description+required_skills (x title_multiplier when also in the title). Ties go to tie_breaker. Tune the keywords to the evidence each of your CVs really contains.",
+  "cvs": {
+    "ai": {
+      "category_bonus": 6,
+      "category_titles": [
+        "\\bai\\s+(trainer|engineer|developer|specialist|evaluator|rater|annotator)",
+        "\\bllm\\b",
+        "\\brag\\b",
+        "\\bagent(ic|s)?\\b",
+        "\\bevaluator\\b",
+        "\\bgenerative\\s+ai\\b",
+        "\\bprompt\\s+engineer"
+      ],
+      "evidence_keywords": {
+        "ai\\s+train(er|ing)": 3,
+        "evaluat(or|ion|ing)s?": 3,
+        "ai\\s+agents?": 2,
+        "agents?": 1,
+        "software\\s+engineer": 0.5,
+        "\\bai\\b": 0.5,
+        "training": 1
+      }
+    },
+    "devops": {
+      "category_bonus": 6,
+      "category_titles": [
+        "\\bdevops\\b",
+        "\\bcloud\\b",
+        "\\baws\\b",
+        "\\bazure\\b",
+        "\\bplatform\\s+engineer",
+        "\\binfrastructure\\b",
+        "\\bsre\\b",
+        "site\\s+reliability"
+      ],
+      "evidence_keywords": {
+        "\\becs\\b": 3,
+        "fargate": 3,
+        "\\becr\\b": 2,
+        "lambda": 2,
+        "\\bs3\\b": 1.5,
+        "\\brds\\b": 2,
+        "dynamodb": 2,
+        "api\\s+gateway": 2,
+        "\\biam\\b": 2,
+        "\\bvpc\\b": 2,
+        "secrets\\s+manager": 2,
+        "load\\s+balancer": 1.5,
+        "\\bsns\\b": 1.5,
+        "azure": 2,
+        "azure\\s+functions": 2,
+        "docker": 2,
+        "docker[- ]compose": 1.5,
+        "postgres(ql)?": 1,
+        "rekognition": 2,
+        "\\baws\\b": 2,
+        "cloud": 1,
+        "serverless": 1.5,
+        "containeri[sz]ed": 1.5,
+        "ci\\s*/?\\s*cd": 1.5,
+        "semantic[- ]release": 1
+      }
+    },
+    "generalist": {
+      "category_bonus": 6,
+      "category_titles": [
+        "front[\\s-]?end",
+        "\\breact(\\.?js)?\\b",
+        "\\bangular\\b",
+        "\\btypescript\\b|\\bts\\b",
+        "next\\.?js",
+        "full[\\s-]?stack",
+        "software\\s+engineer",
+        "web\\s+developer",
+        "\\bui\\s+engineer"
+      ],
+      "evidence_keywords": {
+        "angular": 3,
+        "rxjs": 2,
+        "\\bsignals\\b": 1.5,
+        "\\breact(\\.?js)?\\b": 3,
+        "next\\.?js": 2.5,
+        "typescript": 2.5,
+        "javascript": 1.5,
+        "preact": 1,
+        "tanstack|react\\s+query": 1.5,
+        "tailwind": 1.5,
+        "design\\s+systems?": 2,
+        "wcag|accessib\\w+": 1.5,
+        "front[\\s-]?end": 2,
+        "\\bllm\\b": 2.5,
+        "\\brag\\b": 2.5,
+        "\\bsse\\b|server[- ]sent\\s+events": 1.5,
+        "(agent\\s+)?tool\\s+calling|function\\s+calling": 2,
+        "agents?": 1,
+        "node(\\.?js)?\\b": 2,
+        "express": 2,
+        "mongodb": 1.5,
+        "mysql": 1,
+        "postgres(ql)?": 1,
+        "firebase": 1,
+        "azure\\s+functions": 1,
+        "\\bzod\\b": 1,
+        "\\baws\\b": 1,
+        "docker": 1,
+        "ci\\s*/?\\s*cd": 1.5,
+        "semantic[- ]release": 1,
+        "\\bjest\\b": 1,
+        "jasmine": 1,
+        "vitest": 1,
+        "cypress": 1.5,
+        "playwright": 1.5
+      }
+    }
+  }
+}

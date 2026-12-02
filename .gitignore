@@ -1,9 +1,9 @@
 # personal data
 *.pdf
 *.xlsx
-.job-search-state/
-job-search-config/
-cvs/
+/.job-search-state/
+/job-search-config/
+/cvs/
 *.db*
 
 # misc
