@@ -3,9 +3,13 @@ import datetime
 import json
 import math
 import os
+import re
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import db
+from . import locality as localitymod
 from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
+from .countries import norm_country
 from .paths import UsageError
 from .rules import SKIP_CODES
 
@@ -23,6 +27,7 @@ FORBIDDEN = {
     "run": set(),
 }
 VERIFIED_STATUSES = ("verified", "valid", "deliverable", "published_official")
+PSEUDO_COUNTRIES = ("GLOBAL",)  # coverage rows for global/remote searches; never a country in coverage_status
 DUP_CODES = ("SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH")
 
 
@@ -37,6 +42,14 @@ def forbidden_result(mode, action):
 
 def _s(v):
     return "" if v is None else str(v).strip()
+
+
+def require_text(p, *keys):
+    """Usage error (exit 2) when a JSON input field is present but not a string (null/absent is fine)."""
+    for k in keys:
+        v = p.get(k)
+        if v is not None and not isinstance(v, str):
+            raise UsageError("%s must be a string, got %s" % (k, type(v).__name__))
 
 
 def _event(conn, run_id, typ, ref, detail=""):
@@ -68,13 +81,20 @@ def _src(row):
     return d
 
 
-def source_next(conn, kind, default_terms=None, include_blocked=False):
+def _in_locality(row, locality):
+    """Locality only hides a source from `source next`; its status in the DB is never changed."""
+    return locality is None or localitymod.source_allowed(locality, row["region"], row["country"])
+
+
+def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
     statuses = ["in_progress", "pending"] + (["blocked"] if include_blocked else [])
     for st in statuses:
-        row = conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id LIMIT 1", (kind, st)).fetchone()
+        row = next((r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status=? ORDER BY seq, id", (kind, st))
+                    if _in_locality(r, locality)), None)
         if row:
             s = _src(row)
-            remaining = conn.execute("SELECT count(*) FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,)).fetchone()[0]
+            remaining = sum(1 for r in conn.execute("SELECT region, country FROM sources WHERE kind=? AND status IN ('pending','in_progress')", (kind,))
+                            if _in_locality(r, locality))
             terms = s["search_terms"] or list(default_terms or [])
             return {"found": True, "source": s, "last_page": s["last_page"], "resumed": st == "in_progress", "search_terms": terms,
                     "country_scope": s["country"] or s["region"], "remaining": remaining}
@@ -164,9 +184,11 @@ def _country_status(conn, iso):
             "global_remote_searches": agg["g"], "country_specific_searches": agg["c"], "qualifying": agg["q"], "last_searched": agg["last_at"]}
 
 
-def coverage_status(conn, region=None, country=None):
+def coverage_status(conn, region=None, country=None, locality=None):
     rows = conn.execute("SELECT iso2, name, region, subregion FROM countries ORDER BY iso2").fetchall()
-    known = {r["iso2"] for r in rows}
+    known = {r["iso2"] for r in rows}  # all registry countries, so out-of-locality ones are not re-added below
+    if locality is not None and not region and not country:  # an explicit --region/--country is never filtered
+        rows = [r for r in rows if localitymod.country_allowed(locality, r["iso2"])]
     items = []
     for r in rows:
         if region and (r["region"] or "").lower() != region.lower():
@@ -178,7 +200,7 @@ def coverage_status(conn, region=None, country=None):
         items.append(d)
     if not region:
         for r in conn.execute("SELECT DISTINCT country FROM coverage").fetchall():
-            if r["country"] not in known and (not country or r["country"] == country.upper()):
+            if r["country"] not in known and r["country"] not in PSEUDO_COUNTRIES and (not country or r["country"] == country.upper()):
                 d = _country_status(conn, r["country"])
                 d.update({"name": None, "region": None, "subregion": None})
                 items.append(d)
@@ -302,12 +324,52 @@ def _ats_identity(p):
     return keys
 
 
+_JOB_ID_PARAMS = {"id", "jid", "job", "jobid", "job_id", "gh_jid", "req", "reqid", "requisition", "requisitionid", "posting", "postingid", "vacancy", "vacancyid", "jk"}
+_GENERIC_PARAM_VALUES = {"all", "any", "none", "null", "list", "search", "open", "jobs", "careers", "apply", "new", "true", "false"}
+_UUID_RX = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def _id_like_token(tok):
+    """A run of >= 5 digits, or a hex token of >= 8 chars that contains a digit (never a 4-digit year or a version such as v2)."""
+    return bool(re.fullmatch(r"\d{5,}", tok) or (len(tok) >= 8 and re.fullmatch(r"[0-9a-f]+", tok, re.I) and re.search(r"\d", tok)))
+
+
+def vacancy_specific_url(url):
+    """True when a URL visibly names one vacancy: ATS identity, an id-like last path segment, or an id-like job parameter.
+
+    Shared careers/apply pages (``/careers``, ``/careers/2024``, ``/apply/v2``, ``?job=all``, a Workday listing) are not.
+    """
+    c = canonical_url(url)
+    if not c:
+        return False
+    if ats_keys(url):
+        return True
+    sp = urlsplit(c)
+    last = unquote(sp.path.rstrip("/").rsplit("/", 1)[-1])
+    if _UUID_RX.search(last) or any(_id_like_token(t) for t in re.split(r"[^0-9A-Za-z]+", last) if t):
+        return True
+    for k, v in parse_qsl(sp.query, keep_blank_values=True):
+        v = v.strip()
+        if k.lower() in _JOB_ID_PARAMS and re.search(r"\d", v) and v.lower() not in _GENERIC_PARAM_VALUES:
+            return True
+    return False
+
+
+def _apply_key_bounds(c):
+    """opp_keys range holding every ``apply:<c> <job_id>`` row (one row per opportunity that used this application URL)."""
+    base = "apply:" + c.replace(" ", "%20") + " "
+    return base, base[:-1] + "!"
+
+
 def _opp_keys(p):
+    """Probe keys. The application URL is kept in its own ``apply:`` namespace (stored per opportunity as ``apply:<url> <job_id>``)."""
     keys = []
-    for u in (p.get("job_url"), p.get("application_url")):
-        c = canonical_url(u)
-        if c and "url:" + c not in keys:
-            keys.append("url:" + c)
+    c = canonical_url(p.get("job_url"))
+    if c:
+        keys.append("url:" + c)
+    ac = canonical_url(p.get("application_url"))
+    if ac:
+        keys.append("apply:" + ac.replace(" ", "%20"))
     for k in _ats_identity(p):
         keys.append("ats:" + k)
     en, tn = norm_employer(p.get("employer")), norm_title(p.get("title"))
@@ -316,6 +378,34 @@ def _opp_keys(p):
     if en and tn:
         keys.append("et:%s|%s" % (en, tn))
     return keys
+
+
+def _store_keys(conn, keys, jid):
+    for k in keys:
+        if k.startswith("apply:"):
+            k = "%s %s" % (k, jid)
+        conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
+
+
+def _key_hits(conn, k):
+    """[(job_id, matched stored key without the job suffix)] an opportunity probe key points at.
+
+    ``url:X`` matches a stored job URL X or application URL X; ``apply:X`` matches a stored job URL X, and another record's
+    application URL X only when X is vacancy-specific (a shared careers page never merges distinct vacancies).
+    """
+    ns, _, val = k.partition(":")
+    if ns not in ("url", "apply"):
+        r = conn.execute("SELECT job_id FROM opp_keys WHERE key=?", (k,)).fetchone()
+        return [(r["job_id"], k)] if r else []
+    hits = []
+    r = conn.execute("SELECT job_id FROM opp_keys WHERE key=?", ("url:" + val,)).fetchone()
+    if r:
+        hits.append((r["job_id"], "url:" + val))
+    if ns == "url" or vacancy_specific_url(val):
+        lo, hi = _apply_key_bounds(val)
+        for r in conn.execute("SELECT job_id FROM opp_keys WHERE key>=? AND key<? ORDER BY rowid", (lo, hi)).fetchall():
+            hits.append((r["job_id"], "apply:" + val))
+    return hits
 
 
 def _row_identity(conn, jid):
@@ -327,35 +417,72 @@ def _row_identity(conn, jid):
     return {"row": d, "req": _s(d.get("ats_req_id")).lower(), "ats": ats}
 
 
-def _et_conflict(conn, jid, p):
-    """True when an employer+title match must not be trusted: both sides carry different requisition ids or disjoint ATS identities."""
+def _by_namespace(keys):
+    out = {}
+    for k in keys:
+        out.setdefault(k.split(":", 1)[0], set()).add(k)
+    return out
+
+
+def _place(d):
+    """(normalised country, normalised location) of an opportunity or probe."""
+    c = _s(d.get("country"))
+    loc = " ".join(re.findall(r"[a-z0-9]+", _s(d.get("location")).lower()))
+    return (norm_country(c) if c else ""), loc
+
+
+def _same_place(a, b):
+    """Positive evidence of the same place: equal non-empty country, or (no country on either side) equal non-empty location."""
+    (ca, la), (cb, lb) = _place(a), _place(b)
+    if ca or cb:
+        return bool(ca) and ca == cb
+    return bool(la) and la == lb
+
+
+def _different_place(a, b):
+    """Positive evidence of different places: both countries known and different, or (no country on either) both locations known and different."""
+    (ca, la), (cb, lb) = _place(a), _place(b)
+    if ca and cb:
+        return ca != cb
+    if not ca and not cb and la and lb:
+        return la != lb
+    return False
+
+
+def _et_conflict(conn, jid, p, merge=True):
+    """True when an employer+title match must not be trusted.
+
+    Always: different requisition ids, or ATS identities that differ within one namespace. When both records carry ATS
+    identities of different namespaces only (``li:`` vs ``gh:``): a merge needs the same country (or location); a duplicate
+    check (``merge=False``) is only lifted by positive evidence of a different country (or location).
+    """
     ident = _row_identity(conn, jid)
     if not ident:
         return False
     req = _s(p.get("ats_req_id")).lower()
     if req and ident["req"] and req != ident["req"]:
         return True
-    mine = set(_ats_identity(p))
-    if mine and ident["ats"] and not (mine & ident["ats"]):
+    mine, theirs = _by_namespace(_ats_identity(p)), _by_namespace(ident["ats"])
+    if any(not (ids & theirs[ns]) for ns, ids in mine.items() if ns in theirs):
         return True
+    if mine and theirs and not (set(mine) & set(theirs)):
+        return not _same_place(p, ident["row"]) if merge else _different_place(p, ident["row"])
     return False
 
 
-def _match_opp(conn, p, keys):
-    """[(job_id, [matched keys])] in key order, dropping untrustworthy employer+title matches."""
+def _match_opp(conn, p, keys, merge=True):
+    """[(job_id, [matched keys])] in key order, dropping untrustworthy employer+title matches (see ``_et_conflict``)."""
     found = {}
     order = []
     for k in keys:
-        r = conn.execute("SELECT job_id FROM opp_keys WHERE key=?", (k,)).fetchone()
-        if not r:
-            continue
-        jid = r["job_id"]
-        if k.startswith("et:") and _et_conflict(conn, jid, p):
-            continue
-        if jid not in found:
-            found[jid] = []
-            order.append(jid)
-        found[jid].append(k)
+        for jid, mk in _key_hits(conn, k):
+            if k.startswith("et:") and _et_conflict(conn, jid, p, merge):
+                continue
+            if jid not in found:
+                found[jid] = []
+                order.append(jid)
+            if mk not in found[jid]:
+                found[jid].append(mk)
     return [(j, found[j]) for j in order]
 
 
@@ -412,8 +539,7 @@ def opp_upsert(conn, raw):
             sets += ["duplicate_status=?", "updated_at=?"]
             args += ["DUPLICATE_MERGED", now]
             conn.execute("UPDATE opportunities SET %s WHERE job_id=?" % ", ".join(sets), args + [jid])
-            for k in keys:
-                conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
+            _store_keys(conn, keys, jid)
             _event(conn, run_id, "duplicate_prevented", "opportunity:" + jid, "merged on %s" % ",".join(mkeys))
             out = {"job_id": jid, "created": False, "merged_into": jid, "duplicate_keys": mkeys, "canonical_url": canon, "filled": filled}
             if len(matched) > 1:
@@ -437,23 +563,28 @@ def opp_upsert(conn, raw):
         row = [jid, canon, en, tn, p["gross_monthly_usd"], "UNIQUE", status, p["application_status"], p["outreach_status"], run_id,
                run_id if status == "QUALIFIED" else None, now if status == "QUALIFIED" else None, now, now] + [vals[f] for f in OPP_TEXT_FIELDS]
         conn.execute("INSERT INTO opportunities(%s) VALUES(%s)" % (",".join(cols), ",".join("?" * len(cols))), row)
-        for k in keys:
-            conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
+        _store_keys(conn, keys, jid)
     out = {"job_id": jid, "created": True, "merged_into": None, "duplicate_keys": [], "canonical_url": canon}
     out.update(extra)
     return out
 
 
 def backfill_keys(conn):
-    """Schema upgrade: add ATS identity keys and location-stripped title keys for rows written by an older version."""
+    """Schema upgrade: add ATS identity, location-stripped title and ``apply:`` keys for rows written by an older version.
+
+    Older versions stored every application URL as a ``url:`` key; such a key for a shared (not vacancy-specific) careers page
+    that is not the row's own job URL is removed, since it would merge distinct vacancies (the ``apply:`` key replaces it).
+    """
     rows = conn.execute("SELECT * FROM opportunities").fetchall()
     for r in rows:
         d = db.rd(r)
         tn = norm_title(d.get("title"))
         if tn and tn != d.get("title_norm"):
             conn.execute("UPDATE opportunities SET title_norm=? WHERE job_id=?", (tn, d["job_id"]))
-        for k in _opp_keys(d):
-            conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, d["job_id"]))
+        ac = canonical_url(d.get("application_url"))
+        if ac and ac != canonical_url(d.get("job_url")) and not vacancy_specific_url(ac):
+            conn.execute("DELETE FROM opp_keys WHERE key=? AND job_id=?", ("url:" + ac, d["job_id"]))
+        _store_keys(conn, _opp_keys(d), d["job_id"])
     return len(rows)
 
 
@@ -570,6 +701,7 @@ def _host(url):
 
 # ------------------------------------------------------------------ DNC
 def dnc_add(conn, p):
+    require_text(p, "email", "domain", "employer", "reason")
     n = 0
     now = db.now_iso()
     added = []
@@ -606,12 +738,13 @@ def _dnc_hits(conn, employer=None, domain=None, email=None, extra_domains=None):
 
 
 def dnc_check(conn, p):
+    require_text(p, "email", "domain", "employer")
     hits = _dnc_hits(conn, employer=p.get("employer"), domain=p.get("domain"), email=p.get("email"))
     return {"dnc": bool(hits), "code": "SKIPPED_DO_NOT_CONTACT" if hits else None, "matches": hits}
 
 
 # ------------------------------------------------------------------ dedupe
-KEY_REASON = {"url": "same_url", "ats": "same_ats_identity", "req": "same_ats_req", "et": "same_employer_title"}
+KEY_REASON = {"url": "same_url", "apply": "same_application_url", "ats": "same_ats_identity", "req": "same_ats_req", "et": "same_employer_title"}
 
 
 def dedupe_application(conn, p):
@@ -619,11 +752,11 @@ def dedupe_application(conn, p):
     seen = set()
     probe = {"job_url": p.get("canonical_url") or p.get("job_url"), "application_url": p.get("application_url"),
              "original_employer_url": p.get("original_employer_url"), "employer": p.get("employer"), "title": p.get("title"),
-             "ats_req_id": p.get("ats_req_id")}
+             "ats_req_id": p.get("ats_req_id"), "country": p.get("country"), "location": p.get("location")}
     cands = []
     if p.get("job_id"):
         cands.append((p["job_id"], "same_job_id"))
-    for jid, ks in _match_opp(conn, probe, _opp_keys(probe)):
+    for jid, ks in _match_opp(conn, probe, _opp_keys(probe), merge=False):
         for k in ks:
             cands.append((jid, KEY_REASON[k.split(":", 1)[0]]))
     for jid, why in cands:
@@ -697,7 +830,7 @@ def app_record(conn, p):
                 return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SUBMITTED requires non-empty confirmation_evidence"}
             d = dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": _s(p.get("application_url")) or opp["application_url"],
                                           "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
-                                          "ats_req_id": opp["ats_req_id"]})
+                                          "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]})
             if d["duplicate"]:
                 _event(conn, run_id, "duplicate_prevented", "application:" + jid, "SUBMITTED rejected: " + ",".join(sorted({m["reason"] for m in d["matches"]})))
                 first = d["matches"][0]
@@ -755,6 +888,8 @@ def _contact_merge_candidate(conn, flds):
 
 
 def contact_upsert(conn, p):
+    require_text(p, "email", "linkedin_url", "employer", "name", "position", "title", "verification_status", "source_post_url", "job_id",
+                 "notes", "email_source", "run_id")
     key = _contact_key(p.get("email"), p.get("linkedin_url"))
     if not key:
         raise UsageError("contact upsert needs email or linkedin_url")
@@ -870,6 +1005,13 @@ def outreach_record(conn, p):
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
         sent_dt = _dt(p.get("sent_at"), "sent_at") if status == "SENT" else None
         sent_at = db.iso(sent_dt) if sent_dt else None
+        if status == "SENT" and not ref and email and p.get("sent_at"):
+            # confirmation-only retry: the same send (recipient + job/employer + sent_at) is never recorded twice
+            who, who_args = ("job_id=?", [jid]) if jid else ("employer_norm=?", [norm_employer(employer)])
+            ex = conn.execute("SELECT outreach_id, status FROM outreach WHERE status='SENT' AND email=? AND sent_at=? AND %s" % who,
+                              [email, sent_at] + who_args).fetchone()
+            if ex:
+                return {"recorded": True, "idempotent": True, "outreach_id": ex["outreach_id"], "status": ex["status"]}
         violations = []
         if status == "SENT":
             violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason)
@@ -894,10 +1036,13 @@ def outreach_record(conn, p):
         if upgrade_id is not None:
             out["upgraded_from_failed"] = True
         if status == "SENT":
-            due = db.iso(sent_dt + datetime.timedelta(days=FOLLOWUP_DAYS))
-            conn.execute("INSERT OR IGNORE INTO followups(outreach_id,due_at,status,run_id,created_at) VALUES(?,?,'SCHEDULED',?,?)",
-                         (oid, due, run_id or "", now))
-            out["followup_due_at"] = due
+            if any(v["code"] == "DUPLICATE_OUTREACH" for v in violations):
+                out["followup_due_at"] = None  # a duplicate send never gets its own follow-up (the original's follow-up covers it)
+            else:
+                due = db.iso(sent_dt + datetime.timedelta(days=FOLLOWUP_DAYS))
+                conn.execute("INSERT OR IGNORE INTO followups(outreach_id,due_at,status,run_id,created_at) VALUES(?,?,'SCHEDULED',?,?)",
+                             (oid, due, run_id or "", now))
+                out["followup_due_at"] = due
             q = email_quota(conn, sent_at)
             out.update({"sent_today": q["sent_today"], "remaining": q["remaining"]})
             out["violations"] = [v["code"] for v in violations]
@@ -913,12 +1058,19 @@ def outreach_record(conn, p):
 # ------------------------------------------------------------------ follow-ups
 def _followup_blockers(conn, o, fu):
     """Return (code, reason) if a follow-up must not be sent (used by `followup due` and as violations at record time)."""
-    if o["reply_status"]:
+    if o["reply_status"] and _s(o["reply_status"]).upper() not in AUTO_REPLIES:
         return "FOLLOWUP_BLOCKED_REPLY", "a reply was recorded"
     if fu["status"] == "SENT":
         return "FOLLOWUP_ALREADY_SENT", "only one follow-up per outreach"
     if fu["status"] in ("CANCELLED", "SKIPPED"):
         return "FOLLOWUP_CANCELLED", "follow-up is %s" % fu["status"].lower()
+    if any(isinstance(v, dict) and v.get("code") == "DUPLICATE_OUTREACH" for v in db.jload(o.get("violations"), []) or []):
+        return "FOLLOWUP_DUPLICATE_OUTREACH", "the original send was itself a duplicate outreach"
+    if o.get("email"):
+        same_job = ("o.job_id=?", [o["job_id"]]) if o.get("job_id") else ("o.job_id IS NULL AND o.employer_norm=?", [o.get("employer_norm") or ""])
+        if conn.execute("SELECT 1 FROM followups f JOIN outreach o ON o.outreach_id=f.outreach_id WHERE f.status='SENT' AND f.outreach_id<>? "
+                        "AND o.email=? AND %s LIMIT 1" % same_job[0], [o["outreach_id"], o["email"]] + same_job[1]).fetchone():
+            return "FOLLOWUP_ALREADY_SENT", "a follow-up to this recipient for this job was already sent"
     hits = _dnc_hits(conn, employer=o["employer"], email=o["email"])
     if hits:
         return "SKIPPED_DO_NOT_CONTACT", "recipient/employer is on the do-not-contact list"
@@ -943,7 +1095,8 @@ def followup_due(conn, now=None):
 
 FUTURE_TOLERANCE = datetime.timedelta(hours=12)
 FOLLOWUP_VIOLATION = {"FOLLOWUP_BLOCKED_REPLY": "FOLLOWUP_AFTER_REPLY", "FOLLOWUP_CANCELLED": "FOLLOWUP_CANCELLED_SENT",
-                      "SKIPPED_DO_NOT_CONTACT": "DNC_CONTACTED"}
+                      "SKIPPED_DO_NOT_CONTACT": "DNC_CONTACTED", "FOLLOWUP_ALREADY_SENT": "DUPLICATE_FOLLOWUP",
+                      "FOLLOWUP_DUPLICATE_OUTREACH": "DUPLICATE_FOLLOWUP"}
 
 
 def followup_record(conn, p, now=None):
@@ -1010,6 +1163,10 @@ def followup_record(conn, p, now=None):
     return out
 
 
+NON_RESPONSES = ("BOUNCED", "AUTO_REPLY", "AUTOREPLY", "AUTO-REPLY", "OUT_OF_OFFICE")  # never count as a reply from a person
+AUTO_REPLIES = ("AUTO_REPLY", "AUTOREPLY", "AUTO-REPLY", "OUT_OF_OFFICE")
+
+
 def reply_update(conn, p):
     oid = p.get("outreach_id")
     rs = _s(p.get("reply_status"))
@@ -1022,10 +1179,13 @@ def reply_update(conn, p):
         if not o:
             return {"updated": False, "error": "unknown outreach_id"}
         conn.execute("UPDATE outreach SET reply_status=?, replied_at=?, reply_note=? WHERE outreach_id=?", (rs, replied, p.get("note"), oid))
-        conn.execute("UPDATE followups SET status='CANCELLED' WHERE outreach_id=? AND status='SCHEDULED'", (oid,))
-        if o["job_id"]:
+        real = rs.upper() not in NON_RESPONSES
+        cancel = rs.upper() not in AUTO_REPLIES  # an auto-reply/out-of-office is not an answer: the follow-up stays scheduled
+        if cancel:
+            conn.execute("UPDATE followups SET status='CANCELLED' WHERE outreach_id=? AND status='SCHEDULED'", (oid,))
+        if o["job_id"] and real:
             conn.execute("UPDATE opportunities SET outreach_status='REPLIED', updated_at=? WHERE job_id=?", (now, o["job_id"]))
-    return {"updated": True, "outreach_id": oid, "reply_status": rs, "followup_cancelled": True}
+    return {"updated": True, "outreach_id": oid, "reply_status": rs, "followup_cancelled": cancel, "counts_as_response": real}
 
 
 # ------------------------------------------------------------------ skips / locks / checkpoints
@@ -1036,6 +1196,7 @@ PHASE_JOB = ("discovery", "qualification", "application")
 PHASE_OUTREACH = ("signal", "outreach")
 TRANSIENT_CODES = ("SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
                    "SKIPPED_CV_UNAVAILABLE")
+MAX_LOCK_TTL = 7 * 24 * 3600
 LOCK_PREFIXES = ("", "job:", "app:", "outreach:")
 
 
@@ -1059,12 +1220,15 @@ def lock_release_keys(conn, keys, owner=None):
             continue
         if owner:
             n += conn.execute("DELETE FROM locks WHERE key=? AND (owner=? OR expires_at<=?)", (k, owner, nowi)).rowcount
-        else:
-            n += conn.execute("DELETE FROM locks WHERE key=?", (k,)).rowcount
+        else:  # no owner: never release a live lock that may belong to another agent
+            n += conn.execute("DELETE FROM locks WHERE key=? AND expires_at<=?", (k, nowi)).rowcount
     return n
 
 
 def skip_record(conn, p):
+    require_text(p, "code", "phase", "url", "employer", "title", "source_id", "country", "job_id", "run_id", "owner", "lock_key")
+    if not isinstance(p.get("alternative_source_used"), (str, bool, type(None))):
+        raise UsageError("alternative_source_used must be a string or boolean, got %s" % type(p["alternative_source_used"]).__name__)
     code = _s(p.get("code"))
     if code not in SKIP_CODES:
         raise UsageError("unknown skip code %r" % code)
@@ -1093,7 +1257,7 @@ def skip_record(conn, p):
             """INSERT OR IGNORE INTO skipped_items(skip_key,url,employer,title,source_id,country,code,reason,alternative_source_used,job_id,phase,run_id,created_at,transient)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (key, url, p.get("employer"), p.get("title"), p.get("source_id"), p.get("country"), code, reason,
-             _s(p.get("alternative_source_used")), jid, phase, run_id, now, 1 if transient else 0))
+             _s(p.get("alternative_source_used")), jid, phase, run_id, now, 1 if transient else 0))  # a boolean is stored as "True"/"False", as before
         if jid:
             if transient:
                 if phase in PHASE_OUTREACH:
@@ -1119,8 +1283,8 @@ def lock_claim(conn, key, ttl=1800, owner=None):
         raise UsageError("lock claim requires --owner (use <run_id>:<agent>)")
     if not _s(key):
         raise UsageError("lock claim requires --key")
-    if int(ttl) <= 0:
-        raise UsageError("--ttl must be a positive number of seconds")
+    if not 0 < int(ttl) <= MAX_LOCK_TTL:
+        raise UsageError("--ttl must be between 1 and %d seconds" % MAX_LOCK_TTL)
     now = db.utcnow()
     nowi = db.iso(now)
     exp = db.iso(now + datetime.timedelta(seconds=int(ttl)))

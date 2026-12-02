@@ -3,6 +3,7 @@ import json
 import re
 
 from . import cv as cvmod
+from . import locality as localitymod
 from .paths import REPO_ROOT, load_json_file, user_config_dir
 
 PROFILE = "candidate-profile.json"
@@ -18,6 +19,7 @@ PLACEHOLDERS = [
 HOME_TOKENS = ("kenya", "nairobi")
 
 NUM = (int, float)
+PERIODS = ("hour", "day", "week", "month", "year")
 
 
 def _kind(v):
@@ -82,14 +84,64 @@ def _load(workspace, name, errors):
         return None
 
 
+def _check_minimum_compensation(errors, mc):
+    if not isinstance(mc, dict):
+        return
+    amount = mc.get("amount")
+    if isinstance(amount, bool) or not isinstance(amount, NUM) or not amount > 0 or amount == float("inf"):
+        errors.append("minimum_compensation.amount: expected a positive number, got %r" % (amount,))
+    cur = mc.get("currency")
+    if not isinstance(cur, str) or not re.match(r"^[A-Za-z]{3}$", cur):
+        errors.append("minimum_compensation.currency: expected a 3-letter ISO 4217 code, got %r" % (cur,))
+    if mc.get("period") not in PERIODS:
+        errors.append("minimum_compensation.period: expected one of %s, got %r" % ("/".join(PERIODS), mc.get("period")))
+    basis = mc.get("basis", "gross")
+    if basis is not None and (not isinstance(basis, str) or basis.strip().lower() != "gross"):
+        errors.append("minimum_compensation.basis: only \"gross\" is supported, got %r (enter the gross amount)" % (basis,))
+
+
+def _check_locality(errors, warnings, loc):
+    """Optional ``locality``: {scope, regions, countries, include_home_country}."""
+    if loc is None:
+        return
+    if not isinstance(loc, dict):
+        errors.append("locality: expected an object, got %s" % _kind(loc))
+        return
+    scope = loc.get("scope")
+    if scope not in localitymod.SCOPES:
+        errors.append("locality.scope: expected one of %s, got %r" % ("/".join(localitymod.SCOPES), scope))
+    regions, countries = loc.get("regions", []), loc.get("countries", [])
+    if not isinstance(regions, list) or any(not isinstance(r, str) for r in regions):
+        errors.append("locality.regions: expected an array of strings")
+        regions = []
+    if not isinstance(countries, list) or any(not isinstance(c, str) for c in countries):
+        errors.append("locality.countries: expected an array of strings")
+        countries = []
+    bad = [r for r in regions if r not in localitymod.REGIONS]
+    if bad:
+        errors.append("locality.regions: %s not allowed (use %s)" % (bad, ", ".join(localitymod.REGIONS)))
+    known = localitymod.country_regions()
+    bad = [c for c in countries if not re.match(r"^[A-Z]{2}$", c) or (known and c not in known)]
+    if bad:
+        errors.append("locality.countries: %s are not ISO 3166 alpha-2 codes listed in registry/countries.json" % bad)
+    if "include_home_country" in loc and not isinstance(loc["include_home_country"], bool):
+        errors.append("locality.include_home_country: expected boolean, got %s" % _kind(loc["include_home_country"]))
+    if scope == "regions" and not regions:
+        warnings.append("locality: scope is 'regions' but regions is empty; only the home country will be in scope")
+    if scope == "countries" and not countries:
+        warnings.append("locality: scope is 'countries' but countries is empty; only the home country will be in scope")
+
+
 def _check_profile(workspace, prof, errors, warnings):
     ex = _example(PROFILE)
-    if not _check_shape(errors, PROFILE, prof, ex):
+    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality",)):
         return
     _check_shape(errors, "identity", prof.get("identity"), ex["identity"])
     _check_shape(errors, "location", prof.get("location"), ex["location"])
     _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"])
-    _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"])
+    _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis",))
+    _check_minimum_compensation(errors, prof.get("minimum_compensation"))
+    _check_locality(errors, warnings, prof.get("locality"))
     if isinstance(prof.get("links"), dict):
         for k, v in prof["links"].items():
             if v is not None and not isinstance(v, str):

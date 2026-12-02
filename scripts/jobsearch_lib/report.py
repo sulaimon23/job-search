@@ -2,7 +2,7 @@
 from . import db, ops
 
 VISITED = ("done", "in_progress", "blocked")
-NON_RESPONSES = ("BOUNCED", "AUTO_REPLY", "AUTOREPLY", "AUTO-REPLY", "OUT_OF_OFFICE")
+NON_RESPONSES = ops.NON_RESPONSES
 OUTREACH_PHASES = ("signal", "outreach", "followup", "hiring_signal_discovery", "followups")
 
 
@@ -26,17 +26,18 @@ def _count(conn, table, run_col, ts_col, run_id, win, extra="", params=None, sel
     return conn.execute(sql, ps + list(params or [])).fetchone()[0]
 
 
-def build(conn, mode, run_id):
+def build(conn, mode, run_id, locality=None):
     win = _run_window(conn, run_id)
     c = lambda *a, **k: _count(conn, *a, **k)  # noqa: E731
     visited_kinds = lambda kinds: conn.execute(  # noqa: E731
         "SELECT count(DISTINCT e.source_id) FROM source_events e JOIN sources s ON s.id=e.source_id WHERE e.run_id=? AND e.status IN ('done','in_progress','blocked') AND s.kind IN (%s)"
         % ",".join("?" * len(kinds)), [run_id] + list(kinds)).fetchone()[0]
-    job_kinds, out_kinds = ("job_board", "employer", "ats"), ("outreach_linkedin", "outreach_google", "email_tool")
+    job_kinds, out_kinds = ("job_board", "employer", "ats"), ("outreach_linkedin", "outreach_google", "email_tool", "outreach_people")
     dups = conn.execute("SELECT count(*) FROM events WHERE run_id=? AND type='duplicate_prevented'", (run_id,)).fetchone()[0]
     skips = {r["code"]: r["n"] for r in conn.execute("SELECT code, count(*) n FROM skipped_items WHERE run_id=? GROUP BY code", (run_id,))}
-    remaining_sources = conn.execute("SELECT count(*) FROM sources WHERE status IN ('pending','in_progress')").fetchone()[0]
-    remaining_countries = sum(1 for r in ops.coverage_status(conn)["countries"] if r["status"] in ("not_started", "in_progress"))
+    remaining_sources = sum(1 for r in conn.execute("SELECT region, country FROM sources WHERE status IN ('pending','in_progress')")
+                            if ops._in_locality(r, locality))
+    remaining_countries = sum(1 for r in ops.coverage_status(conn, locality=locality)["countries"] if r["status"] in ("not_started", "in_progress"))
     cp = ops.checkpoint_load(conn, mode).get("resume_from")
     sent = c("outreach", "run_id", "created_at", run_id, win, "status='SENT'")
     verified = c("contacts", "run_id", "updated_at", run_id, win,
@@ -79,7 +80,10 @@ def build(conn, mode, run_id):
             "continuation_point": cp})
     elif mode == "job-board":
         askip = conn.execute("SELECT count(*) FROM skipped_items WHERE run_id=? AND phase NOT IN (%s)" % ",".join("'%s'" % x for x in OUTREACH_PHASES), (run_id,)).fetchone()[0]
-        rem = {r["kind"]: r["n"] for r in conn.execute("SELECT kind, count(*) n FROM sources WHERE kind IN ('job_board','employer','ats') AND status IN ('pending','in_progress') GROUP BY kind")}
+        rem = {}
+        for r in conn.execute("SELECT kind, region, country FROM sources WHERE kind IN ('job_board','employer','ats') AND status IN ('pending','in_progress')"):
+            if ops._in_locality(r, locality):
+                rem[r["kind"]] = rem.get(r["kind"], 0) + 1
         base.update({
             "job_boards_visited": visited_kinds(job_kinds), "countries_processed": countries, "vacancies_found": new_vac, "search_results_seen": seen(job_kinds),
             "qualified_jobs": qualified, "applications_completed": submitted, "applications_skipped": askip, "duplicates_prevented": dups,

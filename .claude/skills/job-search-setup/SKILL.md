@@ -15,6 +15,7 @@ Invoking this command is the user's instruction to create their personal config 
 - Never invent a fact. Every value in `identity`, `links`, `location`, `years_experience`, `experience`, `education`, `certifications` and `known_answers` must come from a CV or from an answer the user gave in this session. If unsure, leave it out (use `null` for `education.year`, omit an optional link) and tell the user.
 - Personal data stays inside the workspace: write only to `<workspace>/job-search-config/` and `<workspace>/cvs/`. Never write it into the repository's tracked files (including `config/*.example.json`, which must stay untouched), docs, memory files, issue text or any other location, and never send it to an external service.
 - Never overwrite an existing `candidate-profile.json` or `cv-selection.json` without showing the user a summary of the change and getting a yes.
+- Never assume the user's country, region or nationality. The tool serves users anywhere in the world: take the location from the CV or the user's answer, never default to Nigeria or Africa, and keep example values (such as Kenya) out of the result.
 - Do not run `/job-search-run`, `/job-search-emails` or `/job-search-board`.
 
 ## 0. Locate the repo root and workspace
@@ -46,10 +47,11 @@ If CVs contradict each other on a fact, do not pick silently: add a `cv_warnings
 
 Ask all of these in a single message and wait. Do not ask about anything already on the CVs:
 
-1. Minimum acceptable compensation: amount, currency, period (hour/day/week/month/year), gross or net.
+1. Minimum acceptable compensation (the salary floor; roles paying less are skipped): amount, currency (3-letter code), period (hour/day/week/month/year). Ask for the gross (pre-tax) amount only; if the user gives a net figure, ask for the gross equivalent. Store `basis` as `"gross"`.
 2. Work preferences: fully remote, international remote (employer in another country), hybrid, willing to relocate (each yes/no).
-3. Target roles and target countries or regions. They guide the CV categories; if the user has no preference, say so and use the CV titles.
-4. Anything on the CVs that is out of date or should be left out (for example an old phone number).
+3. Locality, where the user is willing to work: `worldwide` (anywhere), `only certain regions` (choose from africa, americas, asia, europe, oceania) or `only certain countries` (get the countries and convert to ISO 3166 alpha-2 codes); and whether to always include their home country (default yes). Explain that it limits which regional job boards are searched and which hybrid/onsite roles are accepted, and that remote roles still need their country, region or worldwide to be explicit.
+4. Target roles (they guide the CV categories; if the user has no preference, say so and use the CV titles).
+5. Anything on the CVs that is out of date or should be left out (for example an old phone number).
 
 The daily outreach cap is fixed at 10 emails and is not configurable; do not ask about it.
 
@@ -69,7 +71,7 @@ Read `config/candidate-profile.example.json` and `cv-selection.example.json` and
 
 `candidate-profile.json`:
 
-- `identity`, `links`, `location`, `timezone` (`name`, `utc_offset_hours`, `label` such as `UTC+1`), `years_experience`, `work_preferences`, `minimum_compensation` (`amount`, `currency`, `period`, `basis`), `cvs` (`file`, `title`, `header_email` per key), `cv_tie_breaker`, `experience`, `education`, `certifications`, `cv_warnings`.
+- `identity`, `links`, `location`, `timezone` (`name`, `utc_offset_hours`, `label` such as `UTC+1`), `years_experience`, `work_preferences`, `minimum_compensation` (`amount`, `currency`, `period`, `basis`), `locality` (`scope` of `worldwide`, `regions` or `countries`; `regions` and `countries` lists, empty when unused; `include_home_country` boolean, `true` unless the user said otherwise), `cvs` (`file`, `title`, `header_email` per key), `cv_tie_breaker`, `experience`, `education`, `certifications`, `cv_warnings`.
 - `known_answers`: start from the example's entries (keep every `key` and `patterns` array; they are tested form-matching logic) and replace only `value` and `source` with the candidate's true facts: names, email, phone (full, country code, national), city, state/province (only if certain from the city; otherwise remove that entry), country, location display, timezone, links (remove the entry for a link the CV does not have), years of experience, relocate/remote answers from the user's replies, highest education, graduation year (only if certain; otherwise remove it), school, degree, field of study. Keep `how_did_you_hear` and `resume_cv` with their `<SOURCE>` and `<CV>` placeholders unchanged: the rules engine fills them at run time.
 - Replace every example-specific token in the patterns. The example is written for a candidate based in Kenya and educated at "Example University": rename `resides_in_kenya` to the user's country (for example `resides_in_<country>`), replace `kenya|nairobi` in its patterns and in the `residence_outside_kenya` unknown category with the user's country and city, and replace `example\\s+university` in the `graduation_year_bachelor` and `graduation_year` patterns with the user's school (or remove those entries if the year is unknown).
 - `unknown_patterns`: copy the example's list unchanged apart from the home-country edit above. Legal declarations (consent, work authorization, visa sponsorship, security clearance, criminal record), salary (current and expected), notice period and start date, references, demographics, date of birth and similar stay unknown. Never add a `known_answers` entry that answers them unless the user asked.
@@ -78,14 +80,14 @@ Write to `<workspace>/job-search-config/` (create it) as 2-space indented UTF-8 
 
 ## 6. Confirm with the user
 
-Show a short summary (not the raw JSON): identity and contact, location and timezone, years of experience, minimum compensation, work preferences, the CV table, facts you could not find or that conflict, and the question categories that stay unanswered. Ask the user to confirm or edit. Apply edits and re-show only what changed. Treat the files as final only after an explicit yes; if the user is not ready, say the files are drafts and `/job-search-run` should not be used yet.
+Show a short summary (not the raw JSON): identity and contact, location and timezone, years of experience, minimum compensation, locality, work preferences, the CV table, facts you could not find or that conflict, and the question categories that stay unanswered. Ask the user to confirm or edit. Apply edits and re-show only what changed. Treat the files as final only after an explicit yes; if the user is not ready, say the files are drafts and `/job-search-run` should not be used yet.
 
 ## 7. Validate
 
 Run, following the shell rule above:
 
-1. `JS config validate` (add `--workspace <path>` if needed). It checks that both files exist and parse, required keys and types, that every CV has a PDF in `cvs/`, that the CV keys match, that every regex compiles, that the timezone is a valid IANA name, and that no example placeholder remains. Fix every entry in `errors` and re-run until `ok` is true; report `warnings` to the user.
-2. `JS init`, then `JS preflight --mode run`. Report `ok`, `setup_required` (must be false), `cv_status` and any warnings. Preflight opens a run row; that is expected. If `ok` is false for a reason unrelated to the config (for example registry errors), say so and do not try to fix the project.
+1. `JS config validate --workspace <path>`. It checks that both files exist and parse, required keys and types, that every CV has a PDF in `cvs/`, that the CV keys match, that every regex compiles, that the timezone is a valid IANA name, that the minimum compensation and `locality` values are valid, and that no example placeholder remains. Fix every entry in `errors` and re-run until `ok` is true; report `warnings` to the user.
+2. `JS init --workspace <path>`, then `JS preflight --mode run --workspace <path>`. Report `ok`, `setup_required` (must be false), `cv_status` and any warnings. Preflight opens a run row; that is expected. If `ok` is false for a reason unrelated to the config (for example registry errors), say so and do not try to fix the project.
 
 ## 8. Final message
 

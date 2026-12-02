@@ -1,7 +1,10 @@
 import copy
+import json
+import os
+import shutil
 import unittest
 
-from tests.helpers import BaseCase
+from tests.helpers import REPO, BaseCase
 
 BASE = {
     "urls": ["https://careers.example.com/jobs/123", "https://careers.example.com/jobs/123/apply"],
@@ -249,6 +252,211 @@ class ProfileKnowledgeTests(BaseCase):
         self.assertEqual(sel("Angular Developer", "Angular, RxJS, TypeScript, Signals, Tailwind", ["Angular"]), "generalist")
         self.assertEqual(sel("React Engineer", "React, Next.js, TypeScript, Tailwind, Docker, CI/CD", ["React"]), "generalist")
         self.assertEqual(sel("AI Trainer", "Evaluate LLM outputs, AI training", []), "ai")
+
+def edit_profile(env, fn):
+    import json
+    import os
+    path = os.path.join(env.ws, "job-search-config", "candidate-profile.json")
+    with open(path) as fh:
+        prof = json.load(fh)
+    fn(prof)
+    with open(path, "w") as fh:
+        json.dump(prof, fh)
+
+
+class SalaryFloorTests(BaseCase):
+    """Review item 1: the profile floor is converted with the same FX as the role pay."""
+    def ev(self, floor, comp, **kw):
+        edit_profile(self.env, lambda p: p.__setitem__("minimum_compensation", floor) if floor is not None else p.pop("minimum_compensation", None))
+        return self.run_cli("rules", "evaluate", json={"checks": ["compensation"], "compensation": dict(comp, guaranteed=True)}, **kw)
+
+    def test_yearly_usd_floor_vs_yearly_usd_role(self):
+        floor = {"amount": 60000, "currency": "USD", "period": "year"}
+        r = self.ev(floor, {"min_amount": 60000, "currency": "USD", "period": "year"})
+        self.assertEqual(r["decision"], "proceed", r)
+        self.assertIn("5000.00 USD/month", r["reasons"][0] + " ".join(r["checks"]["compensation"]["reasons"]))
+        r = self.ev(floor, {"min_amount": 59000, "currency": "USD", "period": "year"})
+        self.assertEqual(r["code"], "SKIPPED_BELOW_MIN_COMPENSATION", r)
+        self.assertIn("5000.00 USD/month", r["reasons"][0])
+        self.assertIn("60000 USD/year", r["reasons"][0])
+
+    def test_eur_floor_uses_injected_rate(self):
+        floor = {"amount": 3000, "currency": "EUR", "period": "month"}  # 1 USD = 0.9 EUR -> 3333.33 USD
+        self.assertEqual(self.ev(floor, {"min_amount": 3200, "currency": "USD", "period": "month"})["code"], "SKIPPED_BELOW_MIN_COMPENSATION")
+        self.assertEqual(self.ev(floor, {"min_amount": 3400, "currency": "USD", "period": "month"})["decision"], "proceed")
+        r = self.ev(floor, {"min_amount": 3000, "currency": "EUR", "period": "month"})
+        self.assertEqual(r["decision"], "proceed", r)  # same currency on both sides never trips the floor
+
+    def test_hourly_floor(self):
+        floor = {"amount": 20, "currency": "USD", "period": "hour"}  # 20 * 173.33 = 3466.60 USD/month
+        self.assertEqual(self.ev(floor, {"min_amount": 3400, "currency": "USD", "period": "month"})["code"], "SKIPPED_BELOW_MIN_COMPENSATION")
+        self.assertEqual(self.ev(floor, {"min_amount": 3500, "currency": "USD", "period": "month"})["decision"], "proceed")
+
+    def test_default_floor_when_block_absent(self):
+        self.assertEqual(self.ev(None, {"min_amount": 2900, "currency": "USD", "period": "month"})["code"], "SKIPPED_BELOW_MIN_COMPENSATION")
+        self.assertEqual(self.ev(None, {"min_amount": 3000, "currency": "USD", "period": "month"})["decision"], "proceed")
+
+    def test_unconvertible_floor_is_unverified_not_a_crash(self):
+        r = self.ev({"amount": 100, "currency": "XYZ", "period": "month"}, {"min_amount": 99999, "currency": "USD", "period": "month"})
+        self.assertEqual(r["code"], "SKIPPED_COMPENSATION_UNVERIFIED", r)
+        self.assertIn("salary floor", r["reasons"][0])
+
+    def test_usd_month_floor_needs_no_fx(self):
+        r = self.ev({"amount": 3000, "currency": "USD", "period": "month"}, {"min_amount": 3000, "currency": "USD", "period": "month"}, rates=False)
+        self.assertEqual(r["decision"], "proceed", r)
+
+    def test_malformed_floor_is_a_usage_error(self):
+        for bad in ({"amount": None, "currency": "USD", "period": "month"}, {"amount": "lots", "currency": "USD", "period": "month"}, "3000",
+                    {"amount": 3000, "currency": "USD", "period": "fortnight"}, {"amount": -5, "currency": "USD", "period": "month"}):
+            r = self.ev(bad, {"min_amount": 5000, "currency": "USD", "period": "month"}, expect=2)
+            self.assertTrue(r["usage"], bad)
+            self.assertIn("minimum_compensation", r["error"])
+
+
+class RegionAliasTests(BaseCase):
+    """Review item 2: sub-region names only match a candidate who lives in that sub-region."""
+    def setUp(self):
+        super().setUp()
+        # sub-regions come from the active --registry-dir: use the full repo country registry here
+        shutil.copy(os.path.join(REPO, "registry", "countries.json"), os.path.join(self.env.reg, "countries.json"))
+
+    def geo(self, iso2, country, region, regions=None, **extra):
+        edit_profile(self.env, lambda p: p["location"].update(country=country, country_iso2=iso2, region=region))
+        g = {"work_mode": "remote"}
+        if regions is not None:
+            g["accepted_regions"] = regions
+        g.update(extra)
+        return self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": g})["decision"]
+
+    def test_brazil_is_not_north_america(self):
+        self.assertEqual(self.geo("BR", "Brazil", "americas", ["North America"]), "skip")
+        self.assertEqual(self.geo("BR", "Brazil", "americas", ["South America"]), "proceed")
+        self.assertEqual(self.geo("BR", "Brazil", "americas", ["LATAM"]), "proceed")
+        self.assertEqual(self.geo("BR", "Brazil", "americas", ["Americas"]), "proceed")
+        self.assertEqual(self.geo("US", "United States", "americas", ["North America"]), "proceed")
+
+    def test_excluded_north_america_does_not_restrict_brazil(self):
+        self.assertEqual(self.geo("BR", "Brazil", "americas", None, explicit_worldwide=True, excluded_countries=["North America"]), "proceed")
+        self.assertEqual(self.geo("US", "United States", "americas", None, explicit_worldwide=True, excluded_countries=["North America"]), "skip")
+
+    def test_poland_is_not_western_europe_and_japan_not_south_asia(self):
+        self.assertEqual(self.geo("PL", "Poland", "europe", ["Western Europe"]), "skip")
+        self.assertEqual(self.geo("PL", "Poland", "europe", ["Eastern Europe"]), "proceed")
+        self.assertEqual(self.geo("PL", "Poland", "europe", ["EU"]), "proceed")
+        self.assertEqual(self.geo("DE", "Germany", "europe", ["Western Europe"]), "proceed")
+        self.assertEqual(self.geo("JP", "Japan", "asia", ["South Asia"]), "skip")
+        self.assertEqual(self.geo("JP", "Japan", "asia", ["East Asia"]), "proceed")
+        self.assertEqual(self.geo("IN", "India", "asia", ["South Asia"]), "proceed")
+
+    def test_africa_sub_regions(self):
+        self.assertEqual(self.geo("NG", "Nigeria", "africa", ["West Africa"]), "proceed")
+        self.assertEqual(self.geo("NG", "Nigeria", "africa", ["Sub-Saharan Africa"]), "proceed")
+        self.assertEqual(self.geo("NG", "Nigeria", "africa", ["North Africa"]), "skip")
+        self.assertEqual(self.geo("EG", "Egypt", "africa", ["Sub-Saharan Africa"]), "skip")
+        self.assertEqual(self.geo("KE", "Kenya", "africa", ["Africa"]), "proceed")
+
+
+class WorkModeNormalisationTests(BaseCase):
+    """Review item 7."""
+    def test_spelling_variants(self):
+        for mode in ("on-site", "On Site", "ONSITE", "in-office", "in office", "on_site"):
+            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "requires_residence_in": ["DE"], "relocation_support": True}})
+            self.assertEqual(r["decision"], "proceed", mode)
+        for mode in ("Hybrid ", "HYBRID"):
+            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "requires_residence_in": ["DE"], "relocation_support": True}})
+            self.assertEqual(r["decision"], "proceed", mode)
+        r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": "remote", "requires_residence_in": ["DE"], "relocation_support": True}})
+        self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED")
+
+    def test_locality_applies_to_variant_spellings(self):
+        edit_profile(self.env, lambda p: p.__setitem__("locality", {"scope": "countries", "countries": ["DE"], "include_home_country": False}))
+        r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": "On-site", "role_country": "FR", "relocation_support": True}})
+        self.assertEqual(r["code"], "SKIPPED_LOCALITY_OUT_OF_SCOPE", r)
+
+
+
+class FloorBasisAndHourlyTests(BaseCase):
+    """Review round 3, items 4/5."""
+    def ev(self, floor, comp, **kw):
+        edit_profile(self.env, lambda p: p.__setitem__("minimum_compensation", floor))
+        return self.run_cli("rules", "evaluate", json={"checks": ["compensation"], "compensation": dict(comp, guaranteed=True)}, **kw)
+
+    def test_only_gross_basis_is_accepted(self):
+        role = {"min_amount": 5000, "currency": "USD", "period": "month"}
+        for basis in ("net", "Net", "after tax", 1):
+            r = self.ev({"amount": 3000, "currency": "USD", "period": "month", "basis": basis}, role, expect=2)
+            self.assertIn("gross", r["error"], basis)
+        for floor in ({"amount": 3000, "currency": "USD", "period": "month", "basis": "gross"}, {"amount": 3000, "currency": "USD", "period": "month"}):
+            self.assertEqual(self.ev(floor, role)["decision"], "proceed", floor)
+
+    def test_hourly_floor_against_hourly_role_compares_hourly_rates(self):
+        floor = {"amount": 50, "currency": "USD", "period": "hour"}
+        r = self.ev(floor, {"min_amount": 45, "currency": "USD", "period": "hour", "hours_per_week": 60})
+        self.assertEqual(r["code"], "SKIPPED_BELOW_MIN_COMPENSATION", r)
+        self.assertIn("45.00 USD/hour", r["reasons"][0])
+        r = self.ev(floor, {"min_amount": 60, "currency": "USD", "period": "hour", "hours_per_week": 20})
+        self.assertEqual(r["decision"], "proceed", r)
+        self.assertEqual(r["checks"]["compensation"]["info"]["compared"], "hourly")
+        # currency is still converted (fixture rate EUR=0.9 per USD: 50 EUR/h is about 55.6 USD/h)
+        self.assertEqual(self.ev(floor, {"min_amount": 50, "currency": "EUR", "period": "hour"})["decision"], "proceed")
+        # an hourly floor against a monthly role keeps the monthly comparison
+        self.assertEqual(self.ev(floor, {"min_amount": 8000, "currency": "USD", "period": "month"})["code"], "SKIPPED_BELOW_MIN_COMPENSATION")
+
+
+class GeographyBlocTests(BaseCase):
+    """Review round 3, items 8/9: EU/EEA/APAC membership, broad exclusion blocs, home region from the registry, --registry-dir."""
+    def setUp(self):
+        super().setUp()
+        shutil.copy(os.path.join(REPO, "registry", "countries.json"), os.path.join(self.env.reg, "countries.json"))
+
+    def geo(self, iso2, region, **g):
+        edit_profile(self.env, lambda p: p["location"].update(country=iso2, country_iso2=iso2, region=region))
+        return self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": dict({"work_mode": "remote"}, **g)})
+
+    def test_eu_and_eea_mean_member_states_only(self):
+        self.assertEqual(self.geo("DE", "europe", accepted_regions=["EU"])["decision"], "proceed")
+        self.assertEqual(self.geo("NO", "europe", accepted_regions=["EEA"])["decision"], "proceed")
+        for iso in ("GB", "TR", "CH", "RU"):
+            self.assertEqual(self.geo(iso, "europe", accepted_regions=["EU"])["code"], "SKIPPED_GEO_UNVERIFIED", iso)
+        self.assertEqual(self.geo("NO", "europe", accepted_regions=["EU"])["code"], "SKIPPED_GEO_UNVERIFIED")
+        self.assertEqual(self.geo("GB", "europe", accepted_regions=["Europe"])["decision"], "proceed")
+
+    def test_apac_excludes_western_and_central_asia(self):
+        for iso in ("AE", "KZ", "IL"):
+            self.assertEqual(self.geo(iso, "asia", accepted_regions=["APAC"])["code"], "SKIPPED_GEO_UNVERIFIED", iso)
+        for iso, reg in (("JP", "asia"), ("IN", "asia"), ("AU", "oceania"), ("SG", "asia")):
+            self.assertEqual(self.geo(iso, reg, accepted_regions=["APAC"])["decision"], "proceed", iso)
+        # an APAC exclusion is read broadly
+        self.assertEqual(self.geo("AE", "asia", explicit_worldwide=True, excluded_countries=["APAC"])["code"], "SKIPPED_GEO_RESTRICTED")
+
+    def test_exclusion_blocs_and_unresolvable_terms(self):
+        self.assertEqual(self.geo("NG", "africa", explicit_worldwide=True, excluded_countries=["EMEA"])["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo("AE", "asia", explicit_worldwide=True, excluded_countries=["EMEA"])["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo("EG", "africa", explicit_worldwide=True, excluded_countries=["MENA"])["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo("JM", "americas", explicit_worldwide=True, excluded_countries=["Caribbean"])["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo("BR", "americas", explicit_worldwide=True, excluded_countries=["EMEA", "MENA", "Caribbean"])["decision"], "proceed")
+        r = self.geo("NG", "africa", explicit_worldwide=True, excluded_countries=["Middle East", "DE"])
+        self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", r)
+        self.assertIn("Middle East", r["reasons"][0])
+        # EMEA alone is still not an acceptance
+        self.assertEqual(self.geo("NG", "africa", accepted_regions=["EMEA"])["code"], "SKIPPED_GEO_UNVERIFIED")
+
+    def test_home_region_comes_from_registry_when_profile_region_missing_or_unknown(self):
+        for reg in (None, "", "West Africa", "Africa"):
+            self.assertEqual(self.geo("NG", reg, accepted_regions=["Africa"])["decision"], "proceed", reg)
+            self.assertEqual(self.geo("NG", reg, explicit_worldwide=True, excluded_countries=["Africa"])["code"], "SKIPPED_GEO_RESTRICTED", reg)
+
+    def test_subregions_come_from_the_active_registry_dir(self):
+        path = os.path.join(self.env.reg, "countries.json")
+        with open(path) as fh:
+            data = json.load(fh)
+        for c in data["countries"]:
+            if c["iso2"] == "NG":
+                c["subregion"] = "Eastern Africa"
+        with open(path, "w") as fh:
+            json.dump(data, fh)
+        self.assertEqual(self.geo("NG", "africa", accepted_regions=["East Africa"])["decision"], "proceed")
+        self.assertEqual(self.geo("NG", "africa", accepted_regions=["West Africa"])["code"], "SKIPPED_GEO_UNVERIFIED")
 
 
 if __name__ == "__main__":

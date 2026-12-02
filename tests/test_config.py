@@ -91,6 +91,16 @@ class LocalDayTests(BaseCase):
         self.assertEqual(self.quota_day("2026-03-10T23:30:00Z"), "2026-03-10")
         self.assertEqual(self.quota_day("2026-03-10T23:30:00"), "2026-03-10")
 
+class PreflightLocationTests(BaseCase):
+    """Review item 14: preflight reports the candidate's home location."""
+    def test_preflight_includes_home_location(self):
+        r = self.run_cli("preflight", "--mode", "run")
+        self.assertEqual(r["location"], {"country_iso2": "NG", "region": "africa"})
+        write_profile(self.env, location={"country": "Kenya", "country_iso2": "KE", "region": "Africa"})
+        self.assertEqual(self.run_cli("preflight", "--mode", "run")["location"], {"country_iso2": "KE", "region": "africa"})
+        write_profile(self.env, location={"country_iso2": "", "country": "Germany", "region": "europe"})
+        self.assertEqual(self.run_cli("preflight", "--mode", "run")["location"], {"country_iso2": "DE", "region": "europe"})
+
 
 if __name__ == "__main__":
     unittest.main()

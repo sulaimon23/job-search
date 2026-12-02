@@ -46,9 +46,13 @@ def _load_cache(state_dir):
     try:
         with open(_cache_path(state_dir), "r", encoding="utf-8") as fh:
             c = json.load(fh)
-        if isinstance(c.get("rates"), dict) and c.get("fetched_at"):
+        if isinstance(c, dict) and isinstance(c.get("rates"), dict) and c.get("fetched_at"):
+            float(c["fetched_at"])
+            for k, v in c["rates"].items():  # a corrupt cache is treated as absent, never an internal error
+                if isinstance(v, bool) or not math.isfinite(float(v)):
+                    return None
             return c
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, OverflowError):
         pass
     return None
 

@@ -5,7 +5,8 @@ from functools import lru_cache
 from urllib.parse import urlsplit, parse_qsl, unquote
 
 from . import fx as fxmod
-from .countries import as_list, norm_country
+from . import locality as localitymod
+from .countries import as_list, country_iso2, norm_country
 from .paths import UsageError
 
 SKIP_CODES = [
@@ -15,10 +16,9 @@ SKIP_CODES = [
     "SKIPPED_BELOW_MIN_COMPENSATION", "SKIPPED_COMPENSATION_UNVERIFIED", "SKIPPED_TECHNICAL_MISMATCH", "SKIPPED_CV_UNAVAILABLE",
     "SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH", "SKIPPED_DO_NOT_CONTACT", "SKIPPED_NO_VERIFIED_EMAIL",
     "SKIPPED_NO_CONTACT_FOUND", "SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
-    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN",
+    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN", "SKIPPED_LOCALITY_OUT_OF_SCOPE",
 ]
 CHECK_ORDER = ["platform", "access", "geography", "compensation", "technical", "form"]
-AFRICA_REGIONS = {"africa", "sub-saharan africa", "sub saharan africa", "west africa", "ssa"}
 WORLDWIDE_REGIONS = {"worldwide", "global", "anywhere", "world"}
 
 
@@ -167,17 +167,94 @@ def _lc_list(v):
     return [str(x).strip().lower() for x in as_list(v)]
 
 
+# Whole-region synonyms: every country of the region matches.
 REGION_ALIASES = {
-    "africa": AFRICA_REGIONS,
-    "europe": {"europe", "eu", "european union", "eea", "western europe", "eastern europe", "northern europe", "southern europe"},
-    "americas": {"americas", "north america", "south america", "latam", "latin america", "central america", "namer"},
-    "asia": {"asia", "apac", "asia pacific", "asia-pacific", "southeast asia", "south asia", "east asia", "sea"},
-    "oceania": {"oceania", "anz", "australasia", "apac", "asia pacific", "asia-pacific"},
+    "africa": {"africa"},
+    "europe": {"europe"},
+    "americas": {"americas"},
+    "asia": {"asia"},
+    "oceania": {"oceania"},
 }
+# Political blocs: only actual member states match (never "all of Europe"). Switzerland and the UK are in neither.
+EU27 = frozenset("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split())
+EEA = EU27 | {"IS", "LI", "NO"}
+ISO_SET_ALIASES = {"eu": EU27, "european union": EU27, "eea": EEA, "european economic area": EEA}
+# Sub-region names: match only when the candidate's country is in one of the listed registry sub-regions
+# (registry/countries.json ``subregion``), or in ``SUBREGION_EXTRA_COUNTRIES``.
+SUBREGION_ALIASES = {
+    "west africa": {"Western Africa"}, "western africa": {"Western Africa"},
+    "east africa": {"Eastern Africa"}, "eastern africa": {"Eastern Africa"},
+    "north africa": {"Northern Africa"}, "northern africa": {"Northern Africa"},
+    "southern africa": {"Southern Africa"}, "central africa": {"Central Africa"},
+    "sub-saharan africa": {"Western Africa", "Eastern Africa", "Southern Africa", "Central Africa"},
+    "sub saharan africa": {"Western Africa", "Eastern Africa", "Southern Africa", "Central Africa"},
+    "ssa": {"Western Africa", "Eastern Africa", "Southern Africa", "Central Africa"},
+    "western europe": {"Western Europe"}, "northern europe": {"Northern Europe"}, "southern europe": {"Southern Europe"},
+    "eastern europe": {"Central/Eastern Europe"}, "central europe": {"Central/Eastern Europe"},
+    "north america": {"Northern America"}, "namer": {"Northern America"},
+    "south america": {"South America"}, "central america": {"Central America"}, "caribbean": {"Caribbean"},
+    "latam": {"South America", "Central America", "Caribbean"}, "latin america": {"South America", "Central America", "Caribbean"},
+    "southeast asia": {"Southeast Asia"}, "sea": {"Southeast Asia"},
+    "south asia": {"Southern Asia"},
+    "east asia": {"Eastern Asia", "Eastern Asia (distinct employment market)"},
+    "anz": {"Australia and New Zealand"}, "australasia": {"Australia and New Zealand"},
+}
+SUBREGION_EXTRA_COUNTRIES = {"latam": {"MX"}, "latin america": {"MX"}}
+APAC_NAMES = ("apac", "asia pacific", "asia-pacific")
+# Asia-Pacific in the narrow (acceptance) sense leaves out the Middle East, Central Asia and the Caucasus.
+APAC_EXCLUDED_SUBREGION_WORDS = ("western asia", "central asia", "caucasus")
+# Broad blocs used only to decide whether an *exclusion* covers the candidate (never enough to accept on their own):
+# EMEA = Europe + Africa + Western Asia; MENA = Northern Africa + Western Asia; APAC (broad) = all of Asia and Oceania.
+EXCLUSION_ONLY_NAMES = ("emea", "mena") + APAC_NAMES
 
 
-def home_from_profile(profile):
-    """Home-country facts for the geography check, read from the candidate profile (location/timezone)."""
+@lru_cache(maxsize=1)
+def _default_subregions():
+    return localitymod.country_subregions()
+
+
+@lru_cache(maxsize=1)
+def _default_regions():
+    return localitymod.country_regions()
+
+
+def _home_region_names(region, iso2, subregion_of):
+    """(accept, exclude): names that confirm the candidate's eligibility, and the broader set an exclusion may hit."""
+    names = set(REGION_ALIASES.get(region, set()))
+    sub = (subregion_of or {}).get(iso2 or "", "")
+    for alias, subs in SUBREGION_ALIASES.items():
+        if (sub and sub in subs) or (iso2 and iso2 in SUBREGION_EXTRA_COUNTRIES.get(alias, ())):
+            names.add(alias)
+    for alias, members in ISO_SET_ALIASES.items():
+        if iso2 and iso2 in members:
+            names.add(alias)
+    lsub = sub.lower()
+    if region in ("asia", "oceania") and sub and not any(w in lsub for w in APAC_EXCLUDED_SUBREGION_WORDS):
+        names.update(APAC_NAMES)
+    excl = set(names)
+    if region in ("europe", "africa") or "western asia" in lsub:
+        excl.add("emea")
+    if sub == "Northern Africa" or "western asia" in lsub:
+        excl.add("mena")
+    if region in ("asia", "oceania"):
+        excl.update(APAC_NAMES)
+    return names, excl
+
+
+KNOWN_AREA_NAMES = (set().union(*REGION_ALIASES.values()) | set(ISO_SET_ALIASES) | set(SUBREGION_ALIASES) | set(EXCLUSION_ONLY_NAMES))
+
+
+def _resolvable_area(v):
+    """True when an exclusion term is a country or an area name the rules can map to countries."""
+    t = str(v).strip().lower()
+    return t in KNOWN_AREA_NAMES or bool(country_iso2(v))
+
+
+def home_from_profile(profile, subregion_of=None, region_of=None):
+    """Home-country facts for the geography check, read from the candidate profile (location/timezone).
+
+    The home region comes from ``location.region`` when it is one of the registry regions, else from the country registry.
+    """
     loc = (profile or {}).get("location") or {}
     tzc = (profile or {}).get("timezone") or {}
     iso2 = str(loc.get("country_iso2") or "").upper() or None
@@ -185,6 +262,8 @@ def home_from_profile(profile):
         n = norm_country(loc["country"])
         iso2 = n if not n.startswith("?") else None
     region = str(loc.get("region") or "").strip().lower()
+    if region not in localitymod.REGIONS:
+        region = (region_of if region_of is not None else _default_regions()).get(iso2 or "", "")
     offset = tz_offset(tzc.get("utc_offset_hours")) if tzc.get("utc_offset_hours") is not None else None
     if offset is None and tzc.get("name"):
         try:
@@ -193,32 +272,65 @@ def home_from_profile(profile):
             offset = datetime.datetime.now(ZoneInfo(str(tzc["name"]))).utcoffset().total_seconds() / 3600.0
         except Exception:
             offset = None
-    return {"iso2": iso2, "country": loc.get("country") or iso2 or "the candidate's country",
-            "regions": set(REGION_ALIASES.get(region, {region} if region else set())), "utc_offset": offset}
+    accept, excl = _home_region_names(region, iso2, subregion_of if subregion_of is not None else _default_subregions())
+    return {"iso2": iso2, "country": loc.get("country") or iso2 or "the candidate's country", "region": region or None,
+            "regions": accept, "exclusion_regions": excl, "utc_offset": offset}
 
 
-def _mentions_home(values, home):
+def _mentions_home(values, home, key="regions"):
+    names = home.get(key, home["regions"])
     for v in as_list(values):
-        if (home["iso2"] and norm_country(v) == home["iso2"]) or str(v).strip().lower() in home["regions"]:
+        t = str(v).strip().lower()
+        if t in names:
+            return True
+        if t in KNOWN_AREA_NAMES:  # an area name never doubles as a 2-letter country code ("EU", "SEA")
+            continue
+        if home["iso2"] and norm_country(v) == home["iso2"]:
             return True
     return False
 
 
-def check_geography(geo, home=None):
+def norm_work_mode(v):
+    """remote/hybrid/onsite from free text ("On-site", "in office", "Hybrid "); unknown text is returned lower-cased."""
+    m = re.sub(r"[\s_-]+", "", str(v or "").strip().lower())
+    if m in ("onsite", "inoffice", "office", "inperson", "onpremise", "onpremises"):
+        return "onsite"
+    return m if m in ("remote", "hybrid") else str(v or "").strip().lower()
+
+
+def check_locality(g, mode, locality_res, role_country=None):
+    """Hybrid/onsite roles must be in a country inside the candidate's ``locality``. Unknown role country: no verdict here."""
+    if mode not in ("hybrid", "onsite") or not locality_res or locality_res["worldwide"]:
+        return None, []
+    iso = country_iso2(g.get("role_country") or g.get("country") or role_country)
+    if not iso:
+        return None, []
+    if localitymod.country_allowed(locality_res, iso):
+        return None, ["%s role country %s is inside the candidate's locality" % (mode, iso)]
+    return "SKIPPED_LOCALITY_OUT_OF_SCOPE", ["%s role in %s is outside the candidate's locality setting" % (mode, iso)]
+
+
+def check_geography(geo, home=None, locality_res=None, role_country=None):
     home = home or home_from_profile(None)
     name = home["country"]
     g = geo if isinstance(geo, dict) else {}
     if not g:
         return "SKIPPED_GEO_UNVERIFIED", ["no geography information recorded; plain remote is never sufficient"]
-    mode = str(g.get("work_mode") or "").strip().lower()
+    mode = norm_work_mode(g.get("work_mode"))
+    code, rs = check_locality(g, mode, locality_res, role_country)
+    if code:
+        return code, rs
     relocation = is_true(g, "relocation_support") or is_true(g, "visa_sponsorship")
     req = as_list(g.get("requires_residence_in"))
     if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")):
         return "SKIPPED_GEO_RESTRICTED", ["residence in %s required; candidate resides in %s" % (",".join(str(x) for x in req), home["iso2"] or name)]
     if is_restrictive(g, "requires_existing_work_authorization"):
         return "SKIPPED_WORK_AUTH_REQUIRED", ["existing work authorization in the hiring country is required"]
-    if _mentions_home(g.get("excluded_countries"), home):
+    if _mentions_home(g.get("excluded_countries"), home, "exclusion_regions"):
         return "SKIPPED_GEO_RESTRICTED", ["%s (or its region) is explicitly excluded" % name]
+    unresolved = [str(v) for v in as_list(g.get("excluded_countries")) if not _resolvable_area(v)]
+    if unresolved:
+        return "SKIPPED_GEO_UNVERIFIED", ["cannot tell whether the exclusion %s covers %s" % (", ".join(unresolved), name)]
     window = {}
     for key in ("timezone_utc_min", "timezone_utc_max"):
         if key in g and g[key] is not None:
@@ -249,7 +361,52 @@ def check_geography(geo, home=None):
 _ISO_CCY = re.compile(r"^[A-Za-z]{3}$")
 
 
+def resolve_floor(profile, fx_fn):
+    """Profile ``minimum_compensation`` as gross monthly USD: {"monthly_usd", "label", "error"}.
+
+    Absent block -> 3000 USD/month. A malformed block raises UsageError (exit 2, like other bad rule input; ``config validate``
+    reports the same fault). USD amounts are converted locally; other currencies go through ``fx_fn`` and yield
+    ``monthly_usd=None`` plus an ``error`` when the rate is unavailable.
+    """
+    mc = (profile or {}).get("minimum_compensation")
+    if mc is None:
+        return {"monthly_usd": 3000.0, "label": "3000 USD/month", "error": None}
+    if not isinstance(mc, dict):
+        raise UsageError("profile minimum_compensation must be an object with amount/currency/period (run config validate)")
+    amount = finite_number(mc.get("amount"))
+    if amount is None or amount <= 0:
+        raise UsageError("profile minimum_compensation.amount must be a positive number, got %r (run config validate)" % (mc.get("amount"),))
+    raw_cur = mc.get("currency", "USD")
+    if not isinstance(raw_cur, str) or not _ISO_CCY.match(fxmod.norm_currency(raw_cur)):
+        raise UsageError("profile minimum_compensation.currency must be an ISO 4217 code, got %r (run config validate)" % (raw_cur,))
+    cur = fxmod.norm_currency(raw_cur)
+    per = fxmod.norm_period(mc.get("period", "month"))
+    if not per:
+        raise UsageError("profile minimum_compensation.period must be hour/day/week/month/year, got %r (run config validate)" % (mc.get("period"),))
+    basis = mc.get("basis", "gross")
+    if basis is not None and (not isinstance(basis, str) or basis.strip().lower() != "gross"):
+        raise UsageError("profile minimum_compensation.basis must be \"gross\" (enter the gross amount), got %r (run config validate)" % (basis,))
+    label = "%g %s/%s" % (amount, cur, per)
+    out = {"label": label, "error": None, "period": per, "hourly_usd": None}
+    if cur == "USD":
+        out["monthly_usd"] = round(fxmod.monthly_local(amount, per), 2)
+        if per == "hour":
+            out["hourly_usd"] = amount
+        return out
+    r = fx_fn(amount, cur, per)
+    m = r.get("monthly_usd")
+    if finite_number(m) is None:
+        return dict(out, monthly_usd=None, error=r.get("error", "fx unavailable"))
+    out["monthly_usd"] = float(m)
+    if per == "hour":
+        out["hourly_usd"] = float(m) / fxmod.monthly_local(1, "hour")
+    return out
+
+
 def check_compensation(comp, floor, fx_fn):
+    """``floor`` is a resolve_floor() dict or a plain USD/month number."""
+    if not isinstance(floor, dict):
+        floor = {"monthly_usd": float(floor), "label": "%s USD/month" % floor, "error": None}
     c = comp if isinstance(comp, dict) else {}
     if not c:
         return "SKIPPED_COMPENSATION_UNVERIFIED", ["no compensation information"], {}
@@ -278,22 +435,37 @@ def check_compensation(comp, floor, fx_fn):
     if hpw is not None and hpw > 168:
         return unv, ["hours_per_week=%s is impossible" % hpw], info
 
+    # an hourly floor against an hourly role compares hourly rates (currency conversion only, no hours assumption)
+    hourly = per == "hour" and floor.get("period") == "hour" and floor.get("hourly_usd") is not None
+    unit = "USD/hour" if hourly else "USD/month"
+
     def monthly(amount):
-        if per == "hour" and hpw is not None:
+        if hourly:
+            r = fx_fn(amount, cur, "hour")
+        elif per == "hour" and hpw is not None:
             r = fx_fn(amount * hpw, cur, "week")
         else:
             r = fx_fn(amount, cur, per)
         m = r.get("monthly_usd")
         if finite_number(m) is None:
             r = dict(r, monthly_usd=None)
+        elif hourly:
+            r = dict(r, monthly_usd=float(m), hourly_usd=float(m) / fxmod.monthly_local(1, "hour"))
         return r
+
+    def value(r):
+        return r["hourly_usd"] if hourly else r["monthly_usd"]
+    if floor["monthly_usd"] is None:
+        return unv, ["cannot verify the salary floor %s (%s)" % (floor["label"], floor["error"])], info
+    fl = floor["hourly_usd"] if hourly else floor["monthly_usd"]
+    fl_txt = "%.2f %s" % (fl, unit) + ("" if floor["label"] in ("%g %s" % (fl, unit),) else " (%s)" % floor["label"])
     if "requires_accepting_amount" in amounts:
         r = monthly(amounts["requires_accepting_amount"])
         info["requires_accepting_monthly_usd"] = r.get("monthly_usd")
         if r.get("monthly_usd") is None:
             return unv, ["cannot verify the amount the candidate must accept (%s)" % r.get("error", "fx unavailable")], info
-        if r["monthly_usd"] < floor:
-            return "SKIPPED_BELOW_MIN_COMPENSATION", ["amount to be accepted is %.2f USD/month, below %s" % (r["monthly_usd"], floor)], info
+        if value(r) < fl:
+            return "SKIPPED_BELOW_MIN_COMPENSATION", ["amount to be accepted is %.2f %s, below the floor of %s" % (value(r), unit, fl_txt)], info
     if "min_amount" not in amounts:
         return unv, ["no minimum amount stated (a maximum/'up to' figure is not a guarantee)"], info
     r = monthly(amounts["min_amount"])
@@ -301,9 +473,12 @@ def check_compensation(comp, floor, fx_fn):
                  "hours_per_week": hpw if per == "hour" else None})
     if r.get("monthly_usd") is None:
         return unv, ["cannot verify FX conversion (%s)" % r.get("error", "unknown")], info
-    if r["monthly_usd"] < floor:
-        return "SKIPPED_BELOW_MIN_COMPENSATION", ["minimum %.2f USD/month is below the %s USD floor" % (r["monthly_usd"], floor)], info
-    return None, ["minimum %.2f USD/month meets the %s USD floor" % (r["monthly_usd"], floor)], info
+    info["floor_monthly_usd"] = floor["monthly_usd"]
+    if hourly:
+        info.update({"hourly_usd": r["hourly_usd"], "floor_hourly_usd": fl, "compared": "hourly"})
+    if value(r) < fl:
+        return "SKIPPED_BELOW_MIN_COMPENSATION", ["minimum %.2f %s is below the floor of %s" % (value(r), unit, fl_txt)], info
+    return None, ["minimum %.2f %s meets the floor of %s" % (value(r), unit, fl_txt)], info
 
 
 def check_technical(tf):
@@ -471,9 +646,8 @@ def norm_checks(checks):
     return out
 
 
-def evaluate(payload, profile, excluded, fx_fn):
+def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_subregions=None):
     p = payload or {}
-    floor = float((profile.get("minimum_compensation") or {}).get("amount", 3000))
     wanted = norm_checks(p.get("checks"))
     explicit = p.get("checks") is not None
     checks = {}
@@ -498,12 +672,14 @@ def evaluate(payload, profile, excluded, fx_fn):
     else:
         checks["access"] = dict(skipped)
     if "geography" in wanted:
-        code, rs = check_geography(p.get("geo"), home_from_profile(profile))
+        region_of = country_regions if country_regions is not None else localitymod.country_regions()
+        sub_of = country_subregions if country_subregions is not None else localitymod.country_subregions()
+        code, rs = check_geography(p.get("geo"), home_from_profile(profile, sub_of, region_of), localitymod.resolve(profile, region_of), p.get("country"))
         checks["geography"] = {"status": "fail" if code else "pass", "code": code, "reasons": rs}
     else:
         checks["geography"] = dict(skipped)
     if "compensation" in wanted:
-        code, rs, info = check_compensation(p.get("compensation"), floor, fx_fn)
+        code, rs, info = check_compensation(p.get("compensation"), resolve_floor(profile, fx_fn), fx_fn)
         checks["compensation"] = {"status": "fail" if code else "pass", "code": code, "reasons": rs, "info": info}
     else:
         checks["compensation"] = dict(skipped)

@@ -10,11 +10,12 @@ The runtime source of truth is `registry/job-sources.json`. The scripts' `init` 
 | D | Americas | canada-job-bank, getonboard, torre (Built In and Dice are in B, noted as global + americas) |
 | E | Asia | japan-dev, tokyodev, mycareersfuture, bayt, gulftalent, jobstreet-my |
 | F | Oceania | seek-au-482 (three SEEK Australia sponsorship pages), seek-nz |
-| G | Direct employers | Paystack, Moniepoint, Flutterwave, Interswitch, Kuda, FairMoney, M-KOPA, Canonical, Cloudflare, GitLab, Automattic, Toptal, Crossover, Deel, Remote, Revolut, Shopify; leads without URL: MyScriptic, Orbit360, Boolean Africa, Unteering |
+| G | Direct employers | Canonical, Cloudflare, GitLab, Automattic, Toptal, Crossover, Deel, Remote, Revolut, Shopify |
 | H | ATS | Greenhouse, Lever, Ashby, Workable |
 
 ## Notes
 
+- Regional sources (groups A, C to F and region-specific employers) are offered only when their region or country is inside the profile `locality`; global sources are always offered.
 - Sources are processed one at a time, page by page; `last_page` is checkpointed so a run resumes where it stopped.
 - Leads with no URL (`urls: []`) need a careers page found by search and the employer verified before any application.
 - ATS entries are aggregators/hosts. Never proceed to Workday (excluded). Skip any ATS flow that needs account creation or login.

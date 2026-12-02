@@ -345,7 +345,9 @@ class TruthfulSendTests(BaseCase):
         self.assertTrue(self.run_cli("dedupe", "outreach", json={"job_id": "J-2", "email": "p1@e1.example"})["duplicate"])
         a = self.run_cli("audit")
         self.assertIn("DUPLICATE_OUTREACH", [i["code"] for i in a["issues"]])
-        self.assertEqual(len(self.env.sql("SELECT * FROM followups")), 2)  # both real sends get their single follow-up slot
+        # only the original send gets a follow-up slot; a duplicate send never gets its own (review item 2)
+        self.assertEqual(len(self.env.sql("SELECT * FROM followups")), 1)
+        self.assertIsNone(r["followup_due_at"])
 
     def test_failed_then_sent_with_same_ref_upgrades_row(self):
         f = self.send(1, status="FAILED", reason="compose crashed after send?")
@@ -417,7 +419,7 @@ class LockTests(BaseCase):
         jid = self.run_cli("opp", "upsert", json={"employer": "A", "title": "B", "job_url": "https://a.example/1"})["job_id"]
         for k in (jid, "job:" + jid, "app:" + jid, "outreach:" + jid):
             self.run_cli("lock", "claim", "--key", k, "--owner", "R:x")
-        r = self.run_cli("skip", "record", json={"job_id": jid, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application"})
+        r = self.run_cli("skip", "record", json={"job_id": jid, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application", "owner": "R:x"})
         self.assertEqual(r["locks_released"], 4)
         self.run_cli("opp", "set", "--job-id", jid, "--status", "APPLYING")
         self.run_cli("lock", "claim", "--key", "app:" + jid, "--owner", "R:x")
@@ -430,6 +432,16 @@ class LockTests(BaseCase):
         self.run_cli("lock", "claim", "--key", "job:" + jid, "--owner", "R:other")
         r = self.run_cli("skip", "record", json={"job_id": jid, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application", "owner": "R:me"})
         self.assertEqual(r["locks_released"], 0)
+
+    def test_skip_without_owner_never_releases_a_live_lock(self):
+        jid = self.run_cli("opp", "upsert", json={"employer": "A", "title": "B", "job_url": "https://a.example/1"})["job_id"]
+        self.run_cli("lock", "claim", "--key", "job:" + jid, "--owner", "R:other")
+        r = self.run_cli("skip", "record", json={"job_id": jid, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application"})
+        self.assertEqual(r["locks_released"], 0)
+        self.assertEqual(len(self.env.sql("SELECT * FROM locks")), 1)
+        self.env.sql("UPDATE locks SET expires_at='2000-01-01T00:00:00Z'")  # expired locks are still cleaned up
+        r = self.run_cli("skip", "record", json={"job_id": jid, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application", "reason": "again"})
+        self.assertEqual(r["locks_released"], 1)
 
 
 class TimeTests(BaseCase):
@@ -568,7 +580,7 @@ class MigrationTests(BaseCase):
         self.assertIn("violations", {row["name"] for row in self.env.sql("PRAGMA table_info(outreach)")})
         self.assertIn("transient", {row["name"] for row in self.env.sql("PRAGMA table_info(skipped_items)")})
         self.assertIn("email_source", {row["name"] for row in self.env.sql("PRAGMA table_info(contacts)")})
-        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "2")
+        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "3")
         o = self.run_cli("opp", "get", "--job-id", "J-old")["opportunity"]
         self.assertEqual((o["country"], o["salary"], o["status"], o["origin"]), ("NG", "5000 USD", "APPLIED", "board"))
         self.assertEqual(self.env.sql("SELECT violations FROM outreach")[0]["violations"], "[]")
@@ -580,3 +592,116 @@ class MigrationTests(BaseCase):
         self.assertEqual(len(self.env.sql("SELECT * FROM opportunities")), 1)
         self.assertTrue(self.run_cli("audit")["ok"], self.run_cli("audit"))
         self.run_cli("export", "xlsx", "--out", os.path.join(self.env.root, "m.xlsx"))
+
+
+class ExitCodeTests(BaseCase):
+    """Review item 5: bad input is a usage error (2), never an internal error (1)."""
+    def test_unreadable_json_file(self):
+        r = self.run_cli("opp", "upsert", "--json-file", os.path.join(self.env.root, "missing.json"), expect=2)
+        self.assertTrue(r["usage"])
+        bad = os.path.join(self.env.root, "bad.json")
+        with open(bad, "wb") as fh:
+            fh.write(b"\xff\xfe not utf-8")
+        self.assertTrue(self.run_cli("opp", "upsert", "--json-file", bad, expect=2)["usage"])
+
+    def test_lock_ttl_is_bounded(self):
+        for ttl in ("99999999999999", "0", "-5"):
+            r = self.run_cli("lock", "claim", "--key", "k", "--owner", "R:x", "--ttl", ttl, expect=2)
+            self.assertTrue(r["usage"], ttl)
+        self.assertTrue(self.run_cli("lock", "claim", "--key", "k", "--owner", "R:x", "--ttl", "3600")["claimed"])
+
+    def test_wrongly_typed_json_values(self):
+        self.assertTrue(self.run_cli("dnc", "add", json={"email": 123}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("dnc", "add", json={"domain": ["a.example"]}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("dnc", "check", json={"email": ["x"]}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("contact", "upsert", json={"email": ["x"]}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("contact", "upsert", json={"email": "a@b.example", "name": {"x": 1}}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("skip", "record", json={"employer": ["a"], "code": "SKIPPED_LOGIN_REQUIRED", "phase": "discovery"}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("rules", "evaluate", json={"mode": ["x"]}, expect=2)["usage"])
+        self.assertTrue(self.run_cli("outreach", "record", json={"mode": 5}, expect=2)["usage"])
+        # valid input still works
+        self.assertTrue(self.run_cli("dnc", "add", json={"email": "a@b.example"})["added"])
+
+
+class ReplyStatusTests(BaseCase):
+    """Review item 13: only real replies set REPLIED; bounces cancel the follow-up, auto-replies keep it."""
+    def sent(self, n):
+        self.run_cli("opp", "upsert", json={"employer": "E%d" % n, "title": "T", "job_url": "https://e%d.example/j" % n, "status": "QUALIFIED"})
+        jid = self.env.sql("SELECT job_id FROM opportunities WHERE employer='E%d'" % n)[0]["job_id"]
+        r = self.run_cli("outreach", "record", json={"job_id": jid, "employer": "E%d" % n, "email": "p%d@e.example" % n, "gmail_message_ref": "g%d" % n,
+                                                     "sent_at": T0, "status": "SENT"})
+        return r["outreach_id"], jid
+
+    def status(self, jid):
+        return self.env.sql("SELECT outreach_status FROM opportunities WHERE job_id=?", (jid,))[0]["outreach_status"]
+
+    def fu(self, oid):
+        return self.env.sql("SELECT status FROM followups WHERE outreach_id=?", (oid,))[0]["status"]
+
+    def test_real_reply(self):
+        oid, jid = self.sent(1)
+        r = self.run_cli("reply", "update", json={"outreach_id": oid, "reply_status": "interested"})
+        self.assertEqual((self.status(jid), self.fu(oid), r["followup_cancelled"]), ("REPLIED", "CANCELLED", True))
+
+    def test_bounce_cancels_followup_but_is_not_replied(self):
+        oid, jid = self.sent(2)
+        r = self.run_cli("reply", "update", json={"outreach_id": oid, "reply_status": "BOUNCED"})
+        self.assertEqual((self.status(jid), self.fu(oid), r["followup_cancelled"]), ("SENT", "CANCELLED", True))
+
+    def test_auto_reply_keeps_followup_scheduled_and_due(self):
+        oid, jid = self.sent(3)
+        r = self.run_cli("reply", "update", json={"outreach_id": oid, "reply_status": "auto_reply"})
+        self.assertEqual((self.status(jid), self.fu(oid), r["followup_cancelled"]), ("SENT", "SCHEDULED", False))
+        self.assertEqual([d["outreach_id"] for d in self.run_cli("followup", "due", "--now", "2026-04-01T00:00:00Z")["due"]], [oid])
+
+
+class DuplicateFollowupTests(BaseCase):
+    """Review round 3, item 2: a duplicate send never yields a second follow-up to the same person for the same job."""
+    def setUp(self):
+        super().setUp()
+        self.jid = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "SRE", "job_url": "https://acme.example/jobs/77"})["job_id"]
+
+    def send(self, sent_at, **kw):
+        return self.run_cli("outreach", "record", json=dict({"job_id": self.jid, "email": "cto@acme.example", "gmail_confirmation": "Message sent",
+                                                            "sent_at": sent_at, "run_id": "R"}, **kw))
+
+    def due(self, now="2026-04-30T10:00:00Z"):
+        return [d["outreach_id"] for d in self.run_cli("followup", "due", "--now", now)["due"]]
+
+    def test_duplicate_send_gets_no_followup(self):
+        a = self.send("2026-03-10T10:00:00Z")
+        b = self.send("2026-03-10T10:00:05Z")
+        self.assertEqual(b["violations"], ["DUPLICATE_OUTREACH"])
+        self.assertIsNone(b["followup_due_at"])
+        self.assertEqual(self.due(), [a["outreach_id"]])
+        r = self.run_cli("followup", "record", json={"outreach_id": a["outreach_id"], "gmail_confirmation": "fu sent", "sent_at": "2026-04-30T10:00:00Z"})
+        self.assertEqual(r["violations"], [])
+        self.assertEqual(self.due("2026-04-30T11:00:00Z"), [])
+
+    def test_legacy_scheduled_followups_on_duplicate_rows_are_blocked(self):
+        a = self.send("2026-03-10T10:00:00Z")
+        b = self.send("2026-03-10T10:00:05Z")
+        self.env.sql("INSERT INTO followups(outreach_id,due_at,status,run_id,created_at) VALUES(?,?, 'SCHEDULED','R',?)",
+                     (b["outreach_id"], "2026-03-17T10:00:05Z", T0))  # written by an older version
+        self.assertEqual(self.due(), [a["outreach_id"]])
+        # a row without the violation (e.g. recorded with an override) is still blocked once a follow-up to the same email+job went out
+        self.env.sql("UPDATE outreach SET violations='[]' WHERE outreach_id=?", (b["outreach_id"],))
+        self.assertEqual(sorted(self.due()), sorted([a["outreach_id"], b["outreach_id"]]))
+        self.run_cli("followup", "record", json={"outreach_id": a["outreach_id"], "gmail_confirmation": "fu sent", "sent_at": "2026-04-30T10:00:00Z"})
+        self.assertEqual(self.due("2026-04-30T11:00:00Z"), [])
+        r = self.run_cli("followup", "record", json={"outreach_id": b["outreach_id"], "gmail_confirmation": "fu 2", "sent_at": "2026-04-30T12:00:00Z"})
+        self.assertEqual(r["violations"], ["DUPLICATE_FOLLOWUP"])
+
+
+class SkipRecordBooleanTests(BaseCase):
+    """Review round 3, item 10."""
+    def test_alternative_source_used_accepts_booleans(self):
+        for i, v in enumerate((False, True, "yes", None)):
+            r = self.run_cli("skip", "record", json={"url": "https://x.example/j/%d" % i, "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application",
+                                                     "alternative_source_used": v, "run_id": "R"})
+            self.assertTrue(r["recorded"], v)
+        rows = self.env.sql("SELECT url, alternative_source_used FROM skipped_items ORDER BY url")
+        self.assertEqual([r["alternative_source_used"] for r in rows], ["False", "True", "yes", ""])
+        r = self.run_cli("skip", "record", json={"url": "https://x.example/j/9", "code": "SKIPPED_LOGIN_REQUIRED", "phase": "application",
+                                                 "alternative_source_used": 1, "run_id": "R"}, expect=2)
+        self.assertIn("alternative_source_used", r["error"])
