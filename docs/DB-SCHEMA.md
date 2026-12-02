@@ -1,6 +1,6 @@
 # Database schema (`<workspace>/.job-search-state/jobsearch.db`)
 
-SQLite, WAL journal, `busy_timeout=5000`, schema version 2. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `2`. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
+SQLite, WAL journal, `busy_timeout=5000`, schema version 3. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
 
 Generated from the live schema; regenerate by opening a fresh DB and reading `PRAGMA table_info`.
 
@@ -351,7 +351,7 @@ Indexes:
 |---|---|
 | `opportunities.status` | `NEW, QUALIFIED, APPLYING, APPLIED, SKIPPED, FAILED, CLOSED` (`DISCOVERED` is accepted as an input alias for `NEW` by `opp upsert`, `opp list`, `opp set`) |
 | `opportunities.application_status` | `''` (none yet), `PENDING, SUBMITTED, FAILED, SKIPPED` (`APPLYING` is not an application status: use `--status APPLYING`) |
-| `opportunities.outreach_status` | `''` (none yet), `PENDING, SENT, SKIPPED, FAILED, REPLIED` |
+| `opportunities.outreach_status` | `''` (none yet), `PENDING, SENT, SKIPPED, FAILED, REPLIED` (`REPLIED` only for real replies; `BOUNCED`/auto-replies leave the status unchanged) |
 | `opportunities.origin` | `board` (default: found on a job source), `signal` (found from a hiring post / signal) |
 | `opportunities.geo_facts`, `comp_facts` | compact JSON text (the observed geography / compensation facts); `opp get`/`opp list` return them parsed |
 | `opportunities.description` | at most 20,000 characters (longer input is truncated and reported in `truncated`) |
@@ -365,7 +365,7 @@ Indexes:
 | `contacts.verification_status` | free text; `verified, valid, deliverable, published_official` (case-insensitive) count as verified in reports |
 | `outreach.reply_status` | free text; `BOUNCED, AUTO_REPLY` (case-insensitive; also `AUTOREPLY, AUTO-REPLY, OUT_OF_OFFICE`) are not counted as responses |
 | `sources.status` | `pending, in_progress, done, skipped, blocked` |
-| `sources.kind` | `job_board, employer, ats, outreach_linkedin, outreach_google, email_tool` |
+| `sources.kind` | `job_board, employer, ats, outreach_linkedin, outreach_people, outreach_google, email_tool` (`outreach_people` = the LinkedIn people search; it is not served by the content-search `outreach_linkedin` loop) |
 | `coverage.scope` | `global_remote` (source region `global`), `google` (outreach_google source), `country` (anything else); override with `--scope` |
 | country status (derived) | `not_started` (0 searches), `in_progress` (some), `searched` (>=1 `global_remote` AND >=1 `country`/`google` search); `countries.status_override` (set by `coverage mark`) wins when present |
 | `dnc.kind` | `email` (lowercased address), `domain` (suffix match incl. subdomains), `employer` (normalised name) |
@@ -380,9 +380,9 @@ Non-skip rejection codes returned by record commands (never stored in `skipped_i
 
 ### Keys and identity
 
-- `opportunities.job_id = "J-" + sha1(canonical_url)[:12]` (falls back to `employer_norm|title_norm` when no URL). `opp_keys` maps every known alias to the job: `url:<canonical>`, `ats:<identity>`, `req:<employer_norm>|<req id>`, `et:<employer_norm>|<title_norm>`.
+- `opportunities.job_id = "J-" + sha1(canonical_url)[:12]` (falls back to `employer_norm|title_norm` when no URL). `opp_keys` maps every known alias to the job: `url:<canonical job_url>`, `apply:<canonical application_url> <job_id>` (one row per opportunity using that application URL, so a shared careers page can be recorded for several jobs), `ats:<identity>`, `req:<employer_norm>|<req id>`, `et:<employer_norm>|<title_norm>`. A probe's job URL matches a stored `url:` or `apply:` key; a probe's application URL matches a stored `url:` key, and another record's `apply:` key only when the URL is vacancy-specific (see BUILD-SPEC 8B).
 - ATS identity (`ats:` keys, derived from `job_url`, `application_url`, `original_employer_url`): Greenhouse `gh_jid=<id>` on any host or `*.greenhouse.io/<co>/jobs/<id>` -> `gh:<id>`; Lever `jobs.lever.co/<co>/<uuid>[/apply]` -> `lever:<uuid lower>`; Ashby `jobs.ashbyhq.com/<co>/<uuid>[/application]` -> `ashby:<uuid lower>`; Workable `apply.workable.com/<co>/j/<code>[/apply]` -> `workable:<code lower>`; LinkedIn `currentJobId=<id>` or `/jobs/view/[slug-]<id>` -> `li:<id>`; Indeed `jk=`/`vjk=` -> `indeed:<id lower>`.
-- An `et:` (employer+title) match is ignored when both records carry different non-empty `ats_req_id`s or disjoint ATS identities.
+- An `et:` (employer+title) match is ignored when both records carry different non-empty `ats_req_id`s or different ATS identities within one namespace. When both carry ATS identities of different namespaces only (`li:` vs `gh:`), a merge needs the same non-empty country (or, with no country on either, the same normalised location); `dedupe application` still reports such a match unless the countries (or locations) are known to differ.
 - `title_norm` strips trailing location / work-mode qualifiers (`(Remote)`, `- Remote`, `– EMEA`, `| Remote, US`, `(m/f/d)`, country names) before normalising.
 - Merge on a match: only empty columns are filled; `notes` are appended with `\n---\n` (never replaced, never duplicated); an existing `job_url`/`application_url`/status is never changed.
 - Canonical URL: https scheme, lowercase host without `www.`, default ports removed, duplicate slashes collapsed, trailing slash removed, tracking params (`utm_*`, `gclid`, `fbclid`, `ref`, `src`, `source`, `trk`, ...) dropped, remaining params sorted, fragment dropped unless it is a `#/` or `#!/` route.

@@ -8,7 +8,7 @@ Runtime source: `<workspace>/job-search-config/candidate-profile.json` and `cv-s
 
 ## Minimum salary and locality
 
-- `minimum_compensation` (`amount`, `currency` 3-letter code, `period` hour/day/week/month/year, `basis`) is your minimum salary. Vacancies whose guaranteed minimum pay, converted to USD per month, is below it are skipped. Set it to what you will actually accept.
+- `minimum_compensation` (`amount`, `currency` 3-letter code, `period` hour/day/week/month/year, `basis` which must be `"gross"`, or omitted) is your minimum gross (pre-tax) salary; net amounts are not supported, so enter the gross amount. Vacancies whose guaranteed minimum pay, converted to gross monthly USD, is below it are skipped. Set it to what you will actually accept.
 - `locality` (optional) says where you are willing to work: `scope` is `worldwide`, `regions` (list `regions` from africa, americas, asia, europe, oceania) or `countries` (list `countries` as two-letter codes); `include_home_country` (default true) always keeps your own country, and its region's job boards, in scope. It limits (1) which region and country job sources are offered and (2) hybrid/onsite roles, which are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`) when the role's country is outside it. Remote roles still need your country, region or worldwide to be explicit. Without `locality` the scope is worldwide. Changing it later is safe: hidden sources keep their progress.
 
 ## CVs

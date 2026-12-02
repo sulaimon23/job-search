@@ -140,5 +140,12 @@ class ConfigValidateTests(unittest.TestCase):
         self.assertTrue(any("/job-search-setup" in w for w in r["warnings"]), r["warnings"])
 
 
+    def test_minimum_compensation_basis_must_be_gross(self):
+        self._edit("candidate-profile.json", lambda o: o["minimum_compensation"].update(basis="net"))
+        self.assertFails("enter the gross amount")
+        self._edit("candidate-profile.json", lambda o: o["minimum_compensation"].pop("basis"))
+        self.assertTrue(self.validate()["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

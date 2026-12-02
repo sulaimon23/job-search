@@ -47,7 +47,7 @@ If CVs contradict each other on a fact, do not pick silently: add a `cv_warnings
 
 Ask all of these in a single message and wait. Do not ask about anything already on the CVs:
 
-1. Minimum acceptable compensation (the salary floor; roles paying less are skipped): amount, currency (3-letter code), period (hour/day/week/month/year), gross or net.
+1. Minimum acceptable compensation (the salary floor; roles paying less are skipped): amount, currency (3-letter code), period (hour/day/week/month/year). Ask for the gross (pre-tax) amount only; if the user gives a net figure, ask for the gross equivalent. Store `basis` as `"gross"`.
 2. Work preferences: fully remote, international remote (employer in another country), hybrid, willing to relocate (each yes/no).
 3. Locality, where the user is willing to work: `worldwide` (anywhere), `only certain regions` (choose from africa, americas, asia, europe, oceania) or `only certain countries` (get the countries and convert to ISO 3166 alpha-2 codes); and whether to always include their home country (default yes). Explain that it limits which regional job boards are searched and which hybrid/onsite roles are accepted, and that remote roles still need their country, region or worldwide to be explicit.
 4. Target roles (they guide the CV categories; if the user has no preference, say so and use the CV titles).
@@ -86,8 +86,8 @@ Show a short summary (not the raw JSON): identity and contact, location and time
 
 Run, following the shell rule above:
 
-1. `JS config validate` (add `--workspace <path>` if needed). It checks that both files exist and parse, required keys and types, that every CV has a PDF in `cvs/`, that the CV keys match, that every regex compiles, that the timezone is a valid IANA name, that the minimum compensation and `locality` values are valid, and that no example placeholder remains. Fix every entry in `errors` and re-run until `ok` is true; report `warnings` to the user.
-2. `JS init`, then `JS preflight --mode run`. Report `ok`, `setup_required` (must be false), `cv_status` and any warnings. Preflight opens a run row; that is expected. If `ok` is false for a reason unrelated to the config (for example registry errors), say so and do not try to fix the project.
+1. `JS config validate --workspace <path>`. It checks that both files exist and parse, required keys and types, that every CV has a PDF in `cvs/`, that the CV keys match, that every regex compiles, that the timezone is a valid IANA name, that the minimum compensation and `locality` values are valid, and that no example placeholder remains. Fix every entry in `errors` and re-run until `ok` is true; report `warnings` to the user.
+2. `JS init --workspace <path>`, then `JS preflight --mode run --workspace <path>`. Report `ok`, `setup_required` (must be false), `cv_status` and any warnings. Preflight opens a run row; that is expected. If `ok` is false for a reason unrelated to the config (for example registry errors), say so and do not try to fix the project.
 
 ## 8. Final message
 

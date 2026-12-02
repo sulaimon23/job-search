@@ -60,7 +60,7 @@ No plugin or marketplace install is needed: Claude Code discovers the skills and
 
 Two settings you choose yourself, both in `candidate-profile.json`:
 
-- **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis`. Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month.
+- **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis` (only `"gross"` is supported: enter the gross, pre-tax amount; `config validate` reports any other value). Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month.
 - **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality, but still need your country, region or worldwide to be explicit. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
 
 Check both with `python3 scripts/jobsearch.py config validate`.

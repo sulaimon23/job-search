@@ -169,6 +169,144 @@ class OutreachDedupeTests(BaseCase):
         self.assertEqual(len(self.env.sql("SELECT * FROM outreach")), 1)
         self.assertEqual(len(self.env.sql("SELECT * FROM followups")), 1)
 
+class ReviewDedupeFixTests(BaseCase):
+    def test_generic_application_url_does_not_merge_distinct_vacancies(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Data Engineer", "job_url": "https://www.linkedin.com/jobs/view/1111111111",
+                                                 "application_url": "https://acme.com/careers"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Product Designer", "job_url": "https://www.linkedin.com/jobs/view/2222222222",
+                                                 "application_url": "https://acme.com/careers/"})
+        self.assertNotEqual(a["job_id"], b["job_id"])
+        self.assertTrue(b["created"])
+
+    def test_specific_application_url_still_merges(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Data Engineer", "job_url": "https://www.linkedin.com/jobs/view/1111111111",
+                                                 "application_url": "https://boards.greenhouse.io/acme/jobs/777001"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Other Name", "title": "Something else", "job_url": "https://indeed.example/v?id=9",
+                                                 "application_url": "https://boards.greenhouse.io/acme/jobs/777001"})
+        self.assertEqual(a["job_id"], b["job_id"])
+        c = self.run_cli("opp", "upsert", json={"job_url": "https://x.example/p", "application_url": "https://x.example/p"})
+        d = self.run_cli("opp", "upsert", json={"application_url": "https://x.example/p"})
+        self.assertEqual(c["job_id"], d["job_id"])
+
+    def test_same_job_from_linkedin_and_greenhouse_merges_on_employer_title(self):
+        # cross-namespace (li: vs gh:) employer+title merge needs the same country on both records
+        a = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Senior Backend Engineer", "job_url": "https://www.linkedin.com/jobs/view/3912345678",
+                                                 "country": "DE"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Senior Backend Engineer", "job_url": "https://boards.greenhouse.io/acme/jobs/5550001",
+                                                 "country": "Germany"})
+        self.assertEqual(a["job_id"], b["job_id"])
+        self.assertIn("et:acme|senior backend engineer", b["duplicate_keys"][0] if b["duplicate_keys"] else "")
+
+    def test_same_namespace_different_ids_still_refuse_employer_title_merge(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Senior Backend Engineer", "job_url": "https://boards.greenhouse.io/acme/jobs/5550001"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Acme", "title": "Senior Backend Engineer", "job_url": "https://boards.greenhouse.io/acme/jobs/5550002"})
+        self.assertNotEqual(a["job_id"], b["job_id"])
+
+    def test_confirmation_only_outreach_is_idempotent(self):
+        d = {"job_id": "J-1", "employer": "Emp", "email": "p@emp.example", "subject": "s", "body": "b", "gmail_confirmation": "Sent banner",
+             "sent_at": T0, "status": "SENT"}
+        first = self.run_cli("outreach", "record", json=d)
+        again = self.run_cli("outreach", "record", json=d)
+        self.assertTrue(first["recorded"] and not first.get("idempotent"))
+        self.assertTrue(again["recorded"] and again["idempotent"], again)
+        self.assertEqual(again["outreach_id"], first["outreach_id"])
+        self.assertEqual(len(self.env.sql("SELECT * FROM outreach")), 1)
+        self.assertEqual(len(self.env.sql("SELECT * FROM followups")), 1)
+        self.assertEqual(self.run_cli("email", "quota", "--now", T0)["sent_today"], 1)
+        other = self.run_cli("outreach", "record", json=dict(d, sent_at="2026-03-10T11:00:00Z"))  # a different send time is a different send
+        self.assertFalse(other.get("idempotent"))
+
+
+
+class ApplyUrlNamespaceTests(BaseCase):
+    """Review round 3, items 1/6/7: application URLs live in their own ``apply:`` key namespace."""
+    SLUG = "https://eps.com/careers/senior-frontend-engineer"
+
+    def up(self, **kw):
+        return self.run_cli("opp", "upsert", json=kw)
+
+    def test_job_url_equal_to_an_existing_application_url_merges_and_blocks_second_application(self):
+        a = self.up(employer="Eps", title="Senior Frontend Engineer", job_url="https://www.linkedin.com/jobs/view/5550001", application_url=self.SLUG)
+        self.assertTrue(self.run_cli("app", "record", json={"job_id": a["job_id"], "result": "SUBMITTED", "confirmation_evidence": "x"})["recorded"])
+        d = self.run_cli("dedupe", "application", json={"job_url": self.SLUG})
+        self.assertTrue(d["duplicate"], d)
+        self.assertEqual(d["matches"][0]["reason"], "same_application_url")
+        b = self.up(employer="Eps Ltd", title="Sr Front End Developer", job_url=self.SLUG)
+        self.assertEqual(a["job_id"], b["job_id"])
+        self.assertIn("apply:" + self.SLUG, b["duplicate_keys"])  # B's job URL hit A's stored application URL
+        r = self.run_cli("app", "record", json={"job_id": b["job_id"], "result": "SUBMITTED", "confirmation_evidence": "x"})
+        self.assertEqual(r["code"], "SKIPPED_DUPLICATE_APPLICATION", r)
+
+    def test_application_url_equal_to_an_existing_job_url_merges(self):
+        a = self.up(employer="Eps", title="Frontend", job_url=self.SLUG)
+        b = self.up(employer="Eps", title="Other title", job_url="https://www.linkedin.com/jobs/view/5550002", application_url=self.SLUG)
+        self.assertEqual(a["job_id"], b["job_id"])
+        self.assertIn("url:" + self.SLUG, b["duplicate_keys"])  # B's application URL hit A's stored job URL
+
+    def test_shared_application_url_is_recorded_for_every_vacancy_using_it(self):
+        careers = "https://acme.com/careers"
+        a = self.up(employer="Acme", title="Data Engineer", job_url="https://www.linkedin.com/jobs/view/1111111111", application_url=careers)
+        c = self.up(employer="Acme", title="Designer", job_url="https://www.linkedin.com/jobs/view/2222222222", application_url=careers)
+        self.assertNotEqual(a["job_id"], c["job_id"])
+        keys = {r["key"] for r in self.env.sql("SELECT key FROM opp_keys WHERE key LIKE 'apply:%'")}
+        self.assertEqual(keys, {"apply:%s %s" % (careers, a["job_id"]), "apply:%s %s" % (careers, c["job_id"])})
+        self.run_cli("app", "record", json={"job_id": c["job_id"], "result": "SUBMITTED", "confirmation_evidence": "x"})
+        d = self.run_cli("dedupe", "application", json={"job_url": careers})
+        self.assertIn(c["job_id"], [m["job_id"] for m in d["matches"]])
+
+    def test_generic_application_urls_never_merge(self):
+        for i, au in enumerate(("https://acme.com/careers/2024", "https://beta.com/careers?job=all", "https://gam.io/apply/v2",
+                                "https://del.wd1.myworkdayjobs.com/External")):
+            a = self.up(employer="E%d" % i, title="QA", job_url="https://www.linkedin.com/jobs/view/%d000001" % (i + 1), application_url=au)
+            b = self.up(employer="E%d" % i, title="SRE", job_url="https://www.linkedin.com/jobs/view/%d000002" % (i + 1), application_url=au)
+            self.assertNotEqual(a["job_id"], b["job_id"], au)
+            self.assertTrue(b["created"], au)
+
+    def test_vacancy_specific_application_urls_merge(self):
+        for i, au in enumerate(("https://acme.com/careers/senior-fe-123456", "https://acme.com/apply?jobId=R12345",
+                                "https://acme.com/jobs/3f2a9c1e-1b2c-4d5e-8f90-1234567890ab", "https://acme.com/jobs/a1b2c3d4e5")):
+            a = self.up(employer="F%d" % i, title="QA", job_url="https://indeed.example/a%d" % i, application_url=au)
+            b = self.up(employer="Other %d" % i, title="Different", job_url="https://remote.example/b%d" % i, application_url=au)
+            self.assertEqual(a["job_id"], b["job_id"], au)
+
+    def test_vacancy_specific_url_rules(self):
+        from jobsearch_lib.ops import vacancy_specific_url as v
+        for u in ("https://acme.com/careers", "https://acme.com/careers/2024", "https://gam.io/apply/v2", "https://beta.com/careers?job=all",
+                  "https://del.wd1.myworkdayjobs.com/External", "https://acme.com/careers/senior-frontend-engineer", "https://acme.com/jobs/decade"):
+            self.assertFalse(v(u), u)
+        for u in ("https://boards.greenhouse.io/acme/jobs/777001", "https://acme.com/careers/fe-12345", "https://acme.com/j?id=R-77",
+                  "https://acme.com/jobs/3f2a9c1e-1b2c-4d5e-8f90-1234567890ab", "https://acme.com/jobs/deadbeef1"):
+            self.assertTrue(v(u), u)
+
+    def test_upgrade_replaces_legacy_url_key_of_shared_application_page(self):
+        careers = "https://acme.com/careers/2024"
+        a = self.up(employer="Acme", title="QA", job_url="https://www.linkedin.com/jobs/view/7000001", application_url=careers)
+        # simulate a DB written by schema v2: application URL stored as url:, no apply: keys
+        self.env.sql("DELETE FROM opp_keys WHERE key LIKE 'apply:%'")
+        self.env.sql("INSERT INTO opp_keys(key,job_id) VALUES(?,?)", ("url:" + careers, a["job_id"]))
+        self.env.sql("UPDATE meta SET value='2' WHERE key='schema_version'")
+        keys = set(self.run_cli("opp", "get", "--job-id", a["job_id"])["keys"])
+        self.assertIn("apply:%s %s" % (careers, a["job_id"]), keys)
+        self.assertNotIn("url:" + careers, keys)
+        b = self.up(employer="Acme", title="SRE", job_url="https://www.linkedin.com/jobs/view/7000002", application_url=careers)
+        self.assertTrue(b["created"])
+        self.assertEqual(self.up(employer="Acme", title="Whatever", job_url=careers)["job_id"], a["job_id"])
+
+    def test_cross_namespace_employer_title_needs_same_country_to_merge(self):
+        a = self.up(employer="Acme", title="Software Engineer", job_url="https://www.linkedin.com/jobs/view/3912345678", location="Berlin")
+        b = self.up(employer="Acme", title="Software Engineer", job_url="https://boards.greenhouse.io/acme/jobs/4455667", location="Lagos")
+        c = self.up(employer="Acme", title="Software Engineer", job_url="https://boards.greenhouse.io/acme/jobs/1122334")
+        self.assertEqual(len({a["job_id"], b["job_id"], c["job_id"]}), 3)
+        d = self.up(employer="Acme", title="Software Engineer", job_url="https://jobs.lever.co/acme/3f2a9c1e-1b2c-4d5e-8f90-1234567890ab", location="berlin")
+        self.assertEqual(d["job_id"], a["job_id"])  # same normalised location, no country on either side
+
+    def test_cross_namespace_dedupe_flags_unless_country_differs(self):
+        a = self.up(employer="Acme", title="Platform Engineer", job_url="https://boards.greenhouse.io/acme/jobs/8800001", country="DE")
+        self.run_cli("app", "record", json={"job_id": a["job_id"], "result": "SUBMITTED", "confirmation_evidence": "x"})
+        probe = {"job_url": "https://www.linkedin.com/jobs/view/8800002", "employer": "Acme", "title": "Platform Engineer"}
+        self.assertTrue(self.run_cli("dedupe", "application", json=probe)["duplicate"])
+        self.assertFalse(self.run_cli("dedupe", "application", json=dict(probe, country="NG"))["duplicate"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,20 @@ def country_regions(registry_dir=None):
     return {}
 
 
+def country_subregions(registry_dir=None):
+    """{ISO2: subregion} from countries.json in ``registry_dir`` (falling back to the repo's own registry)."""
+    for base in (registry_dir, REPO_ROOT / "registry"):
+        if base is None:
+            continue
+        try:
+            data = load_json_file(base / "countries.json")
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        return {str(c["iso2"]).upper(): str(c.get("subregion") or "")
+                for c in data.get("countries", []) if isinstance(c, dict) and c.get("iso2")}
+    return {}
+
+
 def resolve(profile, region_of):
     """Resolve ``profile['locality']`` to an allowed set.
 

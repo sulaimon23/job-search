@@ -177,6 +177,42 @@ class RegistryCleanupTests(unittest.TestCase):
         self.assertEqual(len(sources), len(ids))  # ids unique
         self.assertFalse(any(a.startswith("search_nig") for x in sources for a in x.get("actions", [])))
 
+class CoverageLocalityTests(LocalityBase):
+    """Review item 6: coverage status, remaining_countries and remaining sources all respect locality; GLOBAL is not a country."""
+    def setUp(self):
+        super().setUp()
+        self.set_locality({"scope": "countries", "countries": ["DE"], "include_home_country": False})
+
+    def test_out_of_locality_country_with_coverage_rows_stays_hidden(self):
+        self.run_cli("coverage", "record", "--country", "US", "--source-id", "us-board", "--query", "q", "--results", "3")
+        self.run_cli("coverage", "record", "--country", "DE", "--source-id", "acme-careers", "--query", "q", "--results", "3")
+        isos = [c["iso2"] for c in self.run_cli("coverage", "status")["countries"]]
+        self.assertEqual(isos, ["DE"])
+        self.assertEqual([c["iso2"] for c in self.run_cli("coverage", "status", "--country", "US")["countries"]], ["US"])  # explicit is never filtered
+
+    def test_global_pseudo_country_is_not_listed(self):
+        self.run_cli("coverage", "record", "--country", "GLOBAL", "--source-id", "globalboard", "--query", "remote", "--results", "9")
+        self.assertNotIn("GLOBAL", [c["iso2"] for c in self.run_cli("coverage", "status")["countries"]])
+        self.set_locality(None)
+        self.assertNotIn("GLOBAL", [c["iso2"] for c in self.run_cli("coverage", "status")["countries"]])
+        run_id = self.run_cli("preflight", "--mode", "run")["run_id"]
+        total = len(self.run_cli("coverage", "status")["countries"])
+        self.assertEqual(self.run_cli("report", "--mode", "run", "--run-id", run_id)["remaining_countries"], total)
+
+    def test_report_remaining_counts_respect_locality(self):
+        run_id = self.run_cli("preflight", "--mode", "run")["run_id"]
+        kinds = ("job_board", "employer", "ats", "outreach_linkedin", "outreach_google", "email_tool", "outreach_people")
+        expected_sources = sum(self.run_cli("source", "next", "--kind", k)["remaining"] for k in kinds)
+        pending = self.env.sql("SELECT count(*) n FROM sources WHERE status IN ('pending','in_progress')")[0]["n"]
+        self.assertLess(expected_sources, pending)
+        rep = self.run_cli("report", "--mode", "run", "--run-id", run_id)
+        self.assertEqual(rep["remaining_sources"], expected_sources)
+        cs = self.run_cli("coverage", "status")["countries"]
+        self.assertEqual(rep["remaining_countries"], sum(1 for c in cs if c["status"] in ("not_started", "in_progress")))
+        self.assertEqual(rep["remaining_countries"], 1)  # only DE is in scope
+        jb = self.run_cli("report", "--mode", "job-board", "--run-id", run_id)["remaining_source_coverage"]
+        self.assertEqual(sum(jb.values()), sum(self.run_cli("source", "next", "--kind", k)["remaining"] for k in ("job_board", "employer", "ats")))
+
 
 if __name__ == "__main__":
     unittest.main()

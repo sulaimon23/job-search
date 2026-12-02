@@ -25,7 +25,7 @@ def set_local_tz(name):
     LOCAL_TZ = tz
     return tz
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);

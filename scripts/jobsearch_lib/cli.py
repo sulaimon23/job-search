@@ -13,7 +13,7 @@ from .ctx import Ctx
 from .paths import UsageError
 
 MODES = ["run", "emails", "job-board"]
-KINDS = ["job_board", "employer", "ats", "outreach_linkedin", "outreach_google", "email_tool"]
+KINDS = ["job_board", "employer", "ats", "outreach_linkedin", "outreach_people", "outreach_google", "email_tool"]
 
 
 class JsonParser(argparse.ArgumentParser):
@@ -28,8 +28,11 @@ def _emit(out, obj):
 def _read_json(args, stdin):
     raw = None
     if getattr(args, "json_file", None):
-        with open(args.json_file, "r", encoding="utf-8") as fh:
-            raw = fh.read()
+        try:
+            with open(args.json_file, "r", encoding="utf-8") as fh:
+                raw = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise UsageError("cannot read --json-file %s: %s" % (args.json_file, exc))
     elif getattr(args, "json", None) is not None:
         raw = stdin.read() if args.json == "-" else args.json
     if raw is None:
@@ -41,6 +44,13 @@ def _read_json(args, stdin):
     if not isinstance(obj, dict):
         raise UsageError("JSON input must be an object")
     return _clean(obj)
+
+
+def _mode(a, j):
+    mode = a.mode or j.get("mode")
+    if mode is not None and not isinstance(mode, str):
+        raise UsageError("mode must be a string, got %s" % type(mode).__name__)
+    return mode
 
 
 def _clean(v):
@@ -109,6 +119,8 @@ def h_preflight(ctx, a, j):
     except (OSError, ValueError) as exc:
         return {"ok": False, "setup_required": True, "mode": mode, "config": cfg, "workspace": str(ctx.workspace),
                 "errors": ["cannot read candidate profile: %s" % exc], "setup_message": _SETUP_MESSAGE}, 0
+    ploc = prof.get("location") if isinstance(prof.get("location"), dict) else {}
+    location = {"country_iso2": rules.home_from_profile(prof, localitymod.country_subregions(ctx.registry_dir), localitymod.country_regions(ctx.registry_dir))["iso2"], "region": str(ploc.get("region") or "").strip().lower() or None}
     cv_status = {k: cvmod.check_cv_file(ctx.workspace, v["file"]) for k, v in prof["cvs"].items()}
     unavailable = [k for k, v in cv_status.items() if not (v["exists"] and v["valid_pdf"])]
     try:
@@ -126,7 +138,7 @@ def h_preflight(ctx, a, j):
     return {"ok": not errors, "mode": mode, "run_id": run_id, "route": routes.route(mode), "resume_checkpoint": cp,
             "email_quota_remaining": ops.email_quota(conn)["remaining"], "cv_status": cv_status, "cv_unavailable": unavailable,
             "cv_warnings": prof.get("cv_warnings", []), "warnings": warnings, "registry": {"counts": counts, "errors": errors, "missing": missing},
-            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(cfg["using_example"])}, 0
+            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(cfg["using_example"]), "location": location}, 0
 
 
 def h_config_validate(ctx, a, j):
@@ -208,12 +220,12 @@ def h_opp_set(ctx, a, j):
 
 
 def h_rules_eval(ctx, a, j):
-    mode = a.mode or j.get("mode")
+    mode = _mode(a, j)
     if ops.mode_forbids(mode, "formal_application"):
         return ops.forbidden_result(mode, "formal_application"), 0
     prof = cvmod.load_profile(ctx.workspace)
     return rules.evaluate(j, prof, registry.load_excluded(ctx.registry_dir), _fx_fn(ctx),
-                          localitymod.country_regions(ctx.registry_dir)), 0
+                          localitymod.country_regions(ctx.registry_dir), localitymod.country_subregions(ctx.registry_dir)), 0
 
 
 def h_rules_platform(ctx, a, j):
@@ -239,7 +251,7 @@ def h_dedupe_out(ctx, a, j):
 
 
 def h_app_record(ctx, a, j):
-    mode = a.mode or j.get("mode")
+    mode = _mode(a, j)
     if ops.mode_forbids(mode, "formal_application"):
         return ops.forbidden_result(mode, "formal_application"), 0
     return ops.app_record(ctx.conn, j), 0
@@ -254,7 +266,7 @@ def h_contact_list(ctx, a, j):
 
 
 def h_out_record(ctx, a, j):
-    mode = a.mode or j.get("mode")
+    mode = _mode(a, j)
     if ops.mode_forbids(mode, "send_email"):
         return ops.forbidden_result(mode, "send_email"), 0
     return ops.outreach_record(ctx.conn, j), 0
@@ -269,7 +281,7 @@ def h_fu_due(ctx, a, j):
 
 
 def h_fu_record(ctx, a, j):
-    mode = a.mode or j.get("mode")
+    mode = _mode(a, j)
     if ops.mode_forbids(mode, "followup_email"):
         return ops.forbidden_result(mode, "followup_email"), 0
     return ops.followup_record(ctx.conn, j), 0
@@ -313,7 +325,7 @@ def h_export(ctx, a, j):
 
 
 def h_report(ctx, a, j):
-    return reportmod.build(ctx.conn, a.mode, a.run_id), 0
+    return reportmod.build(ctx.conn, a.mode, a.run_id, _locality(ctx)), 0
 
 
 def h_audit(ctx, a, j):
