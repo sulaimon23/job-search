@@ -1,0 +1,14 @@
+config/candidate-profile.example.json
+  h_fa9147f3aba15a 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.0",
+  "base_commit_sha": "dacecdde53acc6bfa958da1e7d92b188ea517f1f",
+  "prompts": {},
+  "humans": {
+    "h_fa9147f3aba15a": {
+      "author": "sulaimon <tsulaimon96@gmail.com>"
+    }
+  }
+}
