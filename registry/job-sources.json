@@ -66,6 +66,36 @@
    "notes": ""
   },
   {
+   "id": "remoteyeah",
+   "name": "RemoteYeah",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://remoteyeah.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Remote-only software engineering board. Check region eligibility on each listing."
+  },
+  {
    "id": "wellfound",
    "name": "Wellfound",
    "kind": "job_board",
