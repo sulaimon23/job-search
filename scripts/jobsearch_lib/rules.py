@@ -1,12 +1,14 @@
 """Deterministic skip-rule engine (BUILD-SPEC section 4)."""
+import datetime
 import math
+import os
 import re
 from functools import lru_cache
 from urllib.parse import urlsplit, parse_qsl, unquote
 
 from . import fx as fxmod
 from . import locality as localitymod
-from .countries import as_list, country_iso2, norm_country
+from .countries import as_list, country_by_name, country_iso2, norm_country
 from .paths import UsageError
 
 SKIP_CODES = [
@@ -517,6 +519,7 @@ def _rx(p):
 
 DECLINE_RX = re.compile(r"decline|prefer not|don.?t wish|do not wish|rather not|not to (say|disclose|answer)", re.I)
 QUESTION_RX = re.compile(r"^(are|am|do|does|did|is|was|were|can|could|will|would|have|has|had|should|may|might|shall)\b", re.I)
+NUM_TYPES = (int, float)
 YES_NO = {"yes", "no", "y", "n", "true", "false"}
 CHOICE_KINDS = ("select", "radio", "checkbox", "multiselect", "dropdown")
 
@@ -534,13 +537,55 @@ def norm_label(label):
     return s.strip()
 
 
+_FIRST_CATEGORIES = ("current_role", "third_party")  # checked first, in this order ("Current employer" is not a third party)
+
+
+# Only the bare "what is your current employer / job title" question is a current_role fact; "Current employer's address",
+# "Current role start date", "Why are you leaving your current role?" etc. are something else and must not be answered from it.
+_CR_PREFIX = r"(?:current|most\s+recent|latest|present)(?:\s*(?:/|or)\s*(?:current|most\s+recent|latest|present))?"
+_CURRENT_ROLE_WHOLE_RX = re.compile(
+    r"(?:name\s+of\s+)?(?:the\s+|your\s+)?" + _CR_PREFIX + r"\s+(?:job\s+)?(?:employer|company|organi[sz]ation|title|position|role)(?:\s+(?:name|title))?")
+# an unanchored third_party hit on one of these is really the more specific category
+_SPECIFIC_OVER_THIRD_PARTY = ("current_salary", "availability_notice")
+
+
 def _match_unknown(nlabel, entries):
-    ordered = [e for e in entries if e.get("category") == "third_party"] + [e for e in entries if e.get("category") != "third_party"]
+    ordered = [e for c in _FIRST_CATEGORIES for e in entries if e.get("category") == c] + [e for e in entries if e.get("category") not in _FIRST_CATEGORIES]
     for e in ordered:
         for p in e.get("patterns", []):
             if _rx(p).search(nlabel):
+                if e.get("category") == "current_role" and not _CURRENT_ROLE_WHOLE_RX.fullmatch(nlabel):
+                    break  # not the bare current-employer/title question: let the normal category order decide
+                if e.get("category") == "third_party" and not _THIRD_PARTY_PERSON_RX.search(nlabel):
+                    for n in entries:
+                        if n.get("category") in _SPECIFIC_OVER_THIRD_PARTY and any(_rx(q).search(nlabel) for q in n.get("patterns", [])):
+                            return n
+                    # "Why do you want to work at our company?" is an essay prompt, not a request for someone else's details.
+                    narrative = next((n for n in entries if n.get("category") == "narrative"
+                                      and any(_rx(q).search(nlabel) for q in n.get("patterns", []))), None)
+                    if narrative:
+                        return narrative
+                if e.get("category") == "narrative" and _NARRATIVE_PERSON_RX.search(nlabel):
+                    tp = next((n for n in entries if n.get("category") == "third_party"), None)
+                    if tp:
+                        return tp
                 return e
     return None
+
+
+# Labels about another person's details stay third_party even when phrased as an essay prompt ("Tell us about your referrer").
+_THIRD_PARTY_PERSON_RX = re.compile(
+    r"\b(referr|referee|recruiter|manager|supervisor|emergency|next\s+of\s+kin|spouse|guardian|parents?|relative|colleague|"
+    r"contact\s+person|reference|boss|(team|tech|line|project)\s+lead|lead\s*$|mentor|employee|co-?worker|peer|direct\s+reports?|reports?\s+to)", re.I)
+# "Tell us about your team lead" is a narrative-shaped prompt about a person, not an essay about the candidate
+_NARRATIVE_PERSON_RX = re.compile(
+    r"\b(describe|tell\s+us\s+about|about)\s+(your|the|any)\s+((former|previous|current|direct|immediate|last|old)\s+)*"
+    r"(boss|manager|supervisor|(team|tech|line|project)\s+lead|lead|mentor|employees?|co-?workers?|colleagues?|peers?|direct\s+reports?|referrer|referee|recruiter)\b", re.I)
+# declarations about the candidate's sensitive/legal circumstances are never generated, whatever the "describe" prompt says
+_NARRATIVE_SENSITIVE_RX = re.compile(
+    r"disciplin|litigation|lawsuit|legal\s+action|conflicts?\s+of\s+interest|non-?compete|non-?solicit|medical|\bhealth\b|disabilit|accommodat|"
+    r"religio|politic|\bfamil(y|ies)\b|marital|pregnan|\baddress\b|criminal|convict|arrest|salary|compensation|\bvisa\b|sponsor|authori[sz]|"
+    r"nationalit|citizenship|gender|ethnic|\brace\b|\bage\b|birth", re.I)
 
 
 def _match_known(nlabel, entries, kind, yes_no):
@@ -575,6 +620,7 @@ _BUCKET_OVER_RX = re.compile(r"^(?:more than|over|>)\s*(\d+(?:\.\d+)?)$")
 
 def _parse_bucket(option):
     s = re.sub(r"\s+", " ", str(option)).strip().lower()
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)  # "50,000-70,000" -> "50000-70000"
     m = _BUCKET_RANGE_RX.match(s)
     if m:
         return float(m.group(1)), float(m.group(2))
@@ -623,6 +669,378 @@ def _pick_consent_option(options):
     return None
 
 
+# ---- fact-based answers (profile "facts"); every helper returns ("value", text) | ("unknown", question_key, why) | None
+_CCY = "usd|eur|gbp|ngn|cad|aud|inr|zar|kes|ghs|jpy|cny|chf|sek|nok|dkk|pln|brl|mxn|aed|sgd|nzd"
+_CCY_RX = re.compile(r"\b(%s)\b" % _CCY, re.I)
+_CCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "₦": "NGN"}
+_PERIOD_RXS = (
+    ("year", re.compile(r"\b(annual(ly)?|yearly|per\s+year|per\s+annum)\b|/\s*(yr|year)\b|\bp\.a\b", re.I)),
+    ("month", re.compile(r"\b(monthly|per\s+month)\b|/\s*(mo|month)\b", re.I)),
+    ("hour", re.compile(r"\b(hourly|per\s+hour)\b|/\s*(hr|hour)\b", re.I)),
+)
+_OTHER_PERIOD_RX = re.compile(r"\b(daily|weekly|bi-?weekly|fortnight(ly)?|semi-?monthly|per\s+\d+\s+weeks?|per\s+(day|week)|day\s+rate|(a|per)\s+day|/\s*(day|wk|week))\b", re.I)
+_MAGNITUDE_RX = re.compile(r"\bthousands?\b|\bk\b|\d\s*k\b|\blakhs?\b|\blacs?\b|\bcrores?\b|\bmillions?\b", re.I)
+_PREFIXED_DOLLAR_RX = re.compile(r"\b([A-Z]{1,2})\$")
+_PREFIXED_DOLLAR = {"US": "USD", "A": "AUD", "AU": "AUD", "C": "CAD", "CA": "CAD", "NZ": "NZD"}
+_CCY_WORDS = (
+    (re.compile(r"\beuros?\b", re.I), "EUR"), (re.compile(r"\b(pounds?|sterling)\b", re.I), "GBP"), (re.compile(r"\brupees?\b", re.I), "INR"),
+    (re.compile(r"\bnaira\b", re.I), "NGN"), (re.compile(r"\bcedis?\b", re.I), "GHS"), (re.compile(r"\brands?\b", re.I), "ZAR"),
+    (re.compile(r"\bkenyan\s+shillings?\b", re.I), "KES"), (re.compile(r"\bshillings?\b", re.I), "other_currency"),
+    (re.compile(r"\b(yen|yuan|renminbi|francs?|krona|kronor|krone|kroner|zlotys?|pesos?|dirhams?|ringgit|baht|lira|dinars?|riyals?)\b", re.I), "other_currency"),
+)
+_DOLLAR_RX = re.compile(r"(?:\b([a-z.]+)\s+)?\bdollars?\b", re.I)
+_DOLLAR_ADJ = {"canadian": "CAD", "australian": "AUD", "us": "USD", "u.s.": "USD", "american": "USD", "usd": "USD"}
+_DOLLAR_PLAIN_PRECEDERS = {"in", "of", "the", "your", "per", "a", "and", "or", "annual", "monthly", "yearly", "salary", "pay", "is", "as"}
+
+
+def _currencies_in(text):
+    """Currencies named in a salary label/options: ISO codes, symbols, words. 'other_currency' = a currency we cannot name."""
+    seen = {c.upper() for c in _CCY_RX.findall(text)}
+    for m in _PREFIXED_DOLLAR_RX.finditer(text):
+        seen.add(_PREFIXED_DOLLAR.get(m.group(1), "other_currency"))
+    plain = _PREFIXED_DOLLAR_RX.sub(" ", text)
+    seen |= {v for k, v in _CCY_SYMBOLS.items() if k in plain}
+    for rx, code in _CCY_WORDS:
+        if rx.search(text):
+            seen.add(code)
+    for m in _DOLLAR_RX.finditer(text):
+        pre = (m.group(1) or "").lower()
+        if not pre or pre in _DOLLAR_PLAIN_PRECEDERS:
+            seen.add("USD")
+        else:
+            seen.add(_DOLLAR_ADJ.get(pre, "other_currency"))
+    return seen
+_TECH_ALIASES = {"node": "node.js", "nodejs": "node.js", "node js": "node.js", "react.js": "react", "reactjs": "react", "react js": "react",
+                 "ts": "typescript", "js": "javascript", "next": "next.js", "nextjs": "next.js", "next js": "next.js"}
+_TECH_TRAIL_RX = re.compile(r"\s+(development|developer|engineering|programming|framework|library|language|experience|professionally|commercially|"
+                            r"in production|production|environments?|projects?|applications?|apps?|stack|ecosystem)$")
+_TECH_GENERIC_RX = re.compile(r"^(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|web|full|front|back|hands)\b")
+_SPONSOR_RX = re.compile(r"\b(sponsor\w*|visa|immigration|require|need|permit)\b", re.I)
+_WA_COUNTRY = r"(?:the\s+)?(?P<c>[a-z.,' -]+)"
+_WA_TEMPLATE_RXS = tuple(re.compile(t) for t in (
+    r"(?:are|do)\s+you\s+(?:currently\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+work\s+in\s+" + _WA_COUNTRY + r"(?:\s+without\s+(?:any\s+)?restrictions)?",
+    r"do\s+you\s+have\s+(?:the\s+)?(?:legal\s+)?right\s+to\s+work\s+in\s+" + _WA_COUNTRY,
+    r"(?:are\s+you\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible)\s+to\s+work\s+in\s+" + _WA_COUNTRY,
+))
+_WA_REFUSE_RX = re.compile(r"\b(not|never|ever|denied|revoked|other\s+than|outside|except|anyone|household|previously|were|require[sd]?|need|sponsor\w*|visa|permit|another)\b|n't", re.I)
+
+
+def _num_text(n):
+    n = round(float(n), 2)
+    return str(int(n)) if n == int(n) else ("%.2f" % n).rstrip("0").rstrip(".")
+
+
+def _norm_tech(t):
+    t = re.sub(r"\s+", " ", str(t).strip().lower()).strip(" .,;:!?*")
+    return _TECH_ALIASES.get(t, t)
+
+
+def _label_techs(nl):
+    """Technologies named by a years-of-experience label: [] when none, several when the label lists more than one."""
+    m = re.search(r"\byears?\s+of\s+(?!experience\b)(.+?)\s+experience\b", nl)
+    if m and not _TECH_GENERIC_RX.match(m.group(1)):
+        raw = m.group(1)
+    else:
+        m = re.search(r"\bexperience\b.*?\b(?:working\s+with|with|using|in|on)\s+(.+)$", nl)
+        raw = m.group(1) if m else ""
+    extra = [x for x in re.findall(r"\(([^)]*)\)", raw) if not re.fullmatch(r"\s*(required|optional|preferred|mandatory|in\s+years|years?|number|numeric)?\s*", x, re.I)]
+    raw = re.sub(r"\([^)]*\)", " ", raw)
+    raw = re.sub(r"^(the|a|an)\s+", "", re.sub(r"\s+", " ", raw).strip(" .,;:!?*"))
+    while True:
+        cut = _TECH_TRAIL_RX.sub("", raw).strip(" .,;:!?*")
+        if cut == raw:
+            break
+        raw = cut
+    parts = re.split(r"\s*(?:/|,|&|\band\b|\bor\b)\s*", raw) + [y for x in extra for y in re.split(r"\s*(?:/|,|&|\band\b|\bor\b)\s*", x)]
+    return [x for x in (_norm_tech(t) for t in parts) if x]
+
+
+def _is_yes_no(nl, options):
+    if options:
+        return len(options) >= 2 and all(str(o).strip().lower() in YES_NO or DECLINE_RX.search(str(o)) for o in options)
+    return bool(QUESTION_RX.match(nl))
+
+
+def _fact_expected_salary(label, options, facts, form, kind="text"):
+    ec = facts.get("expected_compensation")
+    if not isinstance(ec, dict):
+        return None
+    comp = ec
+    et = re.sub(r"[\s-]+", "_", str((form or {}).get("employment_type") or "").strip().lower())
+    by = ec.get("by_employment_type")
+    if et and isinstance(by, dict):
+        for k, v in by.items():
+            if re.sub(r"[\s-]+", "_", str(k).strip().lower()) == et and isinstance(v, dict):
+                comp = v
+                break
+    text = " ".join([label] + [str(o) for o in options])
+    ccy = str(comp.get("currency") or "").upper()
+    seen = _currencies_in(text)
+    for c in sorted(seen):
+        if c != ccy:
+            return ("unknown", "expected_salary:%s" % c, "the field is in %s but the profile amount is in %s" % (c, ccy))
+    if _MAGNITUDE_RX.search(label):
+        return ("unknown", "expected_salary:units", "the field expects the amount in thousands/lakhs/millions, not a plain figure")
+    periods = [name for name, rx in _PERIOD_RXS if rx.search(text)]
+    if len(periods) > 1 or _OTHER_PERIOD_RX.search(text):
+        return ("unknown", "expected_salary", "ambiguous or unsupported pay period")
+    try:
+        amount, have = float(comp["amount"]), comp.get("period")
+    except (KeyError, TypeError, ValueError):
+        return None
+    if periods and periods[0] != have:
+        want = periods[0]
+        if {want, have} == {"month", "year"}:
+            amount = amount * 12 if want == "year" else amount / 12
+        else:
+            return ("unknown", "expected_salary", "no conversion from per-%s to per-%s" % (have, want))
+    if not periods:
+        # No period on the form: a bare "4000" is read as annual on many forms. Free text states currency and period explicitly;
+        # numeric or choice fields cannot, so they stay unknown.
+        if kind in ("text", "textarea") and not options and have in ("month", "year", "hour"):
+            return ("value", "%s %s per %s" % (_num_text(amount), ccy, have))
+        return ("unknown", "expected_salary:period", "the field does not say whether it wants a monthly or annual amount")
+    return ("value", _num_text(amount))
+
+
+def _fact_availability(nl, facts):
+    av = facts.get("availability")
+    if not isinstance(av, dict):
+        return None
+    why = "the label is not about starting the new job"
+    if re.search(r"\b(previous|former|past|last)\b", nl) or (("notice" not in nl) and re.search(r"\b(current|present|employment|hire)\b", nl)):
+        return ("unknown", "availability_notice", why)
+    if re.search(r"\((in\s+)?(days?|weeks?|months?)\)|\bin\s+(days|weeks|months)\b|\b(days|weeks|months)\)", nl):
+        return ("unknown", "availability_notice", "the field states a unit; the stored value is free text")
+    sub = "notice_period" if "notice" in nl else "earliest_start"
+    v = av.get(sub)
+    if not isinstance(v, str) or not v.strip():
+        return ("unknown", "availability_notice", "profile facts.availability has no %s" % sub)
+    return ("value", v.strip())
+
+
+def _fact_skill_years(nl, facts):
+    sy = facts.get("skill_years")
+    if not isinstance(sy, dict):
+        sy = {}  # still key the question per technology, so the user is asked "years of React?" rather than a generic question
+    skills = {_norm_tech(k): v for k, v in sy.items()}
+    techs = _label_techs(nl)
+    if not techs:
+        return ("unknown", "years_experience_technology", "technology not recognised in the label")
+    if len(techs) > 1:
+        return ("unknown", "skill_years:" + "+".join(techs), "several technologies in one field")
+    v = skills.get(techs[0])
+    if isinstance(v, bool) or not isinstance(v, NUM_TYPES):
+        return ("unknown", "skill_years:" + techs[0], "no years recorded for %s in facts.skill_years" % techs[0])
+    return ("value", _num_text(v))
+
+
+def _countries_in_label(label):
+    toks = re.findall(r"[A-Za-z0-9']+", re.sub(r"\bU\.S\.(A\.)?", "US", label))
+    found, i = set(), 0
+    while i < len(toks):
+        for n in (4, 3, 2, 1):
+            chunk = toks[i:i + n]
+            if len(chunk) < n:
+                continue
+            if n == 1 and chunk[0].lower() == "us" and chunk[0] != "US":
+                continue  # the pronoun, not the country
+            iso = country_by_name(" ".join(chunk))
+            if iso:
+                found.add(iso)
+                i += n
+                break
+        else:
+            i += 1
+    return found
+
+
+def _fact_work_authorization(label, nl, yes_no, facts):
+    wa = facts.get("work_authorization")
+    if not isinstance(wa, dict) or not isinstance(wa.get("countries"), list):
+        return None
+    m = None
+    if yes_no and not _SPONSOR_RX.search(nl) and not _WA_REFUSE_RX.search(nl):
+        for rx in _WA_TEMPLATE_RXS:
+            m = rx.fullmatch(nl)
+            if m:
+                break
+    if not m:
+        return ("unknown", "work_authorization", "only a plain yes/no 'authorised to work in <country>' question is answered")
+    found = _countries_in_label(m.group("c"))
+    if len(found) == 1 and next(iter(found)) in {str(c).upper() for c in wa["countries"]}:
+        return ("value", "Yes")
+    return ("unknown", "work_authorization", "the question does not name exactly one country listed in facts.work_authorization.countries")
+
+
+def _fact_current_role(nl, yes_no, facts):
+    cr = facts.get("current_role")
+    if not isinstance(cr, dict):
+        return None
+    sub = "title" if re.search(r"\b(title|position|role)\b", nl) else "employer"
+    v = cr.get(sub)
+    if yes_no or not isinstance(v, str) or not v.strip():
+        return ("unknown", "current_role", "no usable facts.current_role.%s" % sub)
+    return ("value", v.strip())
+
+
+_NYSC_WORDS = {"completed": "Completed", "exempted": "Exempted", "not_completed": "Not completed"}
+_NYSC_OPTION_RXS = {
+    "completed": re.compile(r"complet|discharg|served", re.I),
+    "exempted": re.compile(r"exempt", re.I),
+    "not_completed": re.compile(r"not\s+(yet\s+)?(complet|served)|incomplete|yet\s+to|not\s+done", re.I),
+}
+
+
+def _fact_local_eligibility(label, nl, kind, options, yes_no, facts):
+    le = facts.get("local_eligibility")
+    if not isinstance(le, dict):
+        return None
+    nysc = bool(re.search(r"\bnysc\b|national\s+youth\s+service", nl))
+    nimc = bool(re.search(r"\bnimc\b|national\s+identi", nl))
+    miss = ("unknown", "local_eligibility", "no usable facts.local_eligibility for this question")
+    if nysc == nimc or kind == "file":
+        return miss
+    if nimc:
+        if (yes_no and isinstance(le.get("nimc_slip"), bool) and re.search(r"\b(slip|nin|national\s+identification\s+number|regist\w*|enrol\w*)\b", nl)
+                and not re.search(r"\b(card|cards|expired|expiry|not|no|lost|pending|yet)\b", nl)):
+            return ("value", "Yes" if le["nimc_slip"] else "No")
+        return miss
+    status = le.get("nysc_status")
+    if status not in _NYSC_WORDS:
+        return miss
+    if yes_no:  # never answer No automatically
+        if re.search(r"\b(not|yet|ongoing|serving|incomplete|currently|still|pending|never|haven|hasn|n't)\b", nl):
+            return miss
+        if re.search(r"exempt", nl):
+            return ("value", "Yes") if status == "exempted" else miss
+        if re.search(r"complet|discharg|certificate|served|done", nl):
+            return ("value", "Yes") if status == "completed" else miss
+        return miss
+    if not re.fullmatch(r"(nysc|national\s+youth\s+service(\s+corps)?(\s*\(nysc\))?)(\s+completion)?\s+status(\s*\([^)]*\))?", nl):
+        return miss  # only a status question; "NYSC certificate number", "Year of NYSC completion" are other facts
+    if not options:
+        return ("value", _NYSC_WORDS[status])
+    picked = _pick_option(_NYSC_WORDS[status], options)
+    if picked is None:
+        hits = [o for o in options if _NYSC_OPTION_RXS[status].search(str(o))]
+        if status == "completed":
+            hits = [o for o in hits if not _NYSC_OPTION_RXS["not_completed"].search(str(o))]
+        picked = hits[0] if len(hits) == 1 else None
+    return ("value", picked) if picked is not None else miss
+
+
+def _fact_answer(cat, label, nl, kind, options, facts, form):
+    """Answer an unknown_patterns category from the profile's facts. None = no fact applies (the field stays unknown)."""
+    if kind == "declaration" or kind == "file":
+        return None
+    yes_no = _is_yes_no(nl, options)
+    if cat == "years_experience_technology" and not yes_no:
+        return _fact_skill_years(nl, facts or {})
+    if not facts:
+        return None
+    if cat == "expected_salary":
+        return None if yes_no else _fact_expected_salary(label, options, facts, form, kind)
+    if cat == "availability_notice":
+        return None if yes_no else _fact_availability(nl, facts)
+    if cat == "years_experience_technology":
+        return None if yes_no else _fact_skill_years(nl, facts)
+    if cat == "work_authorization":
+        return _fact_work_authorization(label, nl, yes_no, facts)
+    if cat == "nationality_citizenship":
+        n = facts.get("nationality")
+        whole = re.fullmatch(r"(what\s+is\s+)?(your\s+)?(nationality|citizenship|country\s+of\s+(citizenship|nationality)|citizenship\s+country)", nl)
+        return ("value", n.strip()) if isinstance(n, str) and n.strip() and not yes_no and whole else None
+    if cat == "current_role":
+        return _fact_current_role(nl, yes_no, facts)
+    if cat == "local_eligibility":
+        return _fact_local_eligibility(label, nl, kind, options, yes_no, facts)
+    return None
+
+
+_YM_RX = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+CV_ROLE_KINDS = ("employment", "contract")
+
+
+def _today_ym():
+    """Current month as (year, month). JOBSEARCH_TODAY=YYYY-MM pins it (tests)."""
+    m = _YM_RX.match(os.environ.get("JOBSEARCH_TODAY", ""))
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    t = datetime.date.today()
+    return t.year, t.month
+
+
+def _month_index(v, today):
+    if isinstance(v, str) and v.strip().lower() == "present":
+        return today[0] * 12 + today[1] - 1
+    m = _YM_RX.match(str(v or "").strip())
+    return int(m.group(1)) * 12 + int(m.group(2)) - 1 if m else None
+
+
+def cv_facts(profile, today=None):
+    """Facts derived from the CV-extracted `experience` entries (dated employment/contract roles only; undated work and
+    projects never add years). current_role: the single employment entry whose end is "present". skill_years: whole years
+    (rounded down) of the merged month spans of the roles that name the technology; overlapping roles are not double counted."""
+    today = today or _today_ym()
+    spans, current = {}, []
+    for e in profile.get("experience") or []:
+        if not isinstance(e, dict) or e.get("kind") not in CV_ROLE_KINDS:
+            continue
+        a, b = _month_index(e.get("start"), today), _month_index(e.get("end"), today)
+        if a is None or b is None or b < a:
+            continue
+        if e.get("kind") == "employment" and str(e.get("end")).strip().lower() == "present":
+            current.append(e)
+        for t in e.get("technologies") or []:
+            if isinstance(t, str) and t.strip():
+                spans.setdefault(_norm_tech(t.strip().lower()), []).append((a, b))
+    out = {}
+    if len(current) == 1:
+        e = current[0]
+        cr = {"employer": _s_str(e.get("name")), "title": _s_str(e.get("title"))}
+        cr = {k: v for k, v in cr.items() if v}
+        if cr:
+            out["current_role"] = cr
+    years = {}
+    for tech, ivs in spans.items():
+        months, end = 0, None
+        for a, b in sorted(ivs):
+            if end is None or a > end:
+                months += b - a
+                end = b
+            elif b > end:
+                months += b - end
+                end = b
+        if months >= 12:
+            years[tech] = months // 12
+    if years:
+        out["skill_years"] = years
+    return out
+
+
+def _s_str(v):
+    return v.strip() if isinstance(v, str) else ""
+
+
+def merged_facts(profile):
+    """CV-derived facts, overridden by what the user stated in profile.facts (a user's current_role replaces the derived one;
+    skill_years merge per technology, the user's figure winning)."""
+    stated = profile.get("facts") if isinstance(profile.get("facts"), dict) else {}
+    derived = cv_facts(profile)
+    out = dict(derived)
+    for k, v in stated.items():
+        if k == "skill_years" and isinstance(v, dict) and isinstance(derived.get("skill_years"), dict):
+            out[k] = dict(derived["skill_years"], **{_norm_tech(str(t).strip().lower()): y for t, y in v.items()})
+        else:
+            out[k] = v
+    return out
+
+
+NARRATIVE_GROUNDING = {"sources": ["cv_text", "profile.experience", "listing_text"], "max_words": 150}
+UNRESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled")
+
+
 def check_form(form, profile):
     if form is None:
         form = {}
@@ -631,16 +1049,21 @@ def check_form(form, profile):
     fields = form.get("fields") or []
     known = profile.get("known_answers", [])
     unknown = profile.get("unknown_patterns", [])
-    answers, blank, unknown_fields, detail = {}, [], [], []
+    facts = merged_facts(profile)
+    ap = profile.get("answers_policy")
+    generate_narratives = isinstance(ap, dict) and ap.get("generate_narratives") is True
+    answers, blank, unknown_fields, generate, detail = {}, [], [], [], []
     legal_hit = False
 
-    def mark_unknown(entry, label, required, cat, is_legal, why=None):
+    def mark_unknown(entry, label, required, cat, is_legal, why=None, qkey=None):
         if not required:
             blank.append(label)
             entry.update(status="blank_optional", category=cat)
             return False
-        unknown_fields.append({"label": label, "category": cat, "legal": is_legal})
-        entry.update(status="unknown", category=cat, legal=is_legal)
+        qk = qkey or ("label:" + nl if cat in ("unmapped", "unlabelled", "answer_not_in_options") else cat)
+        resolvable = cat not in UNRESOLVABLE_CATEGORIES
+        unknown_fields.append({"label": label, "category": cat, "legal": is_legal, "question_key": qk, "resolvable": resolvable})
+        entry.update(status="unknown", category=cat, legal=is_legal, question_key=qk, resolvable=resolvable)
         if why:
             entry["why"] = why
         return is_legal
@@ -680,7 +1103,30 @@ def check_form(form, profile):
                     entry.update(status="answered", value=picked, category=cat, source="auto-consent: privacy/terms declaration")
                     detail.append(entry)
                     continue
-            legal_hit = mark_unknown(entry, label, required, cat, bool(u.get("legal")) or kind == "declaration") or legal_hit
+            if cat == "narrative" and generate_narratives and not _NARRATIVE_SENSITIVE_RX.search(nl) and kind in ("text", "textarea") and not choice:
+                entry.update(status="generate", category=cat, question_key=cat, grounding=dict(NARRATIVE_GROUNDING, sources=list(NARRATIVE_GROUNDING["sources"])))
+                generate.append({"label": label, "kind": kind, "required": required})
+                detail.append(entry)
+                continue
+            fa = _fact_answer(cat, label, nl, kind, options, facts, form)
+            if fa and fa[0] == "value":
+                value = fa[1]
+                if choice:
+                    picked = _pick_option(value, options) if options else None
+                    if picked is None and options:
+                        picked = _pick_numeric_bucket(value, options)
+                    if picked is None:
+                        legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
+                                                 "profile fact answer %r is not one of the field's options" % value, cat + ":options") or legal_hit
+                        detail.append(entry)
+                        continue
+                    value = picked
+                answers[label] = value
+                entry.update(status="answered", value=value, category=cat, source="profile facts")
+                detail.append(entry)
+                continue
+            legal_hit = mark_unknown(entry, label, required, cat, bool(u.get("legal")) or kind == "declaration",
+                                     fa[2] if fa else None, fa[1] if fa else None) or legal_hit
         else:
             k = None if kind == "declaration" else _match_known(nl, known, kind, yes_no)
             if not k:
@@ -693,7 +1139,7 @@ def check_form(form, profile):
                         picked = _pick_numeric_bucket(value, options)
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
-                                                 "profile answer %r is not one of the field's options" % value) or legal_hit
+                                                 "profile answer %r is not one of the field's options" % value, (k.get("key") or "answer") + ":options") or legal_hit
                         detail.append(entry)
                         continue
                     value = picked
@@ -704,7 +1150,8 @@ def check_form(form, profile):
     if unknown_fields:
         code = "SKIPPED_UNKNOWN_LEGAL_DECLARATION" if legal_hit else "SKIPPED_UNKNOWN_MANDATORY_FIELD"
         reasons = ["required field without a known truthful answer: %s [%s]" % (x["label"], x["category"]) for x in unknown_fields]
-    return code, reasons, {"answers": answers, "blank_optional": blank, "unknown_fields": unknown_fields, "fields": detail}
+    return code, reasons, {"answers": answers, "blank_optional": blank, "unknown_fields": unknown_fields, "generate": generate, "fields": detail,
+                           "all_resolvable": bool(unknown_fields) and all(x["resolvable"] for x in unknown_fields)}
 
 
 # ---------------------------------------------------------------- orchestration
@@ -766,7 +1213,7 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
         checks["technical"] = {"status": st, "code": code, "reasons": rs}
     else:
         checks["technical"] = dict(skipped)
-    finfo = {"answers": {}, "blank_optional": [], "unknown_fields": [], "fields": []}
+    finfo = {"answers": {}, "blank_optional": [], "unknown_fields": [], "generate": [], "fields": [], "all_resolvable": False}
     if "form" in wanted:
         if explicit and p.get("form") is None:
             raise UsageError("checks includes 'form' but no form.fields were supplied")
@@ -784,5 +1231,5 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
     out = {"decision": "skip" if first else "proceed", "code": first, "reasons": reasons or ["all requested checks passed"],
            "checks_run": wanted, "checks": checks}
     out.update({"answers": finfo["answers"], "blank_optional": finfo["blank_optional"], "unknown_fields": finfo["unknown_fields"],
-                "form_fields": finfo["fields"]})
+                "generate": finfo["generate"], "all_resolvable": finfo["all_resolvable"], "form_fields": finfo["fields"]})
     return out

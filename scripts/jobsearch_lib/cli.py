@@ -234,7 +234,7 @@ def h_opp_set(ctx, a, j):
         if v is not None:
             fields["cv_selected" if name == "cv" else name] = v
     fields.pop("run_id", None)
-    return ops.opp_set(ctx.conn, a.job_id, fields, a.run_id), 0
+    return ops.opp_set(ctx.conn, a.job_id, fields, a.run_id, force=a.force), 0
 
 
 def h_rules_eval(ctx, a, j):
@@ -346,6 +346,22 @@ def h_report(ctx, a, j):
     return reportmod.build(ctx.conn, a.mode, a.run_id, _locality(ctx)), 0
 
 
+def h_input_park(ctx, a, j):
+    return ops.input_park(ctx.conn, j), 0
+
+
+def h_input_list(ctx, a, j):
+    return ops.input_list(ctx.conn, a.status), 0
+
+
+def h_input_resolve(ctx, a, j):
+    return ops.input_resolve(ctx.conn, cvmod.load_profile(ctx.workspace), a.dry_run), 0
+
+
+def h_input_dismiss(ctx, a, j):
+    return ops.input_dismiss(ctx.conn, a.key, a.reason, a.run_id), 0
+
+
 def h_audit(ctx, a, j):
     return auditmod.run_audit(ctx.conn), 0
 
@@ -419,7 +435,8 @@ def _build():
                                   ("--nigeria-eligibility", dict(default=None)), ("--technical-fit", dict(default=None)), ("--last-verified", dict(default=None)),
                                   ("--duplicate-status", dict(default=None)), ("--salary-qualification", dict(default=None)),
                                   ("--gross-monthly-usd", dict(default=None)), ("--geo-facts", dict(default=None)), ("--comp-facts", dict(default=None)),
-                                  ("--visa-sponsorship", dict(default=None)), ("--work-mode", dict(default=None)), ("--run-id", dict(default=None))],
+                                  ("--visa-sponsorship", dict(default=None)), ("--work-mode", dict(default=None)), ("--run-id", dict(default=None)),
+                                  ("--force", dict(action="store_true"))],
         json_in=True, parent_group=s)
     s = grp("rules")
     cmd("rules", "evaluate", h_rules_eval, mode_opt, json_in=True, parent_group=s)
@@ -458,6 +475,11 @@ def _build():
     s = grp("checkpoint")
     cmd("checkpoint", "save", h_cp_save, json_in=True, parent_group=s)
     cmd("checkpoint", "load", h_cp_load, mode_req, parent_group=s)
+    s = grp("input")
+    cmd("input", "park", h_input_park, json_in=True, parent_group=s)
+    cmd("input", "list", h_input_list, [("--status", dict(default="OPEN"))], parent_group=s)
+    cmd("input", "resolve", h_input_resolve, [("--dry-run", dict(action="store_true"))], parent_group=s)
+    cmd("input", "dismiss", h_input_dismiss, [("--key", dict(required=True)), ("--reason", dict(default=None)), ("--run-id", dict(default=None))], parent_group=s)
     s = grp("export")
     cmd("export", "xlsx", h_export, [("--out", dict(default=None))], parent_group=s)
     cmd("report", None, h_report, mode_req + [("--run-id", dict(required=True))])

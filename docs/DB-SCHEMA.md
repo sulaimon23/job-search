@@ -1,10 +1,12 @@
 # Database schema (`<workspace>/.job-search-state/jobsearch.db`)
 
-SQLite, WAL journal, `busy_timeout=5000`, schema version 3. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
+SQLite, WAL journal, `busy_timeout=5000`, schema version 4. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
 
 Generated from the live schema; regenerate by opening a fresh DB and reading `PRAGMA table_info`.
 
 Columns added in v2 (BUILD-SPEC 8): `opportunities.description, posted_at, source_url, source_post_url, post_author_name, post_author_title, post_author_linkedin, origin, salary_text, geo_facts, comp_facts`; `contacts.email_source`; `outreach.violations, override_reason`; `followups.violations`; `skipped_items.transient`.
+
+Added in v4: `applications.answers_json` (JSON list of `{label,value,source}`, default `[]`), tables `input_requests` and `form_snapshots`, opportunity/application statuses `NEEDS_INPUT` and `UNCONFIRMED`.
 
 ## `meta`
 
@@ -178,6 +180,7 @@ Indexes:
 | `run_id` | TEXT |  |
 | `submitted_at` | TEXT |  |
 | `created_at` | TEXT | NOT NULL |
+| `answers_json` | TEXT | NOT NULL, default '[]' (v4: every value typed or selected, with its source) |
 
 Indexes:
 
@@ -314,6 +317,41 @@ Indexes:
 | `claimed_at` | TEXT | NOT NULL |
 | `expires_at` | TEXT | NOT NULL |
 
+## `input_requests`
+
+One row per (parked job, unanswered question).
+
+| column | type | notes |
+|---|---|---|
+| `id` | INTEGER | PRIMARY KEY |
+| `job_id` | TEXT | NOT NULL |
+| `run_id` | TEXT |  |
+| `question_key` | TEXT | NOT NULL |
+| `label` | TEXT |  |
+| `category` | TEXT |  |
+| `kind` | TEXT |  |
+| `options_json` | TEXT | NOT NULL, default '[]' |
+| `legal` | INTEGER | NOT NULL, default 0 |
+| `status` | TEXT | NOT NULL, default 'OPEN' (`OPEN, RESOLVED, DISMISSED`) |
+| `created_at` | TEXT | NOT NULL |
+| `resolved_at` | TEXT |  |
+
+Constraints and indexes:
+
+- `UNIQUE(job_id, question_key)`
+- `CREATE INDEX idx_input_requests_status ON input_requests(status, question_key)`
+
+## `form_snapshots`
+
+The exact form given to `rules evaluate` when the job was parked; `input resolve` re-checks it against the updated profile.
+
+| column | type | notes |
+|---|---|---|
+| `job_id` | TEXT | PRIMARY KEY |
+| `form_json` | TEXT | NOT NULL |
+| `captured_at` | TEXT | NOT NULL |
+| `run_id` | TEXT |  |
+
 ## `checkpoints`
 
 | column | type | notes |
@@ -349,14 +387,14 @@ Indexes:
 
 | field | values |
 |---|---|
-| `opportunities.status` | `NEW, QUALIFIED, APPLYING, APPLIED, SKIPPED, FAILED, CLOSED` (`DISCOVERED` is accepted as an input alias for `NEW` by `opp upsert`, `opp list`, `opp set`) |
-| `opportunities.application_status` | `''` (none yet), `PENDING, SUBMITTED, FAILED, SKIPPED` (`APPLYING` is not an application status: use `--status APPLYING`) |
+| `opportunities.status` | `NEW, QUALIFIED, APPLYING, APPLIED, SKIPPED, FAILED, CLOSED, NEEDS_INPUT, UNCONFIRMED` (`NEEDS_INPUT` = parked by `input park`, waiting for the user's answers; `UNCONFIRMED` = submit clicked but not confirmed, never resubmitted; `DISCOVERED` is accepted as an input alias for `NEW` by `opp upsert`, `opp list`, `opp set`) |
+| `opportunities.application_status` | `''` (none yet), `PENDING, SUBMITTED, FAILED, SKIPPED, NEEDS_INPUT, UNCONFIRMED` (`APPLYING` is not an application status: use `--status APPLYING`) |
 | `opportunities.outreach_status` | `''` (none yet), `PENDING, SENT, DRAFTED, SKIPPED, FAILED, REPLIED` (`DRAFTED` = email saved as a Gmail draft, not sent; never overwrites `SENT`/`REPLIED`; `REPLIED` only for real replies; `BOUNCED`/auto-replies leave the status unchanged) |
 | `opportunities.origin` | `board` (default: found on a job source), `signal` (found from a hiring post / signal) |
 | `opportunities.geo_facts`, `comp_facts` | compact JSON text (the observed geography / compensation facts); `opp get`/`opp list` return them parsed |
 | `opportunities.description` | at most 20,000 characters (longer input is truncated and reported in `truncated`) |
 | `opportunities.duplicate_status` | `UNIQUE`, `DUPLICATE_MERGED` (a later upsert matched this record) |
-| `applications.result` | `SUBMITTED, FAILED, SKIPPED` (at most one `SUBMITTED` per `job_id`: partial unique index `uq_app_submitted`; `app record` also rejects a `SUBMITTED` whose vacancy matches another job's `SUBMITTED` on any identity key) |
+| `applications.result` | `SUBMITTED, FAILED, SKIPPED, UNCONFIRMED` (an `UNCONFIRMED` row is active until a later `SUBMITTED` or `FAILED` row for the same job resolves it; at most one `SUBMITTED` per `job_id`: partial unique index `uq_app_submitted`; `app record` also rejects a `SUBMITTED` whose vacancy matches another job's `SUBMITTED` on any identity key) |
 | `outreach.status` | `SENT, DRAFTED, FAILED, SKIPPED` (`DRAFTED` rows must carry `gmail_confirmation` (draft subject+timestamp or permalink), have `sent_at`/`sent_day` NULL, never count toward the quota, get no follow-up, and block a second email to the same address/LinkedIn/job/employer-window like `SENT`; `audit` flags `DRAFTED_WITHOUT_EVIDENCE`; `SENT` rows must carry `gmail_message_ref` or `gmail_confirmation`; `gmail_message_ref` is unique; re-recording a FAILED/SKIPPED row's ref as `SENT` upgrades that row) |
 | `outreach.violations`, `followups.violations` | JSON array of `{code, ...}` for sends that really happened but broke a rule: `QUOTA_EXCEEDED, DUPLICATE_OUTREACH, DNC_CONTACTED, MISSING_RECIPIENT` (outreach); `QUOTA_EXCEEDED, DNC_CONTACTED, FOLLOWUP_AFTER_REPLY, FOLLOWUP_CANCELLED_SENT, DUPLICATE_FOLLOWUP` (follow-ups). `[]` when clean. Reported by `audit`. |
 | `outreach.override_reason` | the documented reason that suppressed the 30-day same-employer rule (also logged as an `employer_window_override` event) |

@@ -7,6 +7,7 @@ import re
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import db
+from . import rules
 from . import locality as localitymod
 from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
 from .countries import norm_country
@@ -16,8 +17,8 @@ from .rules import SKIP_CODES
 QUOTA_LIMIT = 10
 FOLLOWUP_DAYS = 7
 EMPLOYER_WINDOW_DAYS = 30
-OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED"]
-APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED"]
+OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED", "NEEDS_INPUT", "UNCONFIRMED"]
+APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED", "NEEDS_INPUT", "UNCONFIRMED"]
 OUT_STATUS = ["", "PENDING", "SENT", "DRAFTED", "SKIPPED", "FAILED", "REPLIED"]
 SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked"]
 COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
@@ -740,7 +741,7 @@ def opp_list(conn, status=None, application_status=None, outreach_status=None, l
     return {"count": len(rows), "opportunities": rows}
 
 
-def opp_set(conn, job_id, fields, run_id=None):
+def opp_set(conn, job_id, fields, run_id=None, force=False):
     sets, args = [], []
     clean = {}
     for k, v in fields.items():
@@ -770,6 +771,10 @@ def opp_set(conn, job_id, fields, run_id=None):
     if not sets:
         raise UsageError("nothing to set")
     now = db.now_iso()
+    if clean.get("status") in ("QUALIFIED", "NEW", "NEEDS_INPUT", "APPLYING") and not force and conn.execute(
+            "SELECT 1 FROM applications a WHERE a.job_id=? AND " + ACTIVE_UNCONFIRMED, (job_id,)).fetchone():
+        raise UsageError("job %s has an UNCONFIRMED application (the form may have been submitted): resolve it with app record SUBMITTED (with "
+                         "evidence) or FAILED (with verified_not_submitted), or pass --force to override" % job_id)
     if clean.get("status") == "QUALIFIED":
         sets += ["qualified_at=?", "qualified_run_id=?"]
         args += [now, run_id or ""]
@@ -851,7 +856,31 @@ def dnc_check(conn, p):
 KEY_REASON = {"url": "same_url", "apply": "same_application_url", "ats": "same_ats_identity", "req": "same_ats_req", "et": "same_employer_title"}
 
 
-def dedupe_application(conn, p):
+# An UNCONFIRMED application is "active" until a later SUBMITTED or FAILED row for the same job resolves it.
+ACTIVE_UNCONFIRMED = ("a.result='UNCONFIRMED' AND NOT EXISTS (SELECT 1 FROM applications b WHERE b.job_id=a.job_id AND b.id>a.id "
+                      "AND b.result IN ('SUBMITTED','FAILED'))")
+
+
+def _live_application(conn, jid, opp=None):
+    """A SUBMITTED or active UNCONFIRMED application for this job, or (when opp is given) for the same vacancy under another job id.
+    Any such application means the job must never be put back in the apply queue."""
+    row = conn.execute("SELECT a.id, a.result FROM applications a WHERE a.job_id=? AND (a.result='SUBMITTED' OR (%s)) ORDER BY a.id DESC"
+                       % ACTIVE_UNCONFIRMED, (jid,)).fetchone()
+    if row:
+        return {"job_id": jid, "application_id": row["id"], "result": row["result"]}
+    if opp is not None:
+        d = dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": opp["application_url"],
+                                      "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
+                                      "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]})
+        m = (d.get("matches") or [None])[0] if isinstance(d, dict) else None
+        if m:
+            return {"job_id": m.get("job_id"), "application_id": m.get("application_id"), "result": m.get("result") or "SUBMITTED"}
+    return None
+
+
+def dedupe_application(conn, p, resolving_job=None):
+    """Existing SUBMITTED or active UNCONFIRMED applications of the same vacancy. ``resolving_job``: that job's own UNCONFIRMED row is ignored
+    (the call is the resolution of it)."""
     matches = []
     seen = set()
     probe = {"job_url": p.get("canonical_url") or p.get("job_url"), "application_url": p.get("application_url"),
@@ -864,10 +893,16 @@ def dedupe_application(conn, p):
         for k in ks:
             cands.append((jid, KEY_REASON[k.split(":", 1)[0]]))
     for jid, why in cands:
-        for a in conn.execute("SELECT id, submitted_at, created_at FROM applications WHERE job_id=? AND result='SUBMITTED'", (jid,)).fetchall():
+        for a in conn.execute("SELECT a.id, a.result, a.submitted_at, a.created_at FROM applications a WHERE a.job_id=? AND (a.result='SUBMITTED' OR (%s))"
+                              % ACTIVE_UNCONFIRMED, (jid,)).fetchall():
+            if a["result"] == "UNCONFIRMED" and jid == resolving_job:
+                continue
             if (jid, a["id"]) not in seen:
                 seen.add((jid, a["id"]))
-                matches.append({"job_id": jid, "application_id": a["id"], "submitted_at": a["submitted_at"] or a["created_at"], "reason": why})
+                m = {"job_id": jid, "application_id": a["id"], "submitted_at": a["submitted_at"] or a["created_at"], "reason": why}
+                if a["result"] == "UNCONFIRMED":
+                    m["result"] = "UNCONFIRMED"
+                matches.append(m)
     return {"duplicate": bool(matches), "code": "SKIPPED_DUPLICATE_APPLICATION" if matches else None, "matches": matches}
 
 
@@ -918,40 +953,68 @@ def dedupe_outreach(conn, p, now=None, override_reason=None, log_override=True):
 
 
 # ------------------------------------------------------------------ applications
+def _answers_json(p):
+    ans = p.get("answers")
+    if ans is None:
+        return "[]"
+    if not isinstance(ans, list) or not all(isinstance(x, dict) for x in ans):
+        raise UsageError("answers must be a list of {label, value, source} objects")
+    return db.jdump(ans)
+
+
 def app_record(conn, p):
     jid = _s(p.get("job_id"))
     result = _s(p.get("result")).upper()
-    if not jid or result not in ("SUBMITTED", "FAILED", "SKIPPED"):
-        raise UsageError("app record needs job_id and result SUBMITTED|FAILED|SKIPPED")
+    if not jid or result not in ("SUBMITTED", "FAILED", "SKIPPED", "UNCONFIRMED"):
+        raise UsageError("app record needs job_id and result SUBMITTED|FAILED|SKIPPED|UNCONFIRMED")
+    require_text(p, "reason", "verified_not_submitted")
+    answers = _answers_json(p)
+    if result == "UNCONFIRMED" and not _s(p.get("reason")):
+        raise UsageError("app record UNCONFIRMED requires a reason (what happened at the submit step)")
     run_id = p.get("run_id")
     now = db.now_iso()
     with db.tx(conn):
         opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
         if not opp:
             return {"recorded": False, "code": "UNKNOWN_JOB", "reason": "job_id %s not in opportunities" % jid}
+        unconf = conn.execute("SELECT a.id FROM applications a WHERE a.job_id=? AND " + ACTIVE_UNCONFIRMED + " ORDER BY a.id", (jid,)).fetchone()
+        if result == "UNCONFIRMED":
+            if conn.execute("SELECT 1 FROM applications WHERE job_id=? AND result='SUBMITTED'", (jid,)).fetchone():
+                return {"recorded": False, "code": "ALREADY_SUBMITTED", "reason": "job %s already has a SUBMITTED application" % jid}
+            if unconf:
+                return {"recorded": True, "application_id": unconf["id"], "job_id": jid, "result": result, "already_unconfirmed": True}
+        elif result == "FAILED" and unconf and not _s(p.get("verified_not_submitted")):
+            raise UsageError("job %s is UNCONFIRMED: FAILED requires verified_not_submitted (what you checked to confirm nothing was submitted)" % jid)
+        elif result == "SKIPPED" and unconf:
+            return {"recorded": False, "code": "UNCONFIRMED_ACTIVE", "reason": "job %s has an UNCONFIRMED application: resolve it with SUBMITTED or FAILED first" % jid}
         if result == "SUBMITTED":
             if not _s(p.get("confirmation_evidence")):
                 return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SUBMITTED requires non-empty confirmation_evidence"}
             d = dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": _s(p.get("application_url")) or opp["application_url"],
                                           "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
-                                          "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]})
+                                          "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]}, resolving_job=jid)
             if d["duplicate"]:
                 _event(conn, run_id, "duplicate_prevented", "application:" + jid, "SUBMITTED rejected: " + ",".join(sorted({m["reason"] for m in d["matches"]})))
                 first = d["matches"][0]
                 return {"recorded": False, "code": "SKIPPED_DUPLICATE_APPLICATION", "existing_application_id": first["application_id"],
                         "existing_job_id": first["job_id"], "matches": d["matches"],
-                        "reason": "vacancy already has a SUBMITTED application (job %s)" % first["job_id"]}
+                        "reason": "vacancy already has a %s application (job %s)" % (first.get("result") or "SUBMITTED", first["job_id"])}
+        reason = p.get("reason")
+        if result == "FAILED" and unconf:
+            reason = "; ".join(x for x in (_s(reason), "verified_not_submitted: " + _s(p.get("verified_not_submitted"))) if x)
         cur = conn.execute(
-            """INSERT INTO applications(job_id,application_url,cv_filename,result,code,confirmation_evidence,ats_reference,reason,run_id,submitted_at,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO applications(job_id,application_url,cv_filename,result,code,confirmation_evidence,ats_reference,reason,run_id,submitted_at,created_at,answers_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
             (jid, p.get("application_url") or opp["application_url"], p.get("cv_filename"), result, p.get("code"), p.get("confirmation_evidence"),
-             p.get("ats_reference"), p.get("reason"), run_id or "", now if result == "SUBMITTED" else None, now))
+             p.get("ats_reference"), reason, run_id or "", now if result == "SUBMITTED" else None, now, answers))
         if result == "SUBMITTED":
             conn.execute("UPDATE opportunities SET status='APPLIED', application_status='SUBMITTED', cv_selected=COALESCE(NULLIF(?,''),cv_selected), updated_at=? WHERE job_id=?",
                          (_s(p.get("cv_filename")), now, jid))
+        elif result == "UNCONFIRMED":
+            conn.execute("UPDATE opportunities SET status='UNCONFIRMED', application_status='UNCONFIRMED', updated_at=? WHERE job_id=? AND status<>'APPLIED'", (now, jid))
         elif result == "FAILED":
             conn.execute("UPDATE opportunities SET application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'FAILED' END, "
-                         "status=CASE WHEN status='APPLYING' THEN 'QUALIFIED' ELSE status END, updated_at=? WHERE job_id=?", (now, jid))
+                         "status=CASE WHEN status IN ('APPLYING','UNCONFIRMED') THEN 'QUALIFIED' ELSE status END, updated_at=? WHERE job_id=?", (now, jid))
         else:
             conn.execute("UPDATE opportunities SET application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'SKIPPED' END, "
                          "status=CASE WHEN status='APPLIED' THEN status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
@@ -1375,8 +1438,8 @@ def skip_record(conn, p):
             elif phase in PHASE_OUTREACH:
                 conn.execute("UPDATE opportunities SET outreach_status=CASE WHEN outreach_status IN ('SENT','REPLIED') THEN outreach_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
             elif phase in PHASE_JOB:
-                conn.execute("UPDATE opportunities SET status=CASE WHEN status IN ('APPLIED') THEN status ELSE 'SKIPPED' END, "
-                             "application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+                conn.execute("UPDATE opportunities SET status=CASE WHEN status IN ('APPLIED','UNCONFIRMED') THEN status ELSE 'SKIPPED' END, "
+                             "application_status=CASE WHEN application_status IN ('SUBMITTED','UNCONFIRMED') THEN application_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
         if code in DUP_CODES:
             _event(conn, run_id, "duplicate_prevented", "%s:%s" % ("application" if "APPLICATION" in code else "outreach", jid or url or _s(p.get("employer"))), code)
         released = lock_release_keys(conn, job_lock_keys(jid) + [url, canonical_url(url) if url else "", _s(p.get("lock_key"))], owner=_s(p.get("owner")) or None)
@@ -1462,3 +1525,206 @@ def checkpoint_load(conn, mode):
     out["in_progress_sources"] = [{"id": r["id"], "kind": r["kind"], "last_page": r["last_page"]} for r in
                                   conn.execute("SELECT id, kind, last_page FROM sources WHERE status='in_progress' ORDER BY seq")]
     return out
+
+
+# ------------------------------------------------------------------ input requests (parked jobs awaiting facts from the user)
+NON_RESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled")  # mirrors rules.UNRESOLVABLE_CATEGORIES
+INPUT_STATUSES = ("OPEN", "RESOLVED", "DISMISSED")
+
+
+def _norm_label(v):
+    return re.sub(r"\s+", " ", _s(v)).rstrip("*").strip().lower()
+
+
+def _question_key(f):
+    return _s(f.get("question_key")) or "label:" + _norm_label(f.get("label"))
+
+
+def _field_resolvable(f):
+    r = f.get("resolvable")
+    if r is None:
+        return _s(f.get("category")) not in NON_RESOLVABLE_CATEGORIES
+    return bool(r)
+
+
+def _find_unknown_fields(ev):
+    """unknown_fields from a full `rules evaluate` output, a bare check_form detail, or either wrapped under detail/evaluation."""
+    seen = ev
+    for _ in range(3):
+        if not isinstance(seen, dict):
+            break
+        if isinstance(seen.get("unknown_fields"), list):
+            return seen["unknown_fields"]
+        seen = seen.get("detail") or seen.get("evaluation")
+    raise UsageError("evaluation must contain unknown_fields (a `rules evaluate` output or a check_form detail)")
+
+
+def input_park(conn, p):
+    require_text(p, "job_id", "run_id", "owner", "lock_key")
+    jid, run_id = _s(p.get("job_id")), _s(p.get("run_id"))
+    if not jid:
+        raise UsageError("input park needs job_id")
+    form, ev = p.get("form"), p.get("evaluation")
+    if not isinstance(form, dict) or not isinstance(form.get("fields") or [], list):
+        raise UsageError("input park needs form: the exact form object given to rules evaluate")
+    if not isinstance(ev, dict):
+        raise UsageError("input park needs evaluation: the rules evaluate output (or check_form detail)")
+    unknown = _find_unknown_fields(ev)
+    if not unknown or not all(isinstance(f, dict) for f in unknown):
+        raise UsageError("evaluation has no unknown_fields: nothing to park (a form with all answers known needs no input)")
+    bad = [f.get("label") for f in unknown if not _field_resolvable(f)]
+    if bad:
+        raise UsageError("cannot park: these fields cannot be answered by the user ahead of time %s; use skip record instead" % bad)
+    meta = {}
+    for f in form.get("fields") or []:
+        if isinstance(f, dict):
+            meta.setdefault(_norm_label(f.get("label")), f)
+    now = db.now_iso()
+    keys = []
+    with db.tx(conn):
+        opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+        if not opp:
+            raise UsageError("job_id %s not in opportunities" % jid)
+        if opp["status"] in ("APPLIED", "UNCONFIRMED") or opp["application_status"] in ("SUBMITTED", "UNCONFIRMED"):
+            raise UsageError("job %s is %s/%s: it cannot be parked" % (jid, opp["status"], opp["application_status"]))
+        live = _live_application(conn, jid)
+        if live:
+            raise UsageError("job %s has a %s application (id %s): it cannot be parked" % (jid, live["result"], live["application_id"]))
+        conn.execute("INSERT INTO form_snapshots(job_id,form_json,captured_at,run_id) VALUES(?,?,?,?) "
+                     "ON CONFLICT(job_id) DO UPDATE SET form_json=excluded.form_json, captured_at=excluded.captured_at, run_id=excluded.run_id",
+                     (jid, db.jdump(form), now, run_id))
+        for f in unknown:
+            key = _question_key(f)
+            if key in keys:
+                continue
+            keys.append(key)
+            src = meta.get(_norm_label(f.get("label")), {})
+            kind = _s(f.get("kind") or src.get("kind")) or None
+            options = src.get("options") if isinstance(src.get("options"), list) else []
+            conn.execute(
+                """INSERT INTO input_requests(job_id,run_id,question_key,label,category,kind,options_json,legal,status,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,'OPEN',?)
+                   ON CONFLICT(job_id,question_key) DO UPDATE SET status='OPEN', resolved_at=NULL, run_id=excluded.run_id, label=excluded.label,
+                     category=excluded.category, kind=excluded.kind, options_json=excluded.options_json, legal=excluded.legal""",
+                (jid, run_id, key, _s(f.get("label")), _s(f.get("category")), kind, db.jdump(options), 1 if f.get("legal") else 0, now))
+        # a re-park replaces the job's question set: keys the current form no longer asks are closed, so dismissing them can't skip the job
+        conn.execute("UPDATE input_requests SET status='RESOLVED', resolved_at=? WHERE job_id=? AND status='OPEN' AND question_key NOT IN (%s)"
+                     % ",".join("?" * len(keys)), (now, jid, *keys))
+        conn.execute("UPDATE opportunities SET status='NEEDS_INPUT', application_status='NEEDS_INPUT', updated_at=? WHERE job_id=?", (now, jid))
+        _event(conn, run_id, "input_parked", jid, ",".join(keys))
+        released = lock_release_keys(conn, job_lock_keys(jid) + [opp["job_url"] or "", opp["application_url"] or "", _s(p.get("lock_key"))],
+                                     owner=_s(p.get("owner")) or None)
+        n_open = conn.execute("SELECT count(*) FROM input_requests WHERE job_id=? AND status='OPEN'", (jid,)).fetchone()[0]
+    return {"ok": True, "job_id": jid, "question_keys": keys, "open_requests": n_open, "locks_released": released}
+
+
+def input_list(conn, status="OPEN"):
+    status = _s(status).upper() or "OPEN"
+    _check_enum("status", status, INPUT_STATUSES)
+    sql = ("SELECT r.*, o.employer, o.title FROM input_requests r JOIN opportunities o ON o.job_id=r.job_id WHERE r.status=?"
+           + (" AND o.status='NEEDS_INPUT'" if status == "OPEN" else "") + " ORDER BY r.question_key, r.job_id")
+    groups = {}
+    for r in conn.execute(sql, (status,)):
+        g = groups.setdefault(r["question_key"], {"question_key": r["question_key"], "category": r["category"], "legal": False, "jobs": [], "count": 0})
+        g["legal"] = g["legal"] or bool(r["legal"])
+        g["jobs"].append({"job_id": r["job_id"], "employer": r["employer"], "title": r["title"], "label": r["label"],
+                          "options": db.jload(r["options_json"], [])})
+        g["count"] = len(g["jobs"])
+    out = sorted(groups.values(), key=lambda g: (-g["count"], g["question_key"]))
+    return {"status": status, "questions": out, "total_jobs_waiting": len({j["job_id"] for g in out for j in g["jobs"]})}
+
+
+def input_resolve(conn, profile, dry_run=False):
+    """Re-run the form check of every parked job against the (possibly updated) profile; requeue the ones now fully answerable."""
+    now = db.now_iso()
+    requeued, waiting, no_snap, errors, blocked = [], [], [], [], []
+    with db.tx(conn):
+        for o in conn.execute("SELECT * FROM opportunities WHERE status='NEEDS_INPUT' ORDER BY job_id").fetchall():
+            jid = o["job_id"]
+            live = _live_application(conn, jid, o)
+            if live:
+                # already submitted (or possibly submitted) for this vacancy: never requeue; restore the status the application implies
+                blocked.append({"job_id": jid, "application": live})
+                if not dry_run:
+                    if live["job_id"] == jid:
+                        st = ("APPLIED", "SUBMITTED") if live["result"] == "SUBMITTED" else ("UNCONFIRMED", "UNCONFIRMED")
+                    else:  # same vacancy already applied to under another job id
+                        st = ("SKIPPED", "SKIPPED")
+                    conn.execute("UPDATE opportunities SET status=?, application_status=?, updated_at=? WHERE job_id=?", (st[0], st[1], now, jid))
+                    conn.execute("UPDATE input_requests SET status='RESOLVED', resolved_at=? WHERE job_id=? AND status='OPEN'", (now, jid))
+                    _event(conn, "", "duplicate_prevented", "%s@%s" % (jid, now), "input resolve: %s application %s on job %s"
+                           % (live["result"], live["application_id"], live["job_id"]))
+                continue
+            snap = conn.execute("SELECT form_json FROM form_snapshots WHERE job_id=?", (jid,)).fetchone()
+            form = db.jload(snap["form_json"]) if snap else None
+            if not isinstance(form, dict):
+                no_snap.append(jid)
+                continue
+            try:
+                _code, _rs, detail = rules.check_form(form, profile)
+            except UsageError as exc:
+                errors.append({"job_id": jid, "error": str(exc)})
+                continue
+            unknown = detail.get("unknown_fields") or []
+            keys = []
+            for f in unknown:
+                k = _question_key(f)
+                if k not in keys:
+                    keys.append(k)
+            if not keys:
+                requeued.append(jid)
+                if not dry_run:
+                    conn.execute("UPDATE input_requests SET status='RESOLVED', resolved_at=? WHERE job_id=? AND status='OPEN'", (now, jid))
+                    conn.execute("UPDATE opportunities SET status='QUALIFIED', application_status='', updated_at=? WHERE job_id=?", (now, jid))
+                    _event(conn, "", "input_resolved", "%s@%s" % (jid, now), "all fields answerable")
+                continue
+            waiting.append({"job_id": jid, "question_keys": keys})
+            if dry_run:
+                continue
+            for r in conn.execute("SELECT question_key FROM input_requests WHERE job_id=? AND status='OPEN'", (jid,)).fetchall():
+                if r["question_key"] not in keys:
+                    conn.execute("UPDATE input_requests SET status='RESOLVED', resolved_at=? WHERE job_id=? AND question_key=?", (now, jid, r["question_key"]))
+            have = {r["question_key"] for r in conn.execute("SELECT question_key FROM input_requests WHERE job_id=?", (jid,))}
+            src = {_norm_label(f.get("label")): f for f in (form.get("fields") or []) if isinstance(f, dict)}
+            for f in unknown:
+                k = _question_key(f)
+                if k in have:
+                    conn.execute("UPDATE input_requests SET status='OPEN', resolved_at=NULL WHERE job_id=? AND question_key=? AND status<>'OPEN'", (jid, k))
+                    continue
+                have.add(k)
+                sf = src.get(_norm_label(f.get("label")), {})
+                conn.execute("INSERT INTO input_requests(job_id,run_id,question_key,label,category,kind,options_json,legal,status,created_at) VALUES(?,?,?,?,?,?,?,?,'OPEN',?)",
+                             (jid, "", k, _s(f.get("label")), _s(f.get("category")), _s(f.get("kind") or sf.get("kind")) or None,
+                              db.jdump(sf.get("options") if isinstance(sf.get("options"), list) else []), 1 if f.get("legal") else 0, now))
+    out = {"requeued": requeued, "still_waiting": waiting, "no_snapshot": no_snap, "blocked_by_application": blocked, "dry_run": bool(dry_run)}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def input_dismiss(conn, key, reason=None, run_id=None):
+    key = _s(key)
+    if not key:
+        raise UsageError("input dismiss requires --key")
+    now = db.now_iso()
+    run_id = _s(run_id)
+    affected, skipped, skipped_jobs = [], [], []
+    with db.tx(conn):
+        rows = conn.execute("SELECT DISTINCT job_id FROM input_requests WHERE question_key=? AND status='OPEN'", (key,)).fetchall()
+        for r in rows:
+            jid = r["job_id"]
+            conn.execute("UPDATE input_requests SET status='DISMISSED', resolved_at=? WHERE job_id=? AND question_key=? AND status='OPEN'", (now, jid, key))
+            affected.append(jid)
+            opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+            if not opp or opp["status"] != "NEEDS_INPUT":
+                continue
+            legal = conn.execute("SELECT 1 FROM input_requests WHERE job_id=? AND legal=1", (jid,)).fetchone()
+            conn.execute("UPDATE input_requests SET status='DISMISSED', resolved_at=? WHERE job_id=? AND status='OPEN'", (now, jid))
+            res = skip_record(conn, {
+                "job_id": jid, "run_id": run_id, "phase": "application", "url": opp["job_url"] or opp["application_url"] or "",
+                "employer": opp["employer"], "title": opp["title"], "source_id": opp["source_id"], "country": opp["country"],
+                "code": "SKIPPED_UNKNOWN_LEGAL_DECLARATION" if legal else "SKIPPED_UNKNOWN_MANDATORY_FIELD",
+                "reason": "input request dismissed by user: %s%s" % (key, " (%s)" % _s(reason) if _s(reason) else "")})
+            skipped.append(res["skip_id"])
+            skipped_jobs.append(jid)
+    return {"ok": True, "question_key": key, "job_ids": affected, "skipped_job_ids": skipped_jobs, "skip_ids": skipped}

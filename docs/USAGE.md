@@ -88,6 +88,7 @@ How your profile drives behaviour:
 | `/job-search-run` | Everything: job-board find-qualify-apply one job at a time, then hiring-signal discovery, outreach emails, follow-ups, audit, xlsx export, report. |
 | `/job-search-emails` | Outreach only: LinkedIn/Google hiring signals, one verified contact per employer, application email with CV, follow-ups. Uses existing opportunities from the database; never submits ATS forms. |
 | `/job-search-board` | Job boards, employer pages and ATS only: finds, qualifies and applies one job at a time. Never sends email. |
+| `/job-search-answers` | Between runs: asks you the questions applications are parked on, saves your answers to `facts` in the profile, requeues the jobs. Submits and sends nothing. |
 
 Every command is safe to re-run: state is in the database, so an interrupted run is picked up again by invoking the same command.
 
@@ -106,19 +107,29 @@ Every source and batch saves a checkpoint (phase, source, page, next action, pen
 
 Every skipped item is recorded with a code, reason and phase (`skips_by_reason` in the report).
 
-- Permanent skips (login required, CAPTCHA, closed vacancy, geo or pay rule, unknown mandatory field, duplicate, do-not-contact, and so on) mark the opportunity `SKIPPED` and it is not retried.
+- Permanent skips (login required, CAPTCHA, closed vacancy, geo or pay rule, a form field that can never be answered ahead of time, duplicate, do-not-contact, and so on) mark the opportunity `SKIPPED` and it is not retried.
 - Transient skips (`SKIPPED_EMAIL_QUOTA_REACHED`, `SKIPPED_GMAIL_UNAVAILABLE`, `SKIPPED_BROWSER_UNAVAILABLE`, `SKIPPED_ATTACHMENT_FAILED`, `SKIPPED_CV_UNAVAILABLE`) leave the item retryable for the next run. Within one run an item is dispatched at most once, so a transient skip never makes a loop spin. The one exception is a closed browser tab: the orchestrator opens a new tab (at most 3 times per run) and re-dispatches the interrupted batch, checking Gmail Sent or the application record first so nothing is sent or submitted twice.
 - Outreach is capped at 10 emails per day in your profile timezone, follow-ups included; hitting the cap simply stops sending and carries the rest to the next day.
 
+## The answers loop (parked applications)
+
+A form with required questions the profile cannot answer is not discarded when every such question is one you can answer ahead of time. The job is parked (`NEEDS_INPUT`) with its form, and the run moves on.
+
+1. Run `/job-search-run` or `/job-search-board`. The final report has a "Needs your input" section (questions grouped by `question_key` with the job count), an "Apply manually" section (CAPTCHA/verification walls, account creation, logins and external tasks such as take-homes, with URLs; the agent never bypasses these) and an "Unconfirmed submissions" section (submits whose outcome could not be confirmed; never resubmitted).
+2. Run `/job-search-answers`. It asks you each unanswered question, stores your true answer in `facts` of `candidate-profile.json`, validates the config and requeues the jobs that are now answerable. It is the only skill besides setup that asks you questions, and it never suggests an answer. Declining a question skips those jobs for good.
+3. The next `/job-search-run` or `/job-search-board` applies to the requeued jobs first, re-reading each live form before filling it.
+
+`facts` can also be filled at `/job-search-setup`. Set `answers_policy.generate_narratives` to `true` to let the agent write essay-style answers from your CV only (every submitted answer is stored with its source in the application record). Questions it cannot ground in your CV or the listing still park the job.
+
 ## Unlocking more applications (known_answers)
 
-Forms with required questions the profile cannot answer are skipped (`SKIPPED_UNKNOWN_MANDATORY_FIELD` / `SKIPPED_UNKNOWN_LEGAL_DECLARATION`). To answer a recurring question truthfully, add a pattern to `known_answers` in `<workspace>/job-search-config/candidate-profile.json` (regex on the field label mapped to your real answer) and remove the matching entry from `unknown_patterns`.
+Questions without a `facts` slot (for example an unusual select or a company-specific yes/no) are answered through `known_answers`; categorised questions (salary expectation, notice period, years with a technology, nationality, work authorization, current role, NYSC/NIMC) can only be answered through `facts`. To answer a recurring question truthfully, add a pattern to `known_answers` in `<workspace>/job-search-config/candidate-profile.json` (regex on the field label mapped to your real answer) and remove the matching entry from `unknown_patterns`.
 
 - Only add answers that are true. Typical candidates: notice period, salary expectation, and work-authorisation statements (for example "authorised to work in X" or "do not require sponsorship"), each only if it is accurate for you.
 - Patterns must match the whole normalised field label.
 - An entry in `unknown_patterns` wins over `known_answers`, so remove the conflicting `unknown_patterns` entry.
 - Yes/no questions are answered only by entries with `"boolean": true`.
-- Without an answer the form is skipped, never guessed.
+- Without an answer the form is parked (or skipped when a question can never be pre-answered), never guessed.
 
 ## CV checks
 

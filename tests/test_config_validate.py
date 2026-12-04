@@ -171,6 +171,75 @@ class ConfigValidateTests(unittest.TestCase):
             self._edit("candidate-profile.json", lambda o: o.__setitem__("run_settings", {"emails_as_drafts": v}))
             self.assertFails("run_settings.emails_as_drafts")
 
+    def _set(self, **kw):
+        self._edit("candidate-profile.json", lambda o: o.update(kw))
+
+    def test_facts_and_answers_policy_optional_and_valid(self):
+        self.assertIn("facts", json.loads(self._read("candidate-profile.json")))
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        self._edit("candidate-profile.json", lambda o: (o.pop("facts"), o.pop("answers_policy")))
+        self.assertTrue(self.validate()["ok"])
+        for facts in ({}, {"nationality": "Nigerian"}, {"expected_compensation": {"amount": 50.5, "currency": "eur", "period": "year"}},
+                      {"skill_years": {"react": 0, "node.js": 2.5}}, {"availability": {"notice_period": "1 month"}},
+                      {"work_authorization": {"countries": []}}, {"local_eligibility": {"nimc_slip": False}},
+                      {"current_role": {"employer": "Acme"}}):
+            self._set(facts=facts, answers_policy={"generate_narratives": True})
+            r = self.validate()
+            self.assertTrue(r["ok"], (facts, r["errors"]))
+
+    def test_experience_dates_and_technologies(self):
+        base = json.loads(self._read("candidate-profile.json"))["experience"]
+        self.assertTrue(self.validate()["ok"])  # fixture roles carry title/start/end/technologies
+        bad = [({"start": "March 2021"}, "experience[0].start"), ({"start": "2021-03", "end": "now"}, "experience[0].end"),
+               ({"end": "2021-03"}, "experience[0].start"), ({"start": "2022-01", "end": "2021-01"}, "experience[0].end"),
+               ({"technologies": "React"}, "experience[0].technologies"), ({"title": 5}, "experience[0].title")]
+        for extra, needle in bad:
+            e0 = {k: v for k, v in base[0].items() if k not in ("start", "end", "technologies", "title")}
+            e0.update(extra)
+            self._set(experience=[e0] + base[1:])
+            self.assertFails(needle)
+
+    def test_facts_invalid_values(self):
+        cases = [
+            ({"local_eligibility": {"nysc_status": "pending"}}, "facts.local_eligibility.nysc_status"),
+            ({"local_eligibility": {"nimc_slip": "yes"}}, "facts.local_eligibility.nimc_slip"),
+            ({"expected_compensation": {"amount": 1000, "currency": "US", "period": "month"}}, "facts.expected_compensation.currency"),
+            ({"expected_compensation": {"amount": 1000, "currency": "USD", "period": "week"}}, "facts.expected_compensation.period"),
+            ({"expected_compensation": {"amount": 0, "currency": "USD", "period": "month"}}, "facts.expected_compensation.amount"),
+            ({"expected_compensation": {"amount": "1000", "currency": "USD", "period": "month"}}, "facts.expected_compensation.amount"),
+            ({"expected_compensation": {"amount": 1000, "currency": "USD", "period": "month", "by_employment_type": {"contract": {"amount": 5, "currency": "dollar", "period": "hour"}}}},
+             "by_employment_type.contract.currency"),
+            ({"expected_compensation": {"amount": 1000, "currency": "USD", "period": "month", "by_employment_type": []}}, "by_employment_type"),
+            ({"current_role": {"employer": 5}}, "facts.current_role.employer"),
+            ({"current_role": {"since": "March 2021"}}, "facts.current_role.since"),
+            ({"skill_years": {"react": -1}}, "facts.skill_years.react"),
+            ({"skill_years": {"react": "5"}}, "facts.skill_years.react"),
+            ({"skill_years": []}, "facts.skill_years"),
+            ({"availability": {"notice_period": 2}}, "facts.availability.notice_period"),
+            ({"work_authorization": {"countries": ["NGA"]}}, "facts.work_authorization.countries"),
+            ({"work_authorization": {"countries": "NG"}}, "facts.work_authorization.countries"),
+            ({"nationality": 5}, "facts.nationality"),
+        ]
+        for facts, needle in cases:
+            self._set(facts=facts)
+            self.assertFails(needle)
+        self._set(facts=[])
+        self.assertFails("facts: expected object")
+
+    def test_facts_unknown_key_warns(self):
+        self._set(facts={"shoe_size": 42})
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertTrue(any("facts.shoe_size" in w for w in r["warnings"]), r["warnings"])
+
+    def test_answers_policy_invalid(self):
+        for ap in ({"generate_narratives": "true"}, {"generate_narratives": 1}):
+            self._set(answers_policy=ap)
+            self.assertFails("answers_policy.generate_narratives")
+        self._set(answers_policy=True)
+        self.assertFails("answers_policy: expected object")
+
 
 if __name__ == "__main__":
     unittest.main()

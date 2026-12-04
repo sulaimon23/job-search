@@ -26,6 +26,7 @@ Run `JS preflight --mode job-board`. Record `run_id`, `route` (ordered phases an
 - Follow the `route` phases in the order given. Never run a phase that is not in the route; never perform a forbidden action.
 - If `resume_checkpoint.found` is true, resume from `resume_checkpoint.resume_from.phase`, `.source_id`, `.page` and `.next_action` (also run `JS checkpoint load --mode job-board`). If `found` is false, start fresh. Do not restart sources already `done`/`skipped`.
 - CV warnings are not fatal: relay them in the final report. A missing CV makes only the affected application/outreach items skip with `SKIPPED_CV_UNAVAILABLE`.
+- Run `JS input list` and note `total_jobs_waiting`: jobs parked as NEEDS_INPUT that need the user's answers (`/job-search-answers`). Do not ask the user anything now. Backlog-first already applies to QUALIFIED jobs the user's answers have requeued.
 - Quick load check before heavy work: `uptime`; if the load average is above about 70% of the core count, wait before dispatching.
 
 ## 2. Chrome check
@@ -73,4 +74,9 @@ Final report format (job-board), numbers from `report` only:
 - Job boards visited: N | Countries processed: N | Search results seen: N | Vacancies found (opportunities created this run): N | Qualified jobs: N
 - Applications completed: N | Applications skipped: N (by reason table) | Duplicates prevented: N
 - Remaining source coverage: sources and countries left, plus continuation point
-- Warnings: CV warnings, browser limitations, audit issues
+- Warnings: CV warnings, browser limitations, audit issues (include `NEEDS_INPUT_WITHOUT_REQUEST` and `STALE_UNCONFIRMED` warnings when `audit` surfaces them, and `STUCK_APPLYING` as before)
+
+Three more sections come from `report` (`needs_input`, `manual_handoff`, `unconfirmed`); print each only when non-empty:
+- Needs your input: `needs_input.questions` grouped by `question_key` with the job count (and the employers); tell the user to run `/job-search-answers` between runs, then the next run applies the requeued jobs first.
+- Apply manually: `manual_handoff` items with their URLs and reasons (CAPTCHA/verification walls, account creation, logins, external tasks such as take-homes or video assessments). The agent never bypasses these; the user finishes them by hand.
+- Unconfirmed submissions: `unconfirmed` items (employer, title, URL, reason). They were never resubmitted. To resolve one: check the employer portal or mailbox, then record SUBMITTED (with `confirmation_evidence`) or FAILED (with `verified_not_submitted`) via `app record`; `audit` warns `STALE_UNCONFIRMED` after 7 days.

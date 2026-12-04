@@ -109,11 +109,11 @@ class RuleTests(BaseCase):
         self.assertEqual(list(r["answers"].values()), ["Yes"])
 
     def test_optional_unknown_left_blank(self):
-        f = {"fields": [{"label": "Expected salary", "required": False, "kind": "text"}, {"label": "Full name", "required": True}]}
+        f = {"fields": [{"label": "Current salary", "required": False, "kind": "text"}, {"label": "Full name", "required": True}]}
         r = self.ev(form=f)
         self.assertEqual(r["decision"], "proceed", r)
-        self.assertEqual(r["blank_optional"], ["Expected salary"])
-        self.assertNotIn("Expected salary", r["answers"])
+        self.assertEqual(r["blank_optional"], ["Current salary"])
+        self.assertNotIn("Current salary", r["answers"])
 
     def test_eeo_required_with_decline_option_answered(self):
         f = {"fields": [{"label": "Gender", "required": True, "kind": "select", "options": ["Male", "Female", "I don't wish to answer"]}]}
@@ -234,9 +234,10 @@ class ProfileKnowledgeTests(BaseCase):
         for label, value in known.items():
             r = self.label(label)
             self.assertEqual(list(r["answers"].values()), [value], (label, r["answers"], r["unknown_fields"]))
-        unknown = ["Nationality", "Are you a citizen of the United States?", "Passport number", "Do you require visa sponsorship?",
-                   "Security clearance level", "Have you ever been convicted of a crime?", "Please provide two references", "Notice period",
-                   "Earliest start date", "Current salary", "Expected salary", "Degree classification", "What was your GPA?", "Graduation year",
+        # Nationality, notice period, start date and expected salary are answered from the fixture's facts (see test_form_mapping)
+        unknown = ["Are you a citizen of the United States?", "Passport number", "Do you require visa sponsorship?",
+                   "Security clearance level", "Have you ever been convicted of a crime?", "Please provide two references",
+                   "Current salary", "Degree classification", "What was your GPA?", "Graduation year",
                    "Year of graduation", "Graduation year (Associate degree)", "Master's graduation year", "Example University graduation date", "Did you graduate from Example University?",
                    "Date of birth", "Ethnicity", "Disability status", "Years of experience with Terraform", "Do you currently reside in Germany?",
                    "List your certifications"]

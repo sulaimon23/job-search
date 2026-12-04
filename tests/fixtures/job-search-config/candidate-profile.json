@@ -70,6 +70,29 @@
       "cvs": [
         "generalist",
         "devops"
+      ],
+      "title": "Senior Software Engineer",
+      "start": "2021-03",
+      "end": "present",
+      "technologies": [
+        "React",
+        "Node.js"
+      ]
+    },
+    {
+      "name": "Acme Labs",
+      "kind": "employment",
+      "cvs": [
+        "generalist",
+        "devops"
+      ],
+      "title": "Software Engineer",
+      "start": "2020-03",
+      "end": "2021-03",
+      "technologies": [
+        "Node.js",
+        "TypeScript",
+        "AWS"
       ]
     },
     {
@@ -77,6 +100,14 @@
       "kind": "contract",
       "cvs": [
         "ai"
+      ],
+      "title": "AI Contractor",
+      "start": "2023-09",
+      "end": "present",
+      "technologies": [
+        "Python",
+        "TypeScript",
+        "AWS"
       ]
     }
   ],
@@ -96,6 +127,37 @@
     }
   ],
   "cv_warnings": [],
+  "facts": {
+    "expected_compensation": {
+      "amount": 4000,
+      "currency": "USD",
+      "period": "month",
+      "by_employment_type": {
+        "contract": {
+          "amount": 30,
+          "currency": "USD",
+          "period": "hour"
+        }
+      }
+    },
+    "availability": {
+      "notice_period": "2 weeks",
+      "earliest_start": "Immediately"
+    },
+    "work_authorization": {
+      "countries": [
+        "NG"
+      ]
+    },
+    "nationality": "Nigerian",
+    "local_eligibility": {
+      "nysc_status": "completed",
+      "nimc_slip": true
+    }
+  },
+  "answers_policy": {
+    "generate_narratives": false
+  },
   "known_answers": [
     {
       "key": "first_name",
@@ -377,6 +439,14 @@
   ],
   "unknown_patterns": [
     {
+      "category": "current_role",
+      "legal": false,
+      "patterns": [
+        "\\b(current|most\\s+recent|latest|present)\\s+(employer|company|organi[sz]ation)\\b",
+        "\\b(current|most\\s+recent|latest|present)\\s+(job\\s+)?(title|position|role)\\b"
+      ]
+    },
+    {
       "category": "third_party",
       "legal": false,
       "patterns": [
@@ -407,6 +477,29 @@
         "\\bpreferred\\s+(\\w+\\s+)?location\\b",
         "\\blocation\\s+(preference|you\\s+are\\s+applying)",
         "\\b(which|what)\\s+location\\b"
+      ]
+    },
+    {
+      "category": "external_task",
+      "legal": false,
+      "patterns": [
+        "\\btake[\\s-]?home\\b",
+        "\\bhave\\s+you\\s+(completed|taken|done|finished|submitted)\\b.{0,60}\\b(assessment|test|quiz|assignment|challenge|exercise)\\b",
+        "\\bconfirm\\s+(that\\s+)?(you\\s+)?(have\\s+)?completed\\b",
+        "\\bloom\\b",
+        "\\bvideo\\s+(recording|introduction|pitch|submission|response)\\b",
+        "\\brecord(ing)?\\b.{0,40}\\bvideo\\b",
+        "\\blink\\s+to\\s+(your\\s+)?(completed\\s+)?(assignment|project\\s+submission)\\b"
+      ]
+    },
+    {
+      "category": "local_eligibility",
+      "legal": true,
+      "patterns": [
+        "\\bnysc\\b",
+        "\\bnational\\s+youth\\s+service\\b",
+        "\\bnimc\\b",
+        "\\bnational\\s+identi(ty|fication)\\s+(number|slip|card)\\b"
       ]
     },
     {
@@ -675,7 +768,22 @@
         "\\byears?\\b.{0,60}\\b(outside|abroad|international|managing|leading|lead|management|leadership|remote|remotely|startup|enterprise|agency|freelanc(?:e|ing)|contract|consult)",
         "\\b(managing|leading)\\s+(teams?|people|engineers)\\b"
       ]
+    },
+    {
+      "category": "narrative",
+      "legal": false,
+      "patterns": [
+        "\\bdescribe\\b",
+        "\\btell\\s+us\\s+about\\b",
+        "\\bwhy\\s+(do\\s+you\\s+want|are\\s+you\\s+interested|are\\s+you\\s+applying|would\\s+you\\s+like)\\b",
+        "\\bwhat\\s+(interests|excites|motivates|attracts)\\s+you\\b",
+        "\\bwhat\\s+makes\\s+you\\b",
+        "\\bquestions\\s+for\\s+us\\b",
+        "\\banything\\s+else\\s+(you['’]d\\s+like|you\\s+would\\s+like|you\\s+want|to\\s+add)",
+        "\\bwalk\\s+us\\s+through\\b",
+        "\\bshare\\s+(an|a)\\s+(example|story|time)\\b"
+      ]
     }
   ],
-  "form_matching_note": "known_answers patterns must match the WHOLE normalised label (lower-case; leading 'your', trailing '*', '(required)' and punctuation removed). unknown_patterns are searched anywhere in the label and win over known_answers; category third_party is checked first. Entries with boolean:true are the only ones allowed to answer yes/no questions. kinds restricts the field kinds an entry may answer (file fields are only answered by entries whose kinds include 'file'). Choice fields (select/radio/checkbox) are answered only with an exact (case-insensitive) option."
+  "form_matching_note": "known_answers patterns must match the WHOLE normalised label (lower-case; leading 'your', trailing '*', '(required)' and punctuation removed). unknown_patterns are searched anywhere in the label and win over known_answers; category third_party is checked first. Entries with boolean:true are the only ones allowed to answer yes/no questions. kinds restricts the field kinds an entry may answer (file fields are only answered by entries whose kinds include 'file'). Choice fields (select/radio/checkbox) are answered only with an exact (case-insensitive) option. Matching order: current_role and third_party are checked first (in that order), then the remaining categories in list order; narrative is last so that every specific category wins."
 }

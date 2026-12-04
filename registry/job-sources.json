@@ -550,7 +550,8 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Country-specific (NG) software-engineering remote listing page included."
+   "metadata_reliability": "low",
+   "notes": "Country-specific (NG) software-engineering remote listing page included. Board metadata (geography, title) has been inaccurate: verify everything on the employer page."
   },
   {
    "id": "abl-jobs",
