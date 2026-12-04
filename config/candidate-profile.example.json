@@ -35,10 +35,11 @@
     "relocation": true
   },
   "minimum_compensation": {
-    "amount": 5000,
+    "amount": 3000,
     "currency": "USD",
     "period": "month",
-    "basis": "gross"
+    "basis": "gross",
+    "apply_if_unstated": false
   },
   "locality": {
     "scope": "regions",

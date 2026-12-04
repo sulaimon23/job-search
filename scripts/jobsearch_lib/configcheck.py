@@ -101,6 +101,8 @@ def _check_minimum_compensation(errors, mc):
     basis = mc.get("basis", "gross")
     if basis is not None and (not isinstance(basis, str) or basis.strip().lower() != "gross"):
         errors.append("minimum_compensation.basis: only \"gross\" is supported, got %r (enter the gross amount)" % (basis,))
+    if "apply_if_unstated" in mc and not isinstance(mc["apply_if_unstated"], bool):
+        errors.append("minimum_compensation.apply_if_unstated: expected true or false, got %r" % (mc["apply_if_unstated"],))
 
 
 def _check_locality(errors, warnings, loc):
@@ -195,7 +197,7 @@ def _check_profile(workspace, prof, errors, warnings):
     _check_shape(errors, "identity", prof.get("identity"), ex["identity"])
     _check_shape(errors, "location", prof.get("location"), ex["location"])
     _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"])
-    _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis",))
+    _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis", "apply_if_unstated"))
     _check_minimum_compensation(errors, prof.get("minimum_compensation"))
     _check_locality(errors, warnings, prof.get("locality"))
     if isinstance(prof.get("links"), dict):

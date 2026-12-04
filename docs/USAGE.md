@@ -21,7 +21,7 @@ Detailed reference for job-search. For the short version, see the [README](../RE
 
 job-search is a Claude Code project that runs a rule-bound job search for you. It discovers vacancies, qualifies them against strict skip rules, submits eligible applications, finds hiring signals, sends verified outreach emails with the right CV, and follows up. State is kept in a local SQLite database through a Python CLI, so every run is resumable. Everything is driven by your own profile and CVs; nothing about a specific person is built in.
 
-Each run works through internal agents (job-discovery, hiring-signal-discovery, job-qualification, application-execution, outreach, database-auditor) dispatched one browser agent at a time, except discovery, which runs several agents in parallel (default 5; see Parallel discovery). The orchestrator verifies the database after every batch.
+Each run works through internal agents (job-pipeline, hiring-signal-discovery, outreach, database-auditor) dispatched one browser agent at a time. Jobs are handled one at a time: existing backlog first, then each new listing is qualified and, if eligible, applied to before the next one is opened. The orchestrator verifies the database after every dispatch.
 
 ## Safety
 
@@ -60,16 +60,10 @@ No plugin or marketplace install is needed: Claude Code discovers the skills and
 
 Two settings you choose yourself, both in `candidate-profile.json`:
 
-- **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis` (only `"gross"` is supported: enter the gross, pre-tax amount; `config validate` reports any other value). Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month.
+- **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis` (only `"gross"` is supported: enter the gross, pre-tax amount; `config validate` reports any other value). Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month. `apply_if_unstated` (boolean, default `false`): `true` applies to listings that state no pay and skips only pay stated below the floor.
 - **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality, but still need your country, region or worldwide to be explicit. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
 
 Check both with `python3 scripts/jobsearch.py config validate`.
-
-### Parallel discovery
-
-Job discovery can run several browser agents at once, each in its own Chrome tab and on its own job source or country. The number is `run_settings.max_parallel_browser_agents` in `candidate-profile.json`: an integer from 1 to 10, default 5 when absent. Set it to 1 for the old one-at-a-time behaviour. Only discovery is parallel. Qualification, applications, hiring signals, outreach, follow-ups and the audit always run one agent at a time, so an application or email is never submitted or sent twice.
-
-More tabs use more CPU and RAM and make job boards more likely to rate-limit or challenge you (CAPTCHAs, temporary blocks). Lower the value on small machines or if sources start getting blocked.
 
 ### Email mode
 
@@ -91,9 +85,9 @@ How your profile drives behaviour:
 | Command | What it does |
 |---|---|
 | `/job-search-setup` | One-time onboarding: generates your config from your CV PDF(s). Writes local config files only; sends nothing. |
-| `/job-search-run` | Everything: job-board discovery, qualification, applications, then hiring-signal discovery, outreach emails, follow-ups, audit, xlsx export, report. |
+| `/job-search-run` | Everything: job-board find-qualify-apply one job at a time, then hiring-signal discovery, outreach emails, follow-ups, audit, xlsx export, report. |
 | `/job-search-emails` | Outreach only: LinkedIn/Google hiring signals, one verified contact per employer, application email with CV, follow-ups. Uses existing opportunities from the database; never submits ATS forms. |
-| `/job-search-board` | Job boards, employer pages and ATS only: discovery, qualification, formal applications. Never sends email. |
+| `/job-search-board` | Job boards, employer pages and ATS only: finds, qualifies and applies one job at a time. Never sends email. |
 
 Every command is safe to re-run: state is in the database, so an interrupted run is picked up again by invoking the same command.
 

@@ -5,6 +5,8 @@ import shutil
 import unittest
 
 from tests.helpers import REPO, BaseCase
+from jobsearch_lib import fx as fxmod
+from jobsearch_lib.rules import check_compensation, resolve_floor
 
 BASE = {
     "urls": ["https://careers.example.com/jobs/123", "https://careers.example.com/jobs/123/apply"],
@@ -457,6 +459,35 @@ class GeographyBlocTests(BaseCase):
             json.dump(data, fh)
         self.assertEqual(self.geo("NG", "africa", accepted_regions=["East Africa"])["decision"], "proceed")
         self.assertEqual(self.geo("NG", "africa", accepted_regions=["West Africa"])["code"], "SKIPPED_GEO_UNVERIFIED")
+
+
+class UnstatedPayTests(unittest.TestCase):
+    def code(self, comp, flag=True):
+        floor = resolve_floor({"minimum_compensation": {"amount": 3000, "currency": "USD", "period": "month", "apply_if_unstated": flag}}, None)
+        fx = lambda a, c, p: {"monthly_usd": fxmod.monthly_local(a, p) if c == "USD" else None}
+        return check_compensation(comp, floor, fx)[0]
+
+    def test_unstated_pay_passes(self):
+        for comp in (None, {}, {"currency": "USD"}):
+            self.assertIsNone(self.code(comp), comp)
+            self.assertEqual(self.code(comp, False), "SKIPPED_COMPENSATION_UNVERIFIED", comp)
+
+    def test_stated_pay_below_floor_is_skipped(self):
+        base = {"currency": "USD", "period": "month"}
+        for extra in ({"min_amount": 2000}, {"max_amount": 2500}, {"min_amount": 2000, "max_amount": 5000},
+                      {"min_amount": 2000, "guaranteed": True}, {"requires_accepting_amount": 1000}):
+            self.assertEqual(self.code(dict(base, **extra)), "SKIPPED_BELOW_MIN_COMPENSATION", extra)
+
+    def test_stated_pay_meeting_floor_passes(self):
+        base = {"currency": "USD", "period": "month"}
+        for extra in ({"min_amount": 4000}, {"max_amount": 5000}, {"requires_accepting_amount": 3500}):
+            self.assertIsNone(self.code(dict(base, **extra)), extra)
+
+    def test_uncomparable_or_non_guaranteed_still_skipped(self):
+        for comp in ({"guaranteed": False}, {"salary": 2000}, "2000", {"min_amount": 2000}, {"min_amount": "2000"},
+                     {"min_amount": 5000, "currency": "USD", "period": "month", "guaranteed": False},
+                     {"min_amount": 5000, "currency": "EUR", "period": "month"}):
+            self.assertEqual(self.code(comp), "SKIPPED_COMPENSATION_UNVERIFIED", comp)
 
 
 if __name__ == "__main__":
