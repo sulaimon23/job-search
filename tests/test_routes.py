@@ -2,7 +2,7 @@ import unittest
 
 from tests.helpers import BaseCase
 
-RUN_ORDER = ["preflight", "chrome_check", "gmail_check", "job_discovery", "job_qualification", "application_execution",
+RUN_ORDER = ["preflight", "chrome_check", "gmail_check", "job_pipeline",
              "hiring_signal_discovery", "outreach", "followups", "audit", "export", "report"]
 
 
@@ -13,23 +13,20 @@ class RouteTests(BaseCase):
     def test_run_contains_both_pipelines_in_spec_order(self):
         ph = self.phases("run")
         self.assertEqual(ph, RUN_ORDER)
-        self.assertLess(ph.index("application_execution"), ph.index("hiring_signal_discovery"))
+        self.assertLess(ph.index("job_pipeline"), ph.index("hiring_signal_discovery"))
         self.assertEqual(self.run_cli("route", "--mode", "run")["forbidden"], [])
 
     def test_agents_are_namespaced(self):
         by = {p["phase"]: p["agent"] for p in self.run_cli("route", "--mode", "run")["phases"]}
-        self.assertEqual(by["job_discovery"], "job-discovery")
+        self.assertEqual(by["job_pipeline"], "job-pipeline")
         self.assertEqual(by["hiring_signal_discovery"], "hiring-signal-discovery")
-        self.assertEqual(by["job_qualification"], "job-qualification")
-        self.assertEqual(by["application_execution"], "application-execution")
         self.assertEqual(by["outreach"], "outreach")
         self.assertEqual(by["audit"], "database-auditor")
         self.assertIsNone(by["preflight"])
 
     def test_emails_route_has_no_application_phases(self):
         ph = self.phases("emails")
-        self.assertNotIn("job_discovery", ph)
-        self.assertNotIn("application_execution", ph)
+        self.assertNotIn("job_pipeline", ph)
         self.assertEqual(ph, ["preflight", "chrome_check", "gmail_check", "hiring_signal_discovery", "outreach", "followups", "audit", "export", "report"])
         self.assertEqual(self.run_cli("route", "--mode", "emails")["forbidden"], ["formal_application"])
 
@@ -45,7 +42,7 @@ class RouteTests(BaseCase):
         ph = self.phases("job-board")
         for p in ("hiring_signal_discovery", "outreach", "followups"):
             self.assertNotIn(p, ph)
-        self.assertEqual(ph, ["preflight", "chrome_check", "job_discovery", "job_qualification", "application_execution", "audit", "export", "report"])
+        self.assertEqual(ph, ["preflight", "chrome_check", "job_pipeline", "audit", "export", "report"])
         self.assertEqual(self.run_cli("route", "--mode", "job-board")["forbidden"], ["send_email", "followup_email"])
 
     def test_job_board_mode_forbids_outreach_and_followup_record(self):

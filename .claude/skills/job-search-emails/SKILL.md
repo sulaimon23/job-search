@@ -43,7 +43,7 @@ In the dedicated Chrome tab open https://mail.google.com/. If the inbox loads fo
 ## 4. How to dispatch agents (applies to every phase)
 
 - Use the Agent tool with `subagent_type: "<name>"` and `model: "sonnet"`. Send ONE browser agent at a time; never parallel browser work; at most 2 subagents alive at once.
-- Work is batched: one source (or one bounded page range of at most 10 pages) per `job-discovery` or `hiring-signal-discovery` call; at most 10 vacancies per `job-qualification`/`application-execution` call; at most 5 candidates per `outreach` send call.
+- Work is batched: one source (or one bounded page range of at most 10 pages) per `hiring-signal-discovery` call; at most 5 candidates per `outreach` send call.
 - Every dispatch prompt must contain: the instruction to run `python3 scripts/jobsearch.py ...` from the repo root (never pass a `$JS` variable), `run_id`, `mode`, `profile_path` (agents read the profile ONLY from this path and never from `config/*.example.json` or any file under `config/`), the Chrome `tabId` (agents must pass it on every browser call), the FULL source object returned by `source next` (for source work), the Gmail status where relevant, the phase name, and the exact batch (source id and optional page range, or job ids). Add: "The user cannot be asked anything. Foreground commands only. Return the JSON summary described in your instructions." For `outreach` dispatches also pass `emails_as_drafts`.
 - After each call: verify against the database, never the summary alone (for sources: `JS source list --kind K` for status/last_page and `JS source get --id ID` for details; for vacancies: `JS opp list --status S --limit N` and `JS opp get --job-id ID`; for applications and outreach: `JS opp get` plus the CLI's `app`/`outreach` records visible in `opp get`, `JS email quota`, `JS report`). If the summary and the database disagree, believe the database and note the discrepancy.
 - Then `JS checkpoint save --json '{"mode":"emails","run_id":RUN,"phase":"...","source_id":"...","country":"...","page":N,"next_action":"...","pending":[...]}'` after every source and every application/outreach batch.
@@ -53,12 +53,15 @@ In the dedicated Chrome tab open https://mail.google.com/. If the inbox loads fo
 
 ## 5. Phases (route order for `emails`; skip any phase not in the route)
 
-Route: preflight, chrome_check, gmail_check, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: `formal_application`. Do NOT dispatch `job-discovery` or `application-execution` and never submit an ATS application form. You may read existing opportunities in the database (`opp list`, `opp outreach-candidates`).
+Route: preflight, chrome_check, gmail_check, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: `formal_application`. Do NOT dispatch `job-pipeline` and never submit an ATS application form. You may read existing opportunities in the database (`opp list`, `opp outreach-candidates`).
+
+### 5.1 and 5.2 are interleaved
+Never search every source before emailing. First clear existing candidates (5.2). Then search one source (5.1); as soon as it yields a candidate, run 5.2 for it before searching again.
 
 ### 5.1 hiring_signal_discovery
 Loop until no source is left or the budget ends:
 1. `JS source next --kind outreach_linkedin`, then `--kind outreach_google`. If LinkedIn is not logged in (the agent reports it), the agent marks LinkedIn sources skipped; Google sources still run.
-2. `JS source update --id ID --status in_progress --run-id RUN`; dispatch `hiring-signal-discovery` for that source (one source per call).
+2. `JS source update --id ID --status in_progress --run-id RUN`; dispatch `hiring-signal-discovery` for that source (one source per call; it returns after the first verified vacancy or 10 posts; a source left `in_progress` is dispatched again after outreach).
 3. Verify with `JS source list --kind K` and `JS opp list --status NEW --limit 50`. Failure: `source update --status blocked --note ...`. Checkpoint.
 
 ### 5.2 outreach (database candidates first, then new signals)

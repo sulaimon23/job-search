@@ -359,6 +359,8 @@ def check_geography(geo, home=None, locality_res=None, role_country=None):
 
 
 _ISO_CCY = re.compile(r"^[A-Za-z]{3}$")
+_COMP_AMOUNTS = ("min_amount", "max_amount", "requires_accepting_amount")
+_COMP_KEYS = set(_COMP_AMOUNTS) | {"currency", "period", "guaranteed", "hours_per_week"}
 
 
 def resolve_floor(profile, fx_fn):
@@ -387,7 +389,7 @@ def resolve_floor(profile, fx_fn):
     if basis is not None and (not isinstance(basis, str) or basis.strip().lower() != "gross"):
         raise UsageError("profile minimum_compensation.basis must be \"gross\" (enter the gross amount), got %r (run config validate)" % (basis,))
     label = "%g %s/%s" % (amount, cur, per)
-    out = {"label": label, "error": None, "period": per, "hourly_usd": None}
+    out = {"label": label, "error": None, "period": per, "hourly_usd": None, "apply_if_unstated": mc.get("apply_if_unstated") is True}
     if cur == "USD":
         out["monthly_usd"] = round(fxmod.monthly_local(amount, per), 2)
         if per == "hour":
@@ -408,6 +410,11 @@ def check_compensation(comp, floor, fx_fn):
     if not isinstance(floor, dict):
         floor = {"monthly_usd": float(floor), "label": "%s USD/month" % floor, "error": None}
     c = comp if isinstance(comp, dict) else {}
+    lenient = floor.get("apply_if_unstated") is True
+    # lenient: only pay that is stated and below the floor blocks. Misnamed or malformed input still fails closed.
+    if (lenient and (comp is None or isinstance(comp, dict)) and set(c) <= _COMP_KEYS and c.get("guaranteed") is not False
+            and all(c.get(k) is None for k in _COMP_AMOUNTS)):
+        return None, ["no pay stated; allowed by minimum_compensation.apply_if_unstated"], {}
     if not c:
         return "SKIPPED_COMPENSATION_UNVERIFIED", ["no compensation information"], {}
     info = {}
@@ -422,7 +429,7 @@ def check_compensation(comp, floor, fx_fn):
         amounts[key] = f
     if "min_amount" in amounts and "max_amount" in amounts and amounts["min_amount"] > amounts["max_amount"]:
         raise UsageError("compensation.min_amount (%s) is greater than max_amount (%s)" % (amounts["min_amount"], amounts["max_amount"]))
-    if c.get("guaranteed") is not True:
+    if c.get("guaranteed") is False or (c.get("guaranteed") is not True and not lenient):
         return unv, ["compensation not confirmed as guaranteed (guaranteed must be exactly true; equity/commission/bonus-only or unknown)"], info
     raw_cur = c.get("currency")
     if not isinstance(raw_cur, str) or not _ISO_CCY.match(raw_cur.strip()):
@@ -466,9 +473,15 @@ def check_compensation(comp, floor, fx_fn):
             return unv, ["cannot verify the amount the candidate must accept (%s)" % r.get("error", "fx unavailable")], info
         if value(r) < fl:
             return "SKIPPED_BELOW_MIN_COMPENSATION", ["amount to be accepted is %.2f %s, below the floor of %s" % (value(r), unit, fl_txt)], info
+    basis_key = "min_amount"
     if "min_amount" not in amounts:
-        return unv, ["no minimum amount stated (a maximum/'up to' figure is not a guarantee)"], info
-    r = monthly(amounts["min_amount"])
+        if not lenient:
+            return unv, ["no minimum amount stated (a maximum/'up to' figure is not a guarantee)"], info
+        if "max_amount" not in amounts:
+            return None, ["amount to be accepted meets the floor of %s" % fl_txt], info
+        basis_key = "max_amount"
+    word = "minimum" if basis_key == "min_amount" else "maximum"
+    r = monthly(amounts[basis_key])
     info.update({"monthly_usd": r.get("monthly_usd"), "rate": r.get("rate"), "rate_source": r.get("rate_source"), "fx_verified": r.get("verified"),
                  "hours_per_week": hpw if per == "hour" else None})
     if r.get("monthly_usd") is None:
@@ -477,8 +490,8 @@ def check_compensation(comp, floor, fx_fn):
     if hourly:
         info.update({"hourly_usd": r["hourly_usd"], "floor_hourly_usd": fl, "compared": "hourly"})
     if value(r) < fl:
-        return "SKIPPED_BELOW_MIN_COMPENSATION", ["minimum %.2f %s is below the floor of %s" % (value(r), unit, fl_txt)], info
-    return None, ["minimum %.2f %s meets the floor of %s" % (value(r), unit, fl_txt)], info
+        return "SKIPPED_BELOW_MIN_COMPENSATION", ["%s %.2f %s is below the floor of %s" % (word, value(r), unit, fl_txt)], info
+    return None, ["%s %.2f %s meets the floor of %s" % (word, value(r), unit, fl_txt)], info
 
 
 def check_technical(tf):
