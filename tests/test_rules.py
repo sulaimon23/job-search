@@ -98,8 +98,15 @@ class RuleTests(BaseCase):
     def test_unknown_mandatory_legal_declaration(self):
         f = {"fields": [{"label": "Are you legally authorized to work in the country of this role?", "required": True, "kind": "radio", "options": ["Yes", "No"]}]}
         self.assertSkip(self.ev(form=f), "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
-        f = {"fields": [{"label": "I certify the above is true", "required": True, "kind": "declaration"}]}
+        f = {"fields": [{"label": "Sign below to proceed", "required": True, "kind": "declaration"}]}
         self.assertSkip(self.ev(form=f), "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
+
+    def test_consent_declaration_is_auto_accepted(self):
+        # certifications of truthfulness and privacy/terms acknowledgements are auto-answered, not skipped
+        f = {"fields": [{"label": "I certify the above is true", "required": True, "kind": "declaration"}]}
+        r = self.ev(form=f)
+        self.assertEqual(r["decision"], "proceed", r)
+        self.assertEqual(list(r["answers"].values()), ["Yes"])
 
     def test_optional_unknown_left_blank(self):
         f = {"fields": [{"label": "Expected salary", "required": False, "kind": "text"}, {"label": "Full name", "required": True}]}

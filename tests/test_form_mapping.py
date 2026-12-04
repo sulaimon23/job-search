@@ -92,7 +92,8 @@ class FormMappingTests(BaseCase):
     # ---- choice fields
     def test_choice_answer_must_be_one_of_the_options(self):
         self.assertUnknown("Country", "radio", ["United States", "Canada"])
-        self.assertUnknown("How many years of experience do you have?", "select", ["0-2", "3-5", "5+"])
+        self.assertAnswer("How many years of experience do you have?", "select", ["0-2", "3-5", "5+"], "5+")
+        self.assertUnknown("How many years of experience do you have?", "select", ["0-10", "5-15"])  # ambiguous overlap
         self.assertUnknown("Phone country code", "select", ["United Kingdom (+44)", "Ireland (+353)"])
         self.assertUnknown("Location", "select", [])  # a choice field without options cannot be answered
         self.assertAnswer("Phone country code", "select", ["+353", "+44"], "+44")
@@ -120,11 +121,17 @@ class FormMappingTests(BaseCase):
         self.assertAnswer("  First   Name:  *", "text", None, "Jane")
         self.assertAnswer("LinkedIn Profile URL", "text", None, "https://www.linkedin.com/in/jane-doe-example/")
 
-    def test_declaration_kind_is_never_answered(self):
+    def test_declaration_kind_without_a_consent_label_is_never_answered(self):
         r = self.field("Email", "declaration")
         self.assertEqual(r["code"], "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
-        r = self.field("I agree to the privacy policy", "checkbox", ["I agree"])
-        self.assertEqual(r["code"], "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
+
+    def test_privacy_consent_checkboxes_are_auto_accepted(self):
+        self.assertAnswer("I agree to the privacy policy", "checkbox", ["I agree"], "I agree")
+        self.assertAnswer("I've read the Privacy Notice and consent to the processing of my data", "checkbox", None, "Yes")
+        self.assertAnswer("Recruitment Privacy Notice", "declaration", None, "Yes")
+        self.assertAnswer("Do you consent to the processing of your data?", "radio", ["Yes", "No"], "Yes")
+        # a multi-choice declaration with no clear affirmative option is still left for review
+        self.assertUnknown("Select your consent preference", "select", ["Full consent", "Partial consent", "No consent"])
 
     def test_mixed_form_answers_only_known_and_reports_each_unknown(self):
         fields = [{"label": "First name", "required": True}, {"label": "Recruiter email", "required": True},

@@ -567,6 +567,62 @@ def _pick_option(value, options):
     return None
 
 
+_BUCKET_RANGE_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*[-–to]+\s*(\d+(?:\.\d+)?)$")
+_BUCKET_PLUS_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*\+$")
+_BUCKET_UNDER_RX = re.compile(r"^(?:less than|under|<)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_OVER_RX = re.compile(r"^(?:more than|over|>)\s*(\d+(?:\.\d+)?)$")
+
+
+def _parse_bucket(option):
+    s = re.sub(r"\s+", " ", str(option)).strip().lower()
+    m = _BUCKET_RANGE_RX.match(s)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    m = _BUCKET_PLUS_RX.match(s)
+    if m:
+        return float(m.group(1)), math.inf
+    m = _BUCKET_UNDER_RX.match(s)
+    if m:
+        return 0.0, float(m.group(1)) - 1e-9
+    m = _BUCKET_OVER_RX.match(s)
+    if m:
+        return float(m.group(1)) + 1e-9, math.inf
+    return None
+
+
+def _pick_numeric_bucket(value, options):
+    """Pick the one option whose numeric range (e.g. "5-10", "20+") contains value. No match or an
+    ambiguous (multiple-range) match returns None rather than guess."""
+    try:
+        v = float(str(value).strip())
+    except ValueError:
+        return None
+    matches = [o for o in options if (rng := _parse_bucket(o)) and rng[0] <= v <= rng[1]]
+    return matches[0] if len(matches) == 1 else None
+
+
+_CONSENT_AFFIRM_RX = re.compile(
+    r"\b(agree|accept|consent|acknowledg|confirm|certif|understood|i have read|i've read)\b", re.I
+)
+
+
+def _pick_consent_option(options):
+    """For a consent/privacy/terms field, pick the option that means 'yes, I agree'. A single option on a
+    standalone checkbox is that checkbox's own label, so it is always the one to pick. With several options,
+    only an unambiguous affirmative or yes/no match is chosen; anything else is left unanswered."""
+    if not options:
+        return None
+    if len(options) == 1:
+        return options[0]
+    hits = [o for o in options if _CONSENT_AFFIRM_RX.search(str(o))]
+    if len(hits) == 1:
+        return hits[0]
+    for o in options:
+        if str(o).strip().lower() in ("yes", "y", "true"):
+            return o
+    return None
+
+
 def check_form(form, profile):
     if form is None:
         form = {}
@@ -617,6 +673,13 @@ def check_form(form, profile):
                     entry.update(status="answered", value=dec[0], category="eeo", source="decline-to-answer option")
                     detail.append(entry)
                     continue
+            if cat == "consent_declaration":
+                picked = _pick_consent_option(options) if options else "Yes"
+                if picked is not None:
+                    answers[label] = picked
+                    entry.update(status="answered", value=picked, category=cat, source="auto-consent: privacy/terms declaration")
+                    detail.append(entry)
+                    continue
             legal_hit = mark_unknown(entry, label, required, cat, bool(u.get("legal")) or kind == "declaration") or legal_hit
         else:
             k = None if kind == "declaration" else _match_known(nl, known, kind, yes_no)
@@ -626,6 +689,8 @@ def check_form(form, profile):
                 value = k["value"]
                 if choice:
                     picked = _pick_option(value, options) if options else None
+                    if picked is None and options:
+                        picked = _pick_numeric_bucket(value, options)
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
                                                  "profile answer %r is not one of the field's options" % value) or legal_hit

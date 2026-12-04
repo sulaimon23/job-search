@@ -419,23 +419,6 @@
       ]
     },
     {
-      "category": "consent_declaration",
-      "legal": true,
-      "patterns": [
-        "\\bconsent",
-        "\\bagree\\b",
-        "\\bagreement\\b",
-        "\\backnowledg",
-        "\\bprivacy\\b",
-        "\\bterms\\b",
-        "\\bcertify\\b",
-        "\\battest",
-        "\\bdeclar(e|ation)\\b",
-        "\\bgdpr\\b",
-        "\\bdata\\s+(processing|protection|retention)\\b"
-      ]
-    },
-    {
       "category": "contact_preference",
       "legal": false,
       "patterns": [
@@ -455,6 +438,23 @@
         "\\bother\\s+(roles|opportunities|positions|jobs)\\b",
         "\\bwhatsapp\\s+(updates|messages)\\b",
         "\\bfuture\\s+(roles|opportunities|openings)\\b"
+      ]
+    },
+    {
+      "category": "consent_declaration",
+      "legal": true,
+      "patterns": [
+        "\\bconsent",
+        "\\bagree\\b",
+        "\\bagreement\\b",
+        "\\backnowledg",
+        "\\bprivacy\\b",
+        "\\bterms\\b",
+        "\\bcertify\\b",
+        "\\battest",
+        "\\bdeclar(e|ation)\\b",
+        "\\bgdpr\\b",
+        "\\bdata\\s+(processing|protection|retention)\\b"
       ]
     },
     {
