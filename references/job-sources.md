@@ -5,7 +5,7 @@ The runtime source of truth is `registry/job-sources.json`. The scripts' `init` 
 | Group | Region | Sources (ids) |
 |---|---|---|
 | A | Africa | workafro, freshtalent-africa, opentoafrica, aworkado, abl-jobs, myjobmag, remotefrontendjobs |
-| B | Global remote | weworkremotely, remotive, himalayas, remoteok, wellfound, ycombinator, hackernews, workingnomads, builtin, dice |
+| B | Global remote | remotive, himalayas, remoteok, remoteyeah, wellfound, ycombinator, hackernews, workingnomads, builtin, dice |
 | C | Europe | eures, make-it-in-germany, uk-find-a-job, jobsireland, jobs-ch, stepstone-de, apec, infojobs-es, justjoin-it, startupjobs-cz, net-empregos |
 | D | Americas | canada-job-bank, getonboard, torre (Built In and Dice are in B, noted as global + americas) |
 | E | Asia | japan-dev, tokyodev, mycareersfuture, bayt, gulftalent, jobstreet-my |

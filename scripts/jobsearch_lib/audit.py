@@ -51,6 +51,13 @@ def run_audit(conn):
         keys = ops.job_lock_keys(r["job_id"])
         if not conn.execute("SELECT 1 FROM locks WHERE key IN (%s) AND expires_at>?" % ",".join("?" * len(keys)), keys + [db.now_iso()]).fetchone():
             add("STUCK_APPLYING", "error", "opportunity in APPLYING with no live lock", job_id=r["job_id"], updated_at=r["updated_at"])
+    for r in conn.execute("SELECT job_id FROM opportunities WHERE status='NEEDS_INPUT' AND NOT EXISTS "
+                          "(SELECT 1 FROM input_requests q WHERE q.job_id=opportunities.job_id AND q.status='OPEN')"):
+        add("NEEDS_INPUT_WITHOUT_REQUEST", "warning", "opportunity is NEEDS_INPUT but has no OPEN input request (run input park, or set a different status)", job_id=r["job_id"])
+    cutoff = db.iso(db.utcnow() - __import__("datetime").timedelta(days=7))
+    for r in conn.execute("SELECT a.id, a.job_id, a.created_at FROM applications a WHERE " + ops.ACTIVE_UNCONFIRMED + " AND a.created_at<?", (cutoff,)):
+        add("STALE_UNCONFIRMED", "warning", "UNCONFIRMED application older than 7 days: check the employer mailbox/portal and record SUBMITTED or FAILED",
+            application_id=r["id"], job_id=r["job_id"], created_at=r["created_at"])
     for r in conn.execute("SELECT id, kind FROM sources WHERE status='in_progress'"):
         if not conn.execute("SELECT 1 FROM checkpoints WHERE source_id=?", (r["id"],)).fetchone():
             add("SOURCE_IN_PROGRESS_WITHOUT_CHECKPOINT", "warning", "source in_progress but no checkpoint references it", source_id=r["id"])

@@ -2,40 +2,6 @@
  "version": 1,
  "sources": [
   {
-   "id": "weworkremotely",
-   "name": "We Work Remotely",
-   "kind": "job_board",
-   "region": "global",
-   "country": null,
-   "urls": [
-    "https://weworkremotely.com/",
-    "https://weworkremotely.com/categories/remote-programming-jobs",
-    "https://weworkremotely.com/categories/remote-front-end-programming-jobs",
-    "https://weworkremotely.com/categories/remote-full-stack-programming-jobs",
-    "https://weworkremotely.com/categories/remote-back-end-programming-jobs"
-   ],
-   "search_terms": [
-    "frontend",
-    "react",
-    "angular",
-    "typescript",
-    "full stack",
-    "software engineer",
-    "ai engineer",
-    "devops",
-    "cloud"
-   ],
-   "actions": [
-    "open_site",
-    "search_by_title",
-    "filter_by_date",
-    "paginate_all_pages",
-    "open_listing",
-    "follow_apply_link"
-   ],
-   "notes": "Check each category page; region eligibility must be explicit (Anywhere in the World, or your country or region named)."
-  },
-  {
    "id": "remoteok",
    "name": "Remote OK",
    "kind": "job_board",
@@ -64,6 +30,36 @@
     "follow_apply_link"
    ],
    "notes": ""
+  },
+  {
+   "id": "remoteyeah",
+   "name": "RemoteYeah",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://remoteyeah.com/"
+   ],
+   "search_terms": [
+    "frontend",
+    "react",
+    "angular",
+    "typescript",
+    "full stack",
+    "software engineer",
+    "ai engineer",
+    "devops",
+    "cloud"
+   ],
+   "actions": [
+    "open_site",
+    "search_by_title",
+    "filter_by_date",
+    "paginate_all_pages",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Remote-only software engineering board. Check region eligibility on each listing."
   },
   {
    "id": "wellfound",
@@ -520,7 +516,8 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Country-specific (NG) software-engineering remote listing page included."
+   "metadata_reliability": "low",
+   "notes": "Country-specific (NG) software-engineering remote listing page included. Board metadata (geography, title) has been inaccurate: verify everything on the employer page."
   },
   {
    "id": "abl-jobs",

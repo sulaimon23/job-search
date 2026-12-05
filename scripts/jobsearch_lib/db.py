@@ -25,7 +25,7 @@ def set_local_tz(name):
     LOCAL_TZ = tz
     return tz
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS checkpoints(
   id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL, run_id TEXT, phase TEXT, source_id TEXT, country TEXT, page INTEGER,
   next_action TEXT, pending_json TEXT NOT NULL DEFAULT '[]', extra_json TEXT NOT NULL DEFAULT '{}', saved_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_checkpoints_mode ON checkpoints(mode, id);
+CREATE TABLE IF NOT EXISTS input_requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, run_id TEXT, question_key TEXT NOT NULL, label TEXT, category TEXT, kind TEXT,
+  options_json TEXT NOT NULL DEFAULT '[]', legal INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'OPEN', created_at TEXT NOT NULL,
+  resolved_at TEXT, UNIQUE(job_id, question_key));
+CREATE INDEX IF NOT EXISTS idx_input_requests_status ON input_requests(status, question_key);
+CREATE TABLE IF NOT EXISTS form_snapshots(
+  job_id TEXT PRIMARY KEY, form_json TEXT NOT NULL, captured_at TEXT NOT NULL, run_id TEXT);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL DEFAULT '', type TEXT NOT NULL, ref TEXT NOT NULL, detail TEXT, at TEXT NOT NULL,
   UNIQUE(run_id, type, ref));
@@ -112,6 +119,7 @@ MIGRATION_COLUMNS = [
     ("outreach", "violations", "TEXT NOT NULL DEFAULT '[]'"), ("outreach", "override_reason", "TEXT"),
     ("followups", "violations", "TEXT NOT NULL DEFAULT '[]'"),
     ("skipped_items", "transient", "INTEGER NOT NULL DEFAULT 0"),
+    ("applications", "answers_json", "TEXT NOT NULL DEFAULT '[]'"),  # v4
 ]
 
 

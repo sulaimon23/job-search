@@ -186,9 +186,97 @@ def emails_as_drafts(prof):
     return DEFAULT_EMAILS_AS_DRAFTS, None
 
 
+FACT_KEYS = ("expected_compensation", "current_role", "skill_years", "availability", "work_authorization", "nationality", "local_eligibility")
+FACT_PERIODS = ("month", "year", "hour")
+NYSC_STATUSES = ("completed", "exempted", "not_completed")
+
+
+def _check_amount(errors, where, c):
+    if not isinstance(c, dict):
+        errors.append("%s: expected an object, got %s" % (where, _kind(c)))
+        return
+    a = c.get("amount")
+    if isinstance(a, bool) or not isinstance(a, NUM) or not 0 < a < float("inf"):
+        errors.append("%s.amount: expected a positive number, got %r" % (where, a))
+    cur = c.get("currency")
+    if not isinstance(cur, str) or not re.match(r"^[A-Za-z]{3}$", cur):
+        errors.append("%s.currency: expected a 3-letter ISO 4217 code, got %r" % (where, cur))
+    if c.get("period") not in FACT_PERIODS:
+        errors.append("%s.period: expected one of %s, got %r" % (where, "/".join(FACT_PERIODS), c.get("period")))
+
+
+def _check_facts(errors, warnings, facts):
+    """Optional ``facts``: true statements used to answer form fields. Every sub-key is optional."""
+    if facts is None:
+        return
+    if not isinstance(facts, dict):
+        errors.append("facts: expected an object, got %s" % _kind(facts))
+        return
+    for k in facts:
+        if k not in FACT_KEYS and not k.startswith("_"):
+            warnings.append("facts.%s: unknown key (ignored); known keys: %s" % (k, ", ".join(FACT_KEYS)))
+
+    def obj(key):
+        v = facts.get(key)
+        if key in facts and not isinstance(v, dict):
+            errors.append("facts.%s: expected an object, got %s" % (key, _kind(v)))
+            return None
+        return v
+
+    ec = obj("expected_compensation")
+    if ec is not None:
+        _check_amount(errors, "facts.expected_compensation", ec)
+        bt = ec.get("by_employment_type")
+        if "by_employment_type" in ec:
+            if not isinstance(bt, dict):
+                errors.append("facts.expected_compensation.by_employment_type: expected an object, got %s" % _kind(bt))
+            else:
+                for t, c in bt.items():
+                    _check_amount(errors, "facts.expected_compensation.by_employment_type.%s" % t, c)
+    cr = obj("current_role")
+    if cr is not None:
+        for k in ("employer", "title"):
+            if k in cr and (not isinstance(cr[k], str) or not cr[k].strip()):
+                errors.append("facts.current_role.%s: expected a non-empty string, got %r" % (k, cr[k]))
+        if "since" in cr and (not isinstance(cr["since"], str) or not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", cr["since"])):
+            errors.append("facts.current_role.since: expected YYYY-MM, got %r" % (cr["since"],))
+    sy = obj("skill_years")
+    if sy is not None:
+        for k, v in sy.items():
+            if isinstance(v, bool) or not isinstance(v, NUM) or not 0 <= v < float("inf"):
+                errors.append("facts.skill_years.%s: expected a number >= 0, got %r" % (k, v))
+    av = obj("availability")
+    if av is not None:
+        for k in ("notice_period", "earliest_start"):
+            if k in av and (not isinstance(av[k], str) or not av[k].strip()):
+                errors.append("facts.availability.%s: expected a non-empty string, got %r" % (k, av[k]))
+    wa = obj("work_authorization")
+    if wa is not None:
+        cs = wa.get("countries")
+        if not isinstance(cs, list) or not all(isinstance(c, str) and re.match(r"^[A-Z]{2}$", c) for c in cs):
+            errors.append("facts.work_authorization.countries: expected an array of upper-case ISO 3166 alpha-2 codes, got %r" % (cs,))
+    if "nationality" in facts and (not isinstance(facts["nationality"], str) or not facts["nationality"].strip()):
+        errors.append("facts.nationality: expected a non-empty string, got %r" % (facts["nationality"],))
+    le = obj("local_eligibility")
+    if le is not None:
+        if "nysc_status" in le and le["nysc_status"] not in NYSC_STATUSES:
+            errors.append("facts.local_eligibility.nysc_status: expected one of %s, got %r" % ("/".join(NYSC_STATUSES), le["nysc_status"]))
+        if "nimc_slip" in le and not isinstance(le["nimc_slip"], bool):
+            errors.append("facts.local_eligibility.nimc_slip: expected true or false, got %r" % (le["nimc_slip"],))
+
+
+def _check_answers_policy(errors, ap):
+    if ap is None:
+        return
+    if not isinstance(ap, dict):
+        errors.append("answers_policy: expected an object, got %s" % _kind(ap))
+    elif "generate_narratives" in ap and not isinstance(ap["generate_narratives"], bool):
+        errors.append("answers_policy.generate_narratives: expected true or false, got %r" % (ap["generate_narratives"],))
+
+
 def _check_profile(workspace, prof, errors, warnings):
     ex = _example(PROFILE)
-    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality", "run_settings")):
+    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality", "run_settings", "facts", "answers_policy")):
         return
     if isinstance(prof.get("run_settings"), dict):  # a non-object is already reported by the shape check
         for err in (_parallel_agents_error(prof["run_settings"]), _emails_as_drafts_error(prof["run_settings"])):
@@ -200,6 +288,8 @@ def _check_profile(workspace, prof, errors, warnings):
     _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis", "apply_if_unstated"))
     _check_minimum_compensation(errors, prof.get("minimum_compensation"))
     _check_locality(errors, warnings, prof.get("locality"))
+    _check_facts(errors, warnings, prof.get("facts"))
+    _check_answers_policy(errors, prof.get("answers_policy"))
     if isinstance(prof.get("links"), dict):
         for k, v in prof["links"].items():
             if v is not None and not isinstance(v, str):
@@ -238,6 +328,7 @@ def _check_profile(workspace, prof, errors, warnings):
             bad = [c for c in e.get("cvs", []) if c not in keys]
             if bad and keys:
                 errors.append("experience[%d].cvs: unknown cv keys %s" % (i, bad))
+            errors.extend(_check_experience_dates(i, e))
     for name in ("experience", "education", "certifications", "cv_warnings"):
         if name in prof and not isinstance(prof[name], list):
             errors.append("%s: expected array, got %s" % (name, _kind(prof[name])))
@@ -315,3 +406,24 @@ def validate(workspace):
         _check_selection(sel, prof, errors)
     return {"ok": not errors, "errors": errors, "warnings": warnings, "workspace": str(workspace),
             "config_dir": str(user_config_dir(workspace))}
+
+
+_YM = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def _check_experience_dates(i, e):
+    """Optional CV fields used to derive current role and years per technology: title, start/end (YYYY-MM, end may be "present"),
+    technologies (only those the CV names for that role)."""
+    errs, where = [], "experience[%d]" % i
+    if "title" in e and not isinstance(e["title"], str):
+        errs.append("%s.title: expected string" % where)
+    for k in ("start", "end"):
+        if k in e and not (isinstance(e[k], str) and (_YM.match(e[k]) or (k == "end" and e[k].lower() == "present"))):
+            errs.append("%s.%s: expected YYYY-MM%s" % (where, k, ' or "present"' if k == "end" else ""))
+    if "end" in e and "start" not in e:
+        errs.append("%s.start: required when end is given" % where)
+    if isinstance(e.get("start"), str) and isinstance(e.get("end"), str) and _YM.match(e["start"]) and _YM.match(e["end"]) and e["end"] < e["start"]:
+        errs.append("%s.end: before start" % where)
+    if "technologies" in e and not (isinstance(e["technologies"], list) and all(isinstance(t, str) and t.strip() for t in e["technologies"])):
+        errs.append("%s.technologies: expected array of non-empty strings" % where)
+    return errs

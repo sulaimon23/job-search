@@ -1,5 +1,5 @@
 {
-  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope). Optional run_settings.max_parallel_browser_agents (integer 1-10, default 5) caps how many browser agents search sources/countries at the same time. Optional run_settings.emails_as_drafts (true/false, default true): true means outreach emails are saved as Gmail drafts with your CV attached and you send them yourself; false means emails are sent automatically.",
+  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope). Optional run_settings.max_parallel_browser_agents (integer 1-10, default 5) caps how many browser agents search sources/countries at the same time. Optional run_settings.emails_as_drafts (true/false, default true): true means outreach emails are saved as Gmail drafts with your CV attached and you send them yourself; false means emails are sent automatically. Optional facts (every sub-key optional; true statements only, absent = the field stays unknown): expected_compensation {amount, currency, period month|year|hour, by_employment_type}, current_role {employer, title, since YYYY-MM}, skill_years {technology: years}, availability {notice_period, earliest_start}, work_authorization {countries: [ISO2]}, nationality, local_eligibility {nysc_status completed|exempted|not_completed, nimc_slip true|false} (Nigeria-specific, add only if it applies). Optional answers_policy.generate_narratives (true/false, default false): true lets the agent write short grounded answers to essay-style text questions. experience[].title/start/end/technologies come from the CV; current role and years per technology are computed from them; facts.current_role / facts.skill_years only for what the CV does not state.",
   "version": 1,
   "identity": {
     "first_name": "Jane",
@@ -43,7 +43,9 @@
   },
   "locality": {
     "scope": "regions",
-    "regions": ["europe"],
+    "regions": [
+      "europe"
+    ],
     "countries": [],
     "include_home_country": true
   },
@@ -76,6 +78,13 @@
       "cvs": [
         "generalist",
         "devops"
+      ],
+      "title": "Software Engineer",
+      "start": "2020-01",
+      "end": "present",
+      "technologies": [
+        "Python",
+        "AWS"
       ]
     },
     {
@@ -83,6 +92,12 @@
       "kind": "contract",
       "cvs": [
         "ai"
+      ],
+      "title": "Contract Developer",
+      "start": "2018-06",
+      "end": "2019-12",
+      "technologies": [
+        "JavaScript"
       ]
     }
   ],
@@ -102,6 +117,26 @@
     }
   ],
   "cv_warnings": [],
+  "facts": {
+    "expected_compensation": {
+      "amount": 4000,
+      "currency": "USD",
+      "period": "month"
+    },
+    "availability": {
+      "notice_period": "2 weeks",
+      "earliest_start": "Immediately"
+    },
+    "work_authorization": {
+      "countries": [
+        "KE"
+      ]
+    },
+    "nationality": "Kenyan"
+  },
+  "answers_policy": {
+    "generate_narratives": false
+  },
   "known_answers": [
     {
       "key": "first_name",
@@ -383,6 +418,14 @@
   ],
   "unknown_patterns": [
     {
+      "category": "current_role",
+      "legal": false,
+      "patterns": [
+        "\\b(current|most\\s+recent|latest|present)\\s+(employer|company|organi[sz]ation)\\b",
+        "\\b(current|most\\s+recent|latest|present)\\s+(job\\s+)?(title|position|role)\\b"
+      ]
+    },
+    {
       "category": "third_party",
       "legal": false,
       "patterns": [
@@ -416,29 +459,35 @@
       ]
     },
     {
+      "category": "external_task",
+      "legal": false,
+      "patterns": [
+        "\\btake[\\s-]?home\\b",
+        "\\bhave\\s+you\\s+(completed|taken|done|finished|submitted)\\b.{0,60}\\b(assessment|test|quiz|assignment|challenge|exercise)\\b",
+        "\\bconfirm\\s+(that\\s+)?(you\\s+)?(have\\s+)?completed\\b",
+        "\\bloom\\b",
+        "\\bvideo\\s+(recording|introduction|pitch|submission|response)\\b",
+        "\\brecord(ing)?\\b.{0,40}\\bvideo\\b",
+        "\\blink\\s+to\\s+(your\\s+)?(completed\\s+)?(assignment|project\\s+submission)\\b"
+      ]
+    },
+    {
+      "category": "local_eligibility",
+      "legal": true,
+      "patterns": [
+        "\\bnysc\\b",
+        "\\bnational\\s+youth\\s+service\\b",
+        "\\bnimc\\b",
+        "\\bnational\\s+identi(ty|fication)\\s+(number|slip|card)\\b"
+      ]
+    },
+    {
       "category": "cover_letter",
       "legal": false,
       "patterns": [
         "\\bcover\\s*letter\\b",
         "\\bmotivation\\s+letter\\b",
         "\\bletter\\s+of\\s+(motivation|interest)\\b"
-      ]
-    },
-    {
-      "category": "consent_declaration",
-      "legal": true,
-      "patterns": [
-        "\\bconsent",
-        "\\bagree\\b",
-        "\\bagreement\\b",
-        "\\backnowledg",
-        "\\bprivacy\\b",
-        "\\bterms\\b",
-        "\\bcertify\\b",
-        "\\battest",
-        "\\bdeclar(e|ation)\\b",
-        "\\bgdpr\\b",
-        "\\bdata\\s+(processing|protection|retention)\\b"
       ]
     },
     {
@@ -461,6 +510,23 @@
         "\\bother\\s+(roles|opportunities|positions|jobs)\\b",
         "\\bwhatsapp\\s+(updates|messages)\\b",
         "\\bfuture\\s+(roles|opportunities|openings)\\b"
+      ]
+    },
+    {
+      "category": "consent_declaration",
+      "legal": true,
+      "patterns": [
+        "\\bconsent",
+        "\\bagree\\b",
+        "\\bagreement\\b",
+        "\\backnowledg",
+        "\\bprivacy\\b",
+        "\\bterms\\b",
+        "\\bcertify\\b",
+        "\\battest",
+        "\\bdeclar(e|ation)\\b",
+        "\\bgdpr\\b",
+        "\\bdata\\s+(processing|protection|retention)\\b"
       ]
     },
     {
@@ -681,7 +747,22 @@
         "\\byears?\\b.{0,60}\\b(outside|abroad|international|managing|leading|lead|management|leadership|remote|remotely|startup|enterprise|agency|freelanc(?:e|ing)|contract|consult)",
         "\\b(managing|leading)\\s+(teams?|people|engineers)\\b"
       ]
+    },
+    {
+      "category": "narrative",
+      "legal": false,
+      "patterns": [
+        "\\bdescribe\\b",
+        "\\btell\\s+us\\s+about\\b",
+        "\\bwhy\\s+(do\\s+you\\s+want|are\\s+you\\s+interested|are\\s+you\\s+applying|would\\s+you\\s+like)\\b",
+        "\\bwhat\\s+(interests|excites|motivates|attracts)\\s+you\\b",
+        "\\bwhat\\s+makes\\s+you\\b",
+        "\\bquestions\\s+for\\s+us\\b",
+        "\\banything\\s+else\\s+(you['’]d\\s+like|you\\s+would\\s+like|you\\s+want|to\\s+add)",
+        "\\bwalk\\s+us\\s+through\\b",
+        "\\bshare\\s+(an|a)\\s+(example|story|time)\\b"
+      ]
     }
   ],
-  "form_matching_note": "known_answers patterns must match the WHOLE normalised label (lower-case; leading 'your', trailing '*', '(required)' and punctuation removed). unknown_patterns are searched anywhere in the label and win over known_answers; category third_party is checked first. Entries with boolean:true are the only ones allowed to answer yes/no questions. kinds restricts the field kinds an entry may answer (file fields are only answered by entries whose kinds include 'file'). Choice fields (select/radio/checkbox) are answered only with an exact (case-insensitive) option."
+  "form_matching_note": "known_answers patterns must match the WHOLE normalised label (lower-case; leading 'your', trailing '*', '(required)' and punctuation removed). unknown_patterns are searched anywhere in the label and win over known_answers; category third_party is checked first. Entries with boolean:true are the only ones allowed to answer yes/no questions. kinds restricts the field kinds an entry may answer (file fields are only answered by entries whose kinds include 'file'). Choice fields (select/radio/checkbox) are answered only with an exact (case-insensitive) option. Matching order: current_role and third_party are checked first (in that order), then the remaining categories in list order; narrative is last so that every specific category wins."
 }

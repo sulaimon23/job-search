@@ -22,6 +22,7 @@ No install or plugin needed: Claude Code picks up the skills in `.claude/` when 
 | `/job-search-board` | Job boards and ATS applications only; never emails |
 | `/job-search-emails` | Outreach emails and follow-ups only |
 | `/job-search-run` | Everything: boards, applications, emails, report |
+| `/job-search-answers` | Between runs: answer the questions parked applications are waiting on; requeues them for the next run |
 
 ## Requirements
 

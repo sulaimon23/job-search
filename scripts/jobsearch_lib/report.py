@@ -26,6 +26,21 @@ def _count(conn, table, run_col, ts_col, run_id, win, extra="", params=None, sel
     return conn.execute(sql, ps + list(params or [])).fetchone()[0]
 
 
+HANDOFF_CODES = ("SKIPPED_CAPTCHA_OR_VERIFICATION", "SKIPPED_ACCOUNT_CREATION_REQUIRED", "SKIPPED_LOGIN_REQUIRED")
+
+
+def _input_sections(conn, run_id):
+    """Items that need the user: parked questions, skips a human has to finish by hand, submissions that could not be confirmed."""
+    handoff = conn.execute(
+        "SELECT code, url, employer, title, reason, job_id FROM skipped_items WHERE run_id=? AND (code IN (%s) OR lower(COALESCE(reason,'')) LIKE '%%external task%%') ORDER BY id"
+        % ",".join("?" * len(HANDOFF_CODES)), (run_id,) + HANDOFF_CODES)
+    unconfirmed = conn.execute(
+        "SELECT o.job_id, o.employer, o.title, o.application_url, o.updated_at, (SELECT a.reason FROM applications a WHERE a.job_id=o.job_id AND a.result='UNCONFIRMED' "
+        "ORDER BY a.id DESC LIMIT 1) reason FROM opportunities o WHERE o.status='UNCONFIRMED' OR EXISTS (SELECT 1 FROM applications a WHERE "
+        "a.job_id=o.job_id AND " + ops.ACTIVE_UNCONFIRMED + ") ORDER BY o.updated_at, o.job_id")
+    return {"needs_input": ops.input_list(conn), "manual_handoff": db.rds(handoff), "unconfirmed": db.rds(unconfirmed)}
+
+
 def build(conn, mode, run_id, locality=None):
     win = _run_window(conn, run_id)
     c = lambda *a, **k: _count(conn, *a, **k)  # noqa: E731
@@ -58,6 +73,7 @@ def build(conn, mode, run_id, locality=None):
         return conn.execute("SELECT COALESCE(sum(c.results),0) FROM coverage c JOIN sources s ON s.id=c.source_id WHERE c.run_id=? AND s.kind IN (%s)"
                             % ",".join("?" * len(kinds)), [run_id] + list(kinds)).fetchone()[0]
     base = {"mode": mode, "run_id": run_id, "run_found": win[0] is not None}
+    base.update(_input_sections(conn, run_id))
     if mode == "run":
         base.update({
             "websites_visited": visited_kinds(job_kinds + out_kinds),
