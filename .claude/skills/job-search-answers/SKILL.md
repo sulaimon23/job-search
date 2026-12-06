@@ -4,83 +4,56 @@ description: "Answer the questions that parked applications are waiting on: show
 disable-model-invocation: true
 ---
 
-> **Shell rule (zsh does not word-split variables).** `JS` in this file is shorthand only. Always run the full command `python3 scripts/jobsearch.py <args>` from the repo root (the current working directory). Never put the command in a shell variable (`JS=...; JS ...` fails in zsh). Run exactly one `python3 scripts/jobsearch.py ...` command per Bash call: never chain commands (`;`, `&&`, `|`), never use `python3 -c` or other inline scripts. Read the profile with the Read tool, never through a shell command.
-
 # job-search-answers
 
-Invoking this command is the user's instruction to answer the questions that earlier runs parked. Run it between runs, never during one. Together with `/job-search-setup` this is the only skill that asks the user questions. It submits no applications and sends no emails; the next `/job-search-run` or `/job-search-board` applies the requeued jobs first.
+Invoking this command is the user's instruction to answer the questions earlier runs parked. Run it between runs, never during one. With `/job-search-setup` it is the only skill that asks the user questions. It submits nothing and sends no email; the next `/job-search-run` or `/job-search-board` applies the requeued jobs first.
+
+`JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full, run from the repo root, ONE command per Bash call (no chaining, variables or `python3 -c`). Read the profile with the Read tool, never through a shell.
 
 ## Hard rules
 
-- The answer must come from the user. Never suggest, infer, guess or invent a value, and never pre-select an option for them. Do not copy a value from a CV, another form or an example file as if the user had given it.
-- Legal questions (`legal: true`: work authorization, nationality, NYSC/NIMC, criminal record, visa, declarations) must be answered by the user verbatim. Always offer "Don't answer: skip these jobs".
-- Answers are submitted on real applications: say so once at the start.
-- Personal data stays in `<workspace>/job-search-config/candidate-profile.json`. Never write it anywhere else, never touch `config/*.example.json`.
-- Do not run `/job-search-run`, `/job-search-board` or `/job-search-emails`.
+- The answer must come from the user. Never suggest, infer, guess or invent a value, never pre-select an option, never copy a value from a CV, another form or an example file as if the user gave it.
+- Legal questions (`legal: true`: work authorization, nationality, national-service/ID status, criminal record, visa, declarations) must be answered by the user verbatim. Always offer "Don't answer: skip these jobs".
+- Say once at the start that answers are submitted on real applications.
+- Personal data stays in `<workspace>/job-search-config/candidate-profile.json`; never write it elsewhere, never touch `config/*.example.json`.
+- Never run `/job-search-run`, `/job-search-board` or `/job-search-emails`.
 
-## 0. Locate the repo root
+## Steps
 
-The repo root is the current working directory (the directory containing `scripts/jobsearch.py`). Verify with `ls scripts/jobsearch.py`; if it is missing, STOP and tell the user to start Claude Code from the cloned repo root. If `job-search-config/candidate-profile.json` does not exist, tell the user to run `/job-search-setup` first and stop.
+0. Verify `ls scripts/jobsearch.py` (else STOP: start Claude Code from the cloned repo root). No `job-search-config/candidate-profile.json`: tell the user to run `/job-search-setup` first and stop.
 
-## 1. List what is waiting
+1. `JS input list` returns `{status, total_jobs_waiting, questions:[{question_key, category, legal, count, jobs:[{job_id, employer, title, label, options}]}]}`, most jobs first. Empty: say nothing is waiting, offer step 7, stop after it. Read the profile once (re-read after edits).
 
-Run `JS input list`. Output: `{status, total_jobs_waiting, questions:[{question_key, category, legal, count, jobs:[{job_id, employer, title, label, options}]}]}`, groups sorted by job count (most first).
+2. One `question_key` group at a time: show the key, the exact form labels, the employers/titles (job count) and the form's `options` (for choice fields the answer must be one of them). Ask with AskUserQuestion: the form's options when they exist, free typing, and "Don't answer: skip these jobs". Ask follow-ups only as the mapping below says.
 
-If `questions` is empty: say nothing is waiting, offer step 6 (older skipped jobs), and stop after it.
-
-Read `job-search-config/candidate-profile.json` with the Read tool (once; re-read after edits).
-
-## 2. Ask, one question_key group at a time (most jobs first)
-
-For each group show the user: the question_key, the exact form labels, the employers/titles (job count), and the options when the forms had them (`options`; for choice fields the answer must be one of them). Then ask with AskUserQuestion: the options from the forms when they exist, plus free typing for the user's own answer, plus "Don't answer: skip these jobs". Ask follow-ups only as listed in the mapping below.
-
-## 3. Map the answer into the profile
-
-Edit `job-search-config/candidate-profile.json` with the Edit tool. Add `facts` (and sub-keys) if missing. Schema (every sub-key optional; true statements only; `config validate` checks it):
-
-- `facts.expected_compensation`: `{"amount": <number > 0>, "currency": "<3-letter ISO>", "period": "month|year|hour", "by_employment_type": {"<type, e.g. contract>": {amount, currency, period}}}` (`by_employment_type` optional)
-- `facts.current_role`: `{"employer": "...", "title": "...", "since": "YYYY-MM"}`
-- `facts.skill_years`: `{"<technology, lower case, e.g. react, node.js>": <number >= 0>}`
-- `facts.availability`: `{"notice_period": "...", "earliest_start": "..."}` (non-empty strings)
-- `facts.work_authorization`: `{"countries": ["<ISO2 upper case>", ...]}`
-- `facts.nationality`: non-empty string
-- `facts.local_eligibility`: `{"nysc_status": "completed|exempted|not_completed", "nimc_slip": true|false}` (Nigeria-specific)
-- `answers_policy.generate_narratives`: `true|false`
-
-question_key to slot:
+3. Edit the profile with the Edit tool (add `facts` and sub-keys if missing; every sub-key optional; true statements only; `config validate` checks it):
+   - `facts.expected_compensation`: `{amount (>0), currency (ISO), period (month|year|hour), by_employment_type?: {"<type>": {amount, currency, period}}}`
+   - `facts.current_role`: `{employer, title, since: "YYYY-MM"}`
+   - `facts.skill_years`: `{"<technology, lower case>": <number >= 0>}`
+   - `facts.availability`: `{notice_period, earliest_start}` (non-empty strings)
+   - `facts.work_authorization`: `{countries: ["<ISO2 upper case>"]}`
+   - `facts.nationality`: non-empty string
+   - `facts.local_eligibility`: `{nysc_status: completed|exempted|not_completed, nimc_slip: true|false}` (Nigeria-specific national-service and ID slip)
+   - `answers_policy.generate_narratives`: true|false
 
 | question_key | where it goes |
 |---|---|
-| `expected_salary` or `expected_salary:<CCY>` | `facts.expected_compensation`: ask amount, currency (a `:<CCY>` key means the form uses that currency; the stored currency must match the form's or the field stays unknown), period. Ask whether it differs for contract vs full-time; if so fill `by_employment_type`. |
-| `skill_years:<tech>` or `skill_years:<a>+<b>` | First check the CV (read the PDFs in `cvs/`): if a dated role's own entry names the technology but the profile's `experience` entry for that role lacks it (or lacks `start`/`end`), fix that `experience` entry instead (add the technology, title or dates exactly as the CV prints them) and tell the user; years are then computed from the CV. Ask the user only when no dated CV role names it: `facts.skill_years.<tech>`, one number per technology (ask each separately). `years_experience_technology` means the technology was not recognised in the label: ask the user which technology it is. |
+| `expected_salary[:<CCY>]` | `facts.expected_compensation`: amount, currency (a `:<CCY>` key means the form uses that currency; the stored one must match or the field stays unknown), period; ask if contract differs from full-time (`by_employment_type`). |
+| `skill_years:<tech>[+<tech>]` | First read the CV PDFs in `cvs/`: if a dated role's own entry names the technology but the profile's `experience` entry lacks it (or its dates), fix that entry exactly as the CV prints it and tell the user (years are then computed). Ask only when no dated CV role names it: `facts.skill_years.<tech>`, one number each. `years_experience_technology`: technology not recognised in the label; ask which. |
 | `availability_notice` | `facts.availability.notice_period` and/or `earliest_start`, whichever the label asks. |
-| `current_role` | Normally computed from the CV's dated role ending `present`. Only when the CV has none, or several current roles, ask the user and store `facts.current_role` (employer, title, since). |
+| `current_role` | Computed from the CV's dated role ending `present`; ask and store `facts.current_role` only when the CV has none or several. |
 | `nationality_citizenship` | `facts.nationality`. |
-| `work_authorization` | `facts.work_authorization.countries`: only countries the user explicitly confirms they are legally authorised to work in (ISO2). Only plain "authorised to work in <one country>" yes/no questions are answered from this; sponsorship questions stay unknown. |
-| `local_eligibility` | `facts.local_eligibility` (`nysc_status`, `nimc_slip`). The answer "No" to a NYSC question is never filled automatically. |
-| `label:<...>`, `<key>:options`, other categories without a facts slot | a new `known_answers` entry: `{"key": "<short snake_case>", "patterns": ["<regex matching the WHOLE normalised label>", ...], "value": "<answer>", "source": "user answer <YYYY-MM-DD>"}` (add `"boolean": true` only for a yes/no question). Patterns match the whole lower-cased label with a leading "your", a trailing `*`, `(required)` and punctuation removed. For a choice field the value must be exactly one of the options. `<key>:options` means an existing answer was not among the field's options: fix or add the right value. |
-| `narrative` | Not answered by the user. Explain that essay-style answers are written automatically from the CV when `answers_policy.generate_narratives` is true (every submitted answer is stored for audit). Offer to set it to true; if the user does not want that, dismiss (step 5). |
+| `work_authorization` | `facts.work_authorization.countries`: only countries the user explicitly confirms they may legally work in (ISO2). Only plain "authorised to work in <one country>" yes/no questions are answered from this; sponsorship questions stay unknown. |
+| `local_eligibility` | `facts.local_eligibility`. A "No" to a national-service question is never filled automatically. |
+| `label:<...>`, `<key>:options`, other categories without a facts slot | a new `known_answers` entry `{"key":"<snake_case>","patterns":["<regex matching the WHOLE normalised label>"],"value":"<answer>","source":"user answer <YYYY-MM-DD>"}` (`"boolean": true` only for yes/no). Patterns match the whole lower-cased label with a leading "your", trailing `*`, `(required)` and punctuation removed. For a choice field the value must be exactly one option. `<key>:options` means an existing answer was not among the options: fix or add the right value. |
+| `narrative` | Not answered by the user: essay-style answers are written from the CV when `answers_policy.generate_narratives` is true (all stored for audit). Offer to set it true; otherwise dismiss (step 5). |
 
-A question whose category is in `unknown_patterns` wins over `known_answers`, so a `known_answers` entry can never answer a categorised question (salary, notice, years with a technology, nationality, work authorization, current role, NYSC/NIMC and the like). Explain this if the user asks, and use the facts slot. Third-party questions (referrer, recruiter, hiring manager), external tasks (take-homes, assessments, videos) and EEO questions are never answered this way.
+   A categorised question (salary, notice, years with a technology, nationality, work authorization, current role, national-service/ID) is always answered from `facts`: a `known_answers` entry can never answer it (`unknown_patterns` wins). Third-party questions (referrer, recruiter, hiring manager), external tasks (take-homes, assessments, videos) and EEO questions are never answered this way.
 
-## 4. Validate
+4. `JS config validate` after the edits; fix every error you introduced and re-run until `ok` is true; report `warnings`.
 
-After the edits run `JS config validate`. Fix every error you introduced and re-run until `ok` is true. Report `warnings`.
+5. Declined group: `JS input dismiss --key <question_key> --reason "user declined"` (permanently skips every job waiting only on that question). Tell the user how many jobs it skipped (`job_ids`).
 
-## 5. Declined questions
+6. `JS input resolve` (`--dry-run` first if the user wants a preview) returns `{requeued, still_waiting:[{job_id, question_keys}], no_snapshot, blocked_by_application, dry_run}` (plus `errors` when a stored form could not be re-checked). Tell the user: how many jobs were requeued (QUALIFIED again; the next run applies them first, re-reading each live form), which questions still wait and for how many jobs, and any `no_snapshot` or `errors` job (needs a fresh form read; leave it).
 
-If the user declines a group: `JS input dismiss --key <question_key> --reason "user declined"`. This skips every job waiting only on that question (permanently) with the matching skip code. Tell the user how many jobs that skipped (`job_ids` in the output).
-
-## 6. Requeue and report
-
-Run `JS input resolve`. Output: `{requeued:[job_id], still_waiting:[{job_id, question_keys}], no_snapshot:[job_id], blocked_by_application:[{job_id, application}], dry_run}` (plus `errors` when a stored form could not be re-checked). Use `JS input resolve --dry-run` first if the user wants a preview.
-
-Tell the user: how many jobs were requeued (they are QUALIFIED again and the next `/job-search-run` or `/job-search-board` applies to them first, re-reading each live form), which questions are still waiting and for how many jobs, and any `no_snapshot` or `errors` job (it needs a fresh form read; leave it).
-
-## 7. Older skipped jobs (before parking existed)
-
-Before parking existed, jobs whose forms had unknown mandatory fields were skipped for good with `SKIPPED_UNKNOWN_MANDATORY_FIELD` or `SKIPPED_UNKNOWN_LEGAL_DECLARATION`. Offer to bring some back, only after the user's facts are filled in.
-
-1. The CLI has no per-code skip list. Run `JS export xlsx`, then tell the user to open the "Skipped Opportunities" sheet of `job-search-tracker.xlsx`, filter by those two codes, and read the recorded reasons (they name the unanswered field). Show the reasons you can obtain via `JS opp list --status SKIPPED --limit 200` and `JS opp get --job-id <id>`. Ask which jobs (by job id or employer and title) they want requeued. Never requeue a job skipped for any other code (geography, pay, closed vacancy, duplicate, excluded platform, technical mismatch, login/CAPTCHA, ...). If you cannot confirm a job's skip code, do not requeue it.
-2. For each chosen job: `JS opp set --job-id <id> --status QUALIFIED --application-status ""`. The next run re-reads the live form and evaluates it again, so a question still unanswered parks the job instead of skipping it.
-3. Report what was requeued.
+7. Older jobs skipped for good before parking existed (`SKIPPED_UNKNOWN_MANDATORY_FIELD` or `SKIPPED_UNKNOWN_LEGAL_DECLARATION`): offer to bring some back once the facts are filled in. `JS export xlsx`, tell the user to filter the "Skipped Opportunities" sheet of `job-search-tracker.xlsx` by those two codes (reasons also via `JS opp list --status SKIPPED --limit 200`, `JS opp get --job-id <id>`) and ask which jobs to requeue. Never requeue a job skipped for any other code (geography, pay, closed, duplicate, platform, mismatch, login/CAPTCHA); if its code is unconfirmed, do not requeue. Per job: `JS opp set --job-id <id> --status QUALIFIED --application-status ""` (the next run re-reads the live form; an unanswered question parks it). Report what was requeued.

@@ -1,6 +1,6 @@
 # Database schema (`<workspace>/.job-search-state/jobsearch.db`)
 
-SQLite, WAL journal, `busy_timeout=5000`, schema version 4. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
+SQLite, WAL journal, `busy_timeout=5000`, schema version 5. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
 
 Generated from the live schema; regenerate by opening a fresh DB and reading `PRAGMA table_info`.
 
@@ -121,7 +121,8 @@ Indexes:
 | `gross_monthly_usd` | REAL |  |
 | `salary_qualification` | TEXT |  |
 | `work_mode` | TEXT |  |
-| `nigeria_eligibility` | TEXT | Legacy column name: home-country eligibility (Yes/No/Unverified) for the profile's `location.country`; the name is kept for schema compatibility. |
+| `home_eligibility` | TEXT | Home-country eligibility (Yes/No/Unverified) for the profile's `location.country`. v5; copied from `nigeria_eligibility` on upgrade. |
+| `nigeria_eligibility` | TEXT | Deprecated, no longer written (kept, never dropped). `opp get`/`opp list` emit it as an alias of `home_eligibility`. |
 | `visa_sponsorship` | TEXT |  |
 | `technical_fit` | TEXT |  |
 | `cv_selected` | TEXT |  |
@@ -382,6 +383,14 @@ Indexes:
 | `ref` | TEXT | NOT NULL |
 | `detail` | TEXT |  |
 | `at` | TEXT | NOT NULL |
+
+## `dispatches`
+
+Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
+
+## `run_source_stats`
+
+Per-run dry-source bookkeeping for `run verify` (v5). PRIMARY KEY `(run_id, source_id)`; `consecutive_without_qualified` INTEGER, `parked` INTEGER (1 = parked by this run; never served again in it), `updated_at` TEXT, `no_progress` INTEGER (consecutive source dispatches with no listing handled and no page advanced), `park_reason` TEXT (`dry` \| `no_progress`).
 
 ## Status enums and conventions
 

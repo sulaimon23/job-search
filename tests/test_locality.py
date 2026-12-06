@@ -173,7 +173,7 @@ class RegistryCleanupTests(unittest.TestCase):
             sources = json.load(fh)["sources"]
         self.assertEqual([x["id"] for x in sources if x["kind"] == "employer" and x["region"] == "africa"], [])
         ids = {x["id"] for x in sources}
-        self.assertTrue({"gitlab", "greenhouse", "weworkremotely", "workafro"} <= ids)
+        self.assertTrue({"gitlab", "greenhouse", "remoteok", "wellfound"} <= ids)
         self.assertEqual(len(sources), len(ids))  # ids unique
         self.assertFalse(any(a.startswith("search_nig") for x in sources for a in x.get("actions", [])))
 

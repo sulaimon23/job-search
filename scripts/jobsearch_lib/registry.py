@@ -60,19 +60,20 @@ def _upsert_source(conn, seq, sid, name, kind, region, country, urls, terms, act
 def _prune_removed_sources(conn, keep_ids):
     """Sources dropped from the registry stop being served: never-started ones with no history are deleted, others marked ``skipped``.
 
-    Only ``pending`` rows are touched; ``in_progress``/``done``/``blocked`` rows keep their state and history.
+    Only ``pending`` and ``in_progress`` rows are touched (an ``in_progress`` one is always marked, never deleted, so its
+    history and ``last_page`` survive a revival); ``done``/``blocked`` rows keep their state.
     Returns (deleted, marked_skipped).
     """
     deleted = marked = 0
     now = db.now_iso()
-    for (sid,) in conn.execute("SELECT id FROM sources WHERE status='pending'").fetchall():
+    for (sid, status) in conn.execute("SELECT id, status FROM sources WHERE status IN ('pending','in_progress')").fetchall():
         if sid in keep_ids:
             continue
         used = conn.execute(
             "SELECT 1 FROM source_events WHERE source_id=? UNION ALL SELECT 1 FROM coverage WHERE source_id=? "
             "UNION ALL SELECT 1 FROM opportunities WHERE source_id=? UNION ALL SELECT 1 FROM skipped_items WHERE source_id=? LIMIT 1",
             (sid, sid, sid, sid)).fetchone()
-        if used:
+        if used or status == "in_progress":
             conn.execute("UPDATE sources SET status='skipped', note=?, updated_at=? WHERE id=?", (RETIRED_NOTE, now, sid))
             marked += 1
         else:

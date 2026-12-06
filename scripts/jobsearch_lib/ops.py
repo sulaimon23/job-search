@@ -121,10 +121,11 @@ def source_lock_key(sid):
     return "source:%s" % sid
 
 
-def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None, include_blocked=False, locality=None):
+def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None, include_blocked=False, locality=None, exclude=()):
     """Parallel-safe `source next`: in one write transaction, serve the first eligible source (same order and filtering as
     source_next) whose lock ``source:<id>`` is not live, and claim that lock for ``owner``. Live locks of any owner are
-    skipped (the same owner gets its NEXT source; re-claim its own with `lock claim`). Expired locks are reclaimable."""
+    skipped (the same owner gets its NEXT source; re-claim its own with `lock claim`). Expired locks are reclaimable.
+    ``exclude``: source ids never served by this call (e.g. sources parked earlier in the same run)."""
     owner = _s(owner)
     if not owner:
         raise UsageError("source next --claim requires --owner (use <run_id>:<agent>)")
@@ -138,7 +139,8 @@ def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None
         rows, remaining = _eligible_sources(conn, kind, include_blocked, locality)
         held = {r["key"] for r in conn.execute("SELECT key FROM locks WHERE key LIKE 'source:%' AND expires_at>?", (nowi,))}
         in_flight = sum(1 for r in rows if source_lock_key(r["id"]) in held)
-        pick = next((r for r in rows if source_lock_key(r["id"]) not in held), None)
+        excluded = set(exclude or ())
+        pick = next((r for r in rows if source_lock_key(r["id"]) not in held and r["id"] not in excluded), None)
         if pick is None:
             return {"found": False, "kind": kind, "source": None, "remaining": remaining, "claimed": False, "in_flight": in_flight}
         key = source_lock_key(pick["id"])
@@ -287,13 +289,13 @@ def coverage_mark(conn, country, status):
 # ------------------------------------------------------------------ opportunities
 OPP_TEXT_FIELDS = ["employer", "title", "ats_req_id", "country", "region", "location", "job_url", "original_employer_url",
                    "application_url", "source_id", "source_platform", "salary", "currency", "salary_qualification", "work_mode",
-                   "nigeria_eligibility", "visa_sponsorship", "technical_fit", "cv_selected", "last_verified", "notes",
+                   "home_eligibility", "visa_sponsorship", "technical_fit", "cv_selected", "last_verified", "notes",
                    "description", "posted_at", "source_url", "source_post_url", "post_author_name", "post_author_title", "post_author_linkedin",
                    "origin", "salary_text", "geo_facts", "comp_facts"]
 OPP_JSON_FIELDS = ("geo_facts", "comp_facts")
-OPP_ALIASES = {"apply_url": "application_url", "canonical_url": "job_url", "location_text": "location"}
+OPP_ALIASES = {"apply_url": "application_url", "canonical_url": "job_url", "location_text": "location", "nigeria_eligibility": "home_eligibility"}
 OPP_META_KEYS = {"run_id", "status", "application_status", "outreach_status", "gross_monthly_usd", "post_author", "mode"}
-OPP_SETTABLE = {"status", "application_status", "outreach_status", "cv_selected", "notes", "nigeria_eligibility", "technical_fit",
+OPP_SETTABLE = {"status", "application_status", "outreach_status", "cv_selected", "notes", "home_eligibility", "nigeria_eligibility", "technical_fit",
                 "last_verified", "duplicate_status", "salary_qualification", "gross_monthly_usd", "salary", "currency", "work_mode",
                 "visa_sponsorship", "country", "region", "location", "source_platform", "application_url", "original_employer_url",
                 "geo_facts", "comp_facts", "description", "posted_at", "source_url", "source_post_url", "post_author_name", "post_author_title",
@@ -698,6 +700,7 @@ def _opp_out(d):
         return None
     for f in OPP_JSON_FIELDS:
         d[f] = db.jload(d.get(f), None) if d.get(f) else None
+    d["nigeria_eligibility"] = d.get("home_eligibility")  # deprecated alias, emitted for one release
     return d
 
 
@@ -744,6 +747,7 @@ def opp_list(conn, status=None, application_status=None, outreach_status=None, l
 def opp_set(conn, job_id, fields, run_id=None, force=False):
     sets, args = [], []
     clean = {}
+    fields = {("home_eligibility" if k == "nigeria_eligibility" else k): v for k, v in fields.items()}  # deprecated alias
     for k, v in fields.items():
         if k not in OPP_SETTABLE:
             raise UsageError("field %r cannot be set" % k)
@@ -785,12 +789,19 @@ def opp_set(conn, job_id, fields, run_id=None, force=False):
     return {"updated": cur.rowcount > 0, "job_id": job_id, "fields": sorted(clean)}
 
 
-def opp_outreach_candidates(conn, limit=50):
+def opp_outreach_candidates(conn, limit=50, job_ids=None):
+    """``job_ids`` (optional): evaluate only these jobs (same criteria), instead of the whole table."""
+    only, args = "", []
+    if job_ids is not None:
+        job_ids = [j for j in job_ids if j]
+        if not job_ids:
+            return {"count": 0, "candidates": []}
+        only, args = " AND job_id IN (%s)" % ",".join("?" * len(job_ids)), list(job_ids)
     rows = conn.execute(
         """SELECT * FROM opportunities
            WHERE (status IN ('QUALIFIED','APPLIED') OR (status='NEW' AND origin='signal'))
-             AND COALESCE(outreach_status,'') IN ('','PENDING')
-           ORDER BY CASE WHEN COALESCE(origin,'board')='signal' THEN 1 ELSE 0 END, created_at, job_id""").fetchall()
+             AND COALESCE(outreach_status,'') IN ('','PENDING')%s
+           ORDER BY CASE WHEN COALESCE(origin,'board')='signal' THEN 1 ELSE 0 END, created_at, job_id""" % only, args).fetchall()
     out = []
     for r in rows:
         d = _opp_out(db.rd(r))
@@ -1120,7 +1131,7 @@ def _dt(value, field="timestamp"):
 def email_quota(conn, now=None):
     day = db.local_day(_dt(now, "now"))
     n = _sent_day_count(conn, day)
-    return {"sent_today": n, "limit": QUOTA_LIMIT, "remaining": max(0, QUOTA_LIMIT - n), "date_lagos": day}
+    return {"sent_today": n, "limit": QUOTA_LIMIT, "remaining": max(0, QUOTA_LIMIT - n), "date_local": day, "date_lagos": day}
 
 
 def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason):
@@ -1137,7 +1148,7 @@ def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, ov
     day = db.local_day(sent_dt)
     n = _sent_day_count(conn, day)
     if n >= QUOTA_LIMIT:
-        v.append({"code": "QUOTA_EXCEEDED", "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
+        v.append({"code": "QUOTA_EXCEEDED", "date_local": day, "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
     return v
 
 
@@ -1322,7 +1333,7 @@ def followup_record(conn, p, now=None):
             violations.append({"code": FOLLOWUP_VIOLATION.get(code, code), "detail": reason})
         n = _sent_day_count(conn, day)
         if n >= QUOTA_LIMIT:
-            violations.append({"code": "QUOTA_EXCEEDED", "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
+            violations.append({"code": "QUOTA_EXCEEDED", "date_local": day, "date_lagos": day, "sent_before": n, "limit": QUOTA_LIMIT})
         conn.execute("UPDATE followups SET status='SENT', subject=?, body=?, gmail_message_ref=?, sent_at=?, sent_day=?, run_id=?, violations=? WHERE followup_id=?",
                      (p.get("subject"), p.get("body"), ref, db.iso(sent_dt), day, run_id or "", db.jdump(violations), fu["followup_id"]))
         if violations:

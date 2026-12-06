@@ -127,7 +127,7 @@ def build_sheets(conn):
     data = {}
     data["Opportunities"] = [[r["job_id"], r["employer"], r["title"], r["country"], r["region"], r["location"], r["job_url"], r["original_employer_url"],
                               r["application_url"], r["source_platform"] or r["source_id"], r["salary"], r["currency"], r["gross_monthly_usd"],
-                              r["salary_qualification"], r["work_mode"], r["nigeria_eligibility"], r["visa_sponsorship"], r["technical_fit"],
+                              r["salary_qualification"], r["work_mode"], r["home_eligibility"], r["visa_sponsorship"], r["technical_fit"],
                               r["cv_selected"], r["duplicate_status"], r["application_status"], r["outreach_status"], r["last_verified"], r["notes"]]
                              for r in _q(conn, "SELECT * FROM opportunities ORDER BY created_at, job_id")]
     data["Applications"] = [[r["job_id"], r["employer"], r["title"], r["application_url"], r["submitted_at"] or r["created_at"], r["cv_filename"],

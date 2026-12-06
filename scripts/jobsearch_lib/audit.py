@@ -2,6 +2,16 @@
 from . import db, ops
 
 
+def stuck_applying(conn):
+    """Opportunities in APPLYING with no live per-job lock (a live lock means an agent is still working on it)."""
+    out = []
+    for r in conn.execute("SELECT job_id, updated_at FROM opportunities WHERE status='APPLYING'").fetchall():
+        keys = ops.job_lock_keys(r["job_id"])
+        if not conn.execute("SELECT 1 FROM locks WHERE key IN (%s) AND expires_at>?" % ",".join("?" * len(keys)), keys + [db.now_iso()]).fetchone():
+            out.append({"job_id": r["job_id"], "updated_at": r["updated_at"]})
+    return out
+
+
 def run_audit(conn):
     issues = []
 
@@ -27,7 +37,7 @@ def run_audit(conn):
         days[r["sent_day"]] = days.get(r["sent_day"], 0) + r["n"]
     for d, n in sorted(days.items()):
         if d and n > ops.QUOTA_LIMIT:
-            add("QUOTA_EXCEEDED", "error", "%d emails sent on %s (limit %d)" % (n, d, ops.QUOTA_LIMIT), date_lagos=d)
+            add("QUOTA_EXCEEDED", "error", "%d emails sent on %s (limit %d)" % (n, d, ops.QUOTA_LIMIT), date_local=d, date_lagos=d)
     seen_violation = set()
     for table, idcol in (("outreach", "outreach_id"), ("followups", "followup_id")):
         for r in conn.execute("SELECT %s rid, violations FROM %s WHERE COALESCE(violations,'') NOT IN ('','[]')" % (idcol, table)):
@@ -47,10 +57,8 @@ def run_audit(conn):
                     expires_at=r["expires_at"], reclaimable=True)
             else:
                 add("ORPHAN_LOCK", "error", "expired lock still present", key=r["key"], owner=r["owner"], expires_at=r["expires_at"])
-    for r in conn.execute("SELECT job_id, updated_at FROM opportunities WHERE status='APPLYING'"):
-        keys = ops.job_lock_keys(r["job_id"])
-        if not conn.execute("SELECT 1 FROM locks WHERE key IN (%s) AND expires_at>?" % ",".join("?" * len(keys)), keys + [db.now_iso()]).fetchone():
-            add("STUCK_APPLYING", "error", "opportunity in APPLYING with no live lock", job_id=r["job_id"], updated_at=r["updated_at"])
+    for r in stuck_applying(conn):
+        add("STUCK_APPLYING", "error", "opportunity in APPLYING with no live lock", job_id=r["job_id"], updated_at=r["updated_at"])
     for r in conn.execute("SELECT job_id FROM opportunities WHERE status='NEEDS_INPUT' AND NOT EXISTS "
                           "(SELECT 1 FROM input_requests q WHERE q.job_id=opportunities.job_id AND q.status='OPEN')"):
         add("NEEDS_INPUT_WITHOUT_REQUEST", "warning", "opportunity is NEEDS_INPUT but has no OPEN input request (run input park, or set a different status)", job_id=r["job_id"])

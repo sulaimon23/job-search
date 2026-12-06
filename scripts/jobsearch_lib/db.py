@@ -25,7 +25,7 @@ def set_local_tz(name):
     LOCAL_TZ = tz
     return tz
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS opportunities(
   job_id TEXT PRIMARY KEY, canonical_url TEXT, employer TEXT, employer_norm TEXT, title TEXT, title_norm TEXT, ats_req_id TEXT,
   country TEXT, region TEXT, location TEXT, job_url TEXT, original_employer_url TEXT, application_url TEXT, source_id TEXT,
   source_platform TEXT, salary TEXT, currency TEXT, gross_monthly_usd REAL, salary_qualification TEXT, work_mode TEXT,
-  nigeria_eligibility TEXT, visa_sponsorship TEXT, technical_fit TEXT, cv_selected TEXT, duplicate_status TEXT NOT NULL DEFAULT 'UNIQUE',
+  nigeria_eligibility TEXT, home_eligibility TEXT, visa_sponsorship TEXT, technical_fit TEXT, cv_selected TEXT, duplicate_status TEXT NOT NULL DEFAULT 'UNIQUE',
   status TEXT NOT NULL DEFAULT 'NEW', application_status TEXT NOT NULL DEFAULT '', outreach_status TEXT NOT NULL DEFAULT '',
   last_verified TEXT, notes TEXT, created_run_id TEXT, qualified_run_id TEXT, qualified_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   description TEXT, posted_at TEXT, source_url TEXT, source_post_url TEXT, post_author_name TEXT, post_author_title TEXT, post_author_linkedin TEXT,
@@ -107,6 +107,12 @@ CREATE TABLE IF NOT EXISTS form_snapshots(
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL DEFAULT '', type TEXT NOT NULL, ref TEXT NOT NULL, detail TEXT, at TEXT NOT NULL,
   UNIQUE(run_id, type, ref));
+CREATE TABLE IF NOT EXISTS dispatches(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, dispatched_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_dispatches_run ON dispatches(run_id, kind, ref);
+CREATE TABLE IF NOT EXISTS run_source_stats(
+  run_id TEXT NOT NULL, source_id TEXT NOT NULL, consecutive_without_qualified INTEGER NOT NULL DEFAULT 0, parked INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT, no_progress INTEGER NOT NULL DEFAULT 0, park_reason TEXT, PRIMARY KEY(run_id, source_id));
 """
 
 # Columns added after schema v1. An existing DB gets them through ALTER TABLE ADD COLUMN (idempotent, no data loss).
@@ -120,6 +126,8 @@ MIGRATION_COLUMNS = [
     ("followups", "violations", "TEXT NOT NULL DEFAULT '[]'"),
     ("skipped_items", "transient", "INTEGER NOT NULL DEFAULT 0"),
     ("applications", "answers_json", "TEXT NOT NULL DEFAULT '[]'"),  # v4
+    ("opportunities", "home_eligibility", "TEXT"),  # v5 (copied from the legacy nigeria_eligibility column, which is kept)
+    ("run_source_stats", "no_progress", "INTEGER NOT NULL DEFAULT 0"), ("run_source_stats", "park_reason", "TEXT"),  # v5 (added during v5 development)
 ]
 
 
@@ -155,6 +163,8 @@ def connect(path):
         if old:  # upgrading an existing DB: back-fill derived identity keys for rows written by the old version
             from . import ops
             ops.backfill_keys(conn)
+        if old < 5:  # v5: neutral column name; the legacy column is kept, never dropped
+            conn.execute("UPDATE opportunities SET home_eligibility=nigeria_eligibility WHERE home_eligibility IS NULL AND nigeria_eligibility IS NOT NULL")
         conn.execute("INSERT INTO meta(key,value) VALUES('schema_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(SCHEMA_VERSION),))
     return conn
 
@@ -217,8 +227,6 @@ def local_day(dt):
     """Calendar day (YYYY-MM-DD) in the candidate's local timezone."""
     return parse_dt(dt).astimezone(LOCAL_TZ).date().isoformat()
 
-
-lagos_day = local_day  # legacy name (schema columns such as date_lagos keep it)
 
 
 def jdump(obj):

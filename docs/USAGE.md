@@ -21,7 +21,7 @@ Detailed reference for job-search. For the short version, see the [README](../RE
 
 job-search is a Claude Code project that runs a rule-bound job search for you. It discovers vacancies, qualifies them against strict skip rules, submits eligible applications, finds hiring signals, sends verified outreach emails with the right CV, and follows up. State is kept in a local SQLite database through a Python CLI, so every run is resumable. Everything is driven by your own profile and CVs; nothing about a specific person is built in.
 
-Each run works through internal agents (job-pipeline, hiring-signal-discovery, outreach, database-auditor) dispatched one browser agent at a time. Jobs are handled one at a time: existing backlog first, then each new listing is qualified and, if eligible, applied to before the next one is opened. The orchestrator verifies the database after every dispatch.
+Each run works through internal agents (job-pipeline, hiring-signal-discovery, outreach, database-auditor) dispatched one browser agent at a time. Jobs are handled one at a time: existing backlog first, then each new listing is qualified and, if eligible, applied to before the next one is opened. The orchestrator asks the CLI for the next unit (`run next`: up to 3 backlog jobs, one source or one country), dispatches one agent for it, and `run verify` checks the agent's summary against the database and saves the checkpoint. A pipeline agent stops after 3 submissions, 15 listings or when its source is exhausted. Shared orchestrator rules live in `references/orchestrator.md`; per-job sequencing is done by the compound commands `job qualify`, `job start-apply` and `job finish` (see [CLI.md](CLI.md)).
 
 ## Safety
 

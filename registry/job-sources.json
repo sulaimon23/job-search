@@ -93,66 +93,6 @@
    "notes": "Often login-walled for applying: read public listings, skip apply if login/account required."
   },
   {
-   "id": "himalayas",
-   "name": "Himalayas",
-   "kind": "job_board",
-   "region": "global",
-   "country": null,
-   "urls": [
-    "https://himalayas.app/jobs/engineering"
-   ],
-   "search_terms": [
-    "frontend",
-    "react",
-    "angular",
-    "typescript",
-    "full stack",
-    "software engineer",
-    "ai engineer",
-    "devops",
-    "cloud"
-   ],
-   "actions": [
-    "open_site",
-    "search_by_title",
-    "filter_by_date",
-    "paginate_all_pages",
-    "open_listing",
-    "follow_apply_link"
-   ],
-   "notes": "Use location filters (worldwide / Africa)."
-  },
-  {
-   "id": "remotive",
-   "name": "Remotive",
-   "kind": "job_board",
-   "region": "global",
-   "country": null,
-   "urls": [
-    "https://remotive.com/remote-jobs/software-development"
-   ],
-   "search_terms": [
-    "frontend",
-    "react",
-    "angular",
-    "typescript",
-    "full stack",
-    "software engineer",
-    "ai engineer",
-    "devops",
-    "cloud"
-   ],
-   "actions": [
-    "open_site",
-    "search_by_title",
-    "filter_by_date",
-    "paginate_all_pages",
-    "open_listing",
-    "follow_apply_link"
-   ],
-   "notes": ""
-  },
-  {
    "id": "levelsfyi",
    "name": "Levels.fyi Jobs",
    "kind": "job_board",
@@ -265,66 +205,6 @@
     "follow_apply_link"
    ],
    "notes": ""
-  },
-  {
-   "id": "builtin",
-   "name": "Built In",
-   "kind": "job_board",
-   "region": "global",
-   "country": null,
-   "urls": [
-    "https://builtin.com/jobs"
-   ],
-   "search_terms": [
-    "frontend",
-    "react",
-    "angular",
-    "typescript",
-    "full stack",
-    "software engineer",
-    "ai engineer",
-    "devops",
-    "cloud"
-   ],
-   "actions": [
-    "open_site",
-    "search_by_title",
-    "filter_by_date",
-    "paginate_all_pages",
-    "open_listing",
-    "follow_apply_link"
-   ],
-   "notes": "Regions: global + americas (also listed under D). Single entry."
-  },
-  {
-   "id": "dice",
-   "name": "Dice",
-   "kind": "job_board",
-   "region": "global",
-   "country": null,
-   "urls": [
-    "https://www.dice.com/"
-   ],
-   "search_terms": [
-    "frontend",
-    "react",
-    "angular",
-    "typescript",
-    "full stack",
-    "software engineer",
-    "ai engineer",
-    "devops",
-    "cloud"
-   ],
-   "actions": [
-    "open_site",
-    "search_by_title",
-    "filter_by_date",
-    "paginate_all_pages",
-    "open_listing",
-    "follow_apply_link"
-   ],
-   "notes": "Regions: global + americas (also listed under D). Single entry. Mostly US-based; require explicit remote/sponsorship eligibility."
   },
   {
    "id": "remotefrontendjobs",

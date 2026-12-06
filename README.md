@@ -37,6 +37,10 @@ No install or plugin needed: Claude Code picks up the skills in `.claude/` when 
 - Review the generated `job-search-config/` first, and start with `/job-search-board`.
 - Your CVs and config are git-ignored and never leave your machine except in the applications and emails you send.
 
+## How it works
+
+Each run asks the CLI for one unit of work at a time (backlog jobs first, then a job source, then a country), dispatches one browser agent for it and checks the result against the local database. Every listing is qualified and, if eligible, applied to before the next one is opened. Unknown mandatory form fields park the job until you answer them with `/job-search-answers`; nothing is ever guessed.
+
 ## More
 
 Details: [docs/USAGE.md](docs/USAGE.md). CLI: [docs/CLI.md](docs/CLI.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). MIT license.

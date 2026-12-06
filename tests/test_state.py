@@ -463,18 +463,18 @@ class ReviewStateFixTests(BaseCase):
         reg["sources"] = [s for s in reg["sources"] if s["id"] not in ("acme-careers", "workafro", "ng-board")]
         with open(path, "w") as fh:
             json.dump(reg, fh)
-        self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress")  # started: kept as is
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress")  # started: retired too (row and history kept)
         self.run_cli("coverage", "record", "--country", "NG", "--source-id", "workafro", "--query", "q", "--results", "1")  # has history
         pre = self.run_cli("preflight", "--mode", "job-board")  # the normal path of an existing workspace re-seeds
-        self.assertEqual(pre["registry"]["counts"]["sources_removed"], 1)
+        self.assertEqual(pre["registry"]["counts"]["sources_removed"], 1)  # deleted rows; retired ones are marked, not counted here
         st = {r["id"]: r["status"] for r in self.env.sql("SELECT id, status FROM sources")}
         self.assertNotIn("acme-careers", st)  # never started, no history: deleted
         self.assertEqual(st["workafro"], "skipped")  # referenced elsewhere: retired, row kept
-        self.assertEqual(st["ng-board"], "in_progress")
+        self.assertEqual(st["ng-board"], "skipped")  # removed while in progress: no longer served
         ids = [self.run_cli("source", "next", "--kind", "employer")["found"]]
         self.assertEqual(ids, [False])
-        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")  # lower seq, pending: served first otherwise
-        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["source"]["id"], "ng-board")
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")
+        self.assertFalse(self.run_cli("source", "next", "--kind", "job_board")["found"])
 
     def test_people_search_has_its_own_kind(self):
         self.assertEqual(self.run_cli("source", "get", "--id", "li-people")["source"]["kind"], "outreach_people")
@@ -525,17 +525,21 @@ class RegistryPruneSafetyTests(BaseCase):
     def test_source_retired_by_pruning_is_revived_when_it_returns(self):
         self.run_cli("coverage", "record", "--country", "NG", "--source-id", "workafro", "--query", "q", "--results", "3")
         self.run_cli("source", "update", "--id", "globalboard", "--status", "done")
+        self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress", "--last-page", "3")
         js = self.read("job-sources.json")
-        self.write("job-sources.json", dict(js, sources=[s for s in js["sources"] if s["id"] not in ("workafro", "globalboard")]))
+        self.write("job-sources.json", dict(js, sources=[s for s in js["sources"] if s["id"] not in ("workafro", "globalboard", "ng-board")]))
         self.run_cli("preflight", "--mode", "job-board", expect=None)
         st = self.statuses()
         self.assertEqual(st["workafro"], ("skipped", "removed from registry"))
+        self.assertEqual(st["ng-board"], ("skipped", "removed from registry"))  # in_progress is no longer served once removed
         self.assertEqual(st["globalboard"][0], "done")
         self.run_cli("source", "update", "--id", "ats-one", "--status", "skipped", "--note", "site gone")
         self.write("job-sources.json", js)
         self.run_cli("preflight", "--mode", "job-board", expect=None)
         st = self.statuses()
         self.assertEqual(st["workafro"], ("pending", None))
+        self.assertEqual(st["ng-board"], ("pending", None))
+        self.assertEqual(self.env.sql("SELECT last_page FROM sources WHERE id='ng-board'")[0][0], 3)  # progress kept
         self.assertEqual(st["globalboard"][0], "done")  # never reset
         self.assertEqual(st["ats-one"], ("skipped", "site gone"))  # skipped for another reason: untouched
         self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["source"]["id"], "workafro")

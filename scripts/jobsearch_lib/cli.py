@@ -8,7 +8,8 @@ import traceback
 from . import audit as auditmod
 from . import configcheck
 from . import cv as cvmod
-from . import db, fx as fxmod, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
+from . import maintenance
+from . import db, fx as fxmod, jobflow, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
 from .paths import UsageError
 
@@ -159,7 +160,29 @@ def h_route(ctx, a, j):
 
 
 def h_run_finish(ctx, a, j):
-    return ops.finish_run(ctx.conn, a.run_id, a.status), 0
+    out = ops.finish_run(ctx.conn, a.run_id, a.status)
+    out["released_sources"] = jobflow.release_run_sources(ctx.conn, a.run_id)
+    return out, 0
+
+
+def h_run_next(ctx, a, j):
+    return jobflow.next_unit(ctx, a.mode, a.run_id), 0
+
+
+def h_run_verify(ctx, a, j):
+    return jobflow.verify(ctx, a.mode, a.run_id, j), 0
+
+
+def h_job_qualify(ctx, a, j):
+    return jobflow.qualify(ctx, _mode(a, j), j), 0
+
+
+def h_job_start_apply(ctx, a, j):
+    return jobflow.start_apply(ctx, _mode(a, j), j), 0
+
+
+def h_job_finish(ctx, a, j):
+    return jobflow.finish(ctx, _mode(a, j), j), 0
 
 
 def _locality(ctx):
@@ -228,11 +251,13 @@ def h_opp_set(ctx, a, j):
     fields = {}
     if a.json is not None or a.json_file:
         fields.update(_read_json(a, sys.stdin))
-    for name in ("status", "application_status", "outreach_status", "cv", "notes", "nigeria_eligibility", "technical_fit", "last_verified",
+    for name in ("status", "application_status", "outreach_status", "cv", "notes", "home_eligibility", "technical_fit", "last_verified",
                  "duplicate_status", "salary_qualification", "gross_monthly_usd", "geo_facts", "comp_facts", "visa_sponsorship", "work_mode"):
         v = getattr(a, name, None)
         if v is not None:
             fields["cv_selected" if name == "cv" else name] = v
+    if getattr(a, "home_eligibility_legacy", None) is not None and "home_eligibility" not in fields:
+        fields["home_eligibility"] = a.home_eligibility_legacy
     fields.pop("run_id", None)
     return ops.opp_set(ctx.conn, a.job_id, fields, a.run_id, force=a.force), 0
 
@@ -362,6 +387,20 @@ def h_input_dismiss(ctx, a, j):
     return ops.input_dismiss(ctx.conn, a.key, a.reason, a.run_id), 0
 
 
+def h_maint_prune(ctx, a, j):
+    try:
+        return maintenance.prune(ctx.conn, ctx.workspace, a.dry_run, a.min_listings, a.stale_hours, a.now), 0
+    except ValueError as exc:
+        raise UsageError(str(exc))
+
+
+def h_maint_unretire(ctx, a, j):
+    try:
+        return maintenance.unretire(ctx.conn, a.id), 0
+    except ValueError as exc:
+        raise UsageError(str(exc))
+
+
 def h_audit(ctx, a, j):
     return auditmod.run_audit(ctx.conn), 0
 
@@ -409,6 +448,12 @@ def _build():
     cmd("config", "validate", h_config_validate, parent_group=s)
     s = grp("run")
     cmd("run", "finish", h_run_finish, [("--run-id", dict(required=True)), ("--status", dict(default="completed", choices=["completed", "partial"]))], parent_group=s)
+    cmd("run", "next", h_run_next, mode_req + [("--run-id", dict(required=True))], parent_group=s)
+    cmd("run", "verify", h_run_verify, mode_req + [("--run-id", dict(required=True))], json_in=True, parent_group=s)
+    s = grp("job")
+    cmd("job", "qualify", h_job_qualify, mode_req, json_in=True, parent_group=s)
+    cmd("job", "start-apply", h_job_start_apply, mode_req, json_in=True, parent_group=s)
+    cmd("job", "finish", h_job_finish, mode_req, json_in=True, parent_group=s)
     s = grp("source")
     cmd("source", "next", h_source_next, [("--kind", dict(required=True, choices=KINDS)), ("--include-blocked", dict(action="store_true")),
                                           ("--claim", dict(action="store_true")), ("--owner", dict(default=None)), ("--ttl", dict(type=int, default=None))],
@@ -432,7 +477,7 @@ def _build():
     cmd("opp", "outreach-candidates", h_opp_cands, [("--limit", dict(type=int, default=50))], parent_group=s)
     cmd("opp", "set", h_opp_set, [("--job-id", dict(required=True)), ("--status", dict(default=None)), ("--application-status", dict(default=None)),
                                   ("--outreach-status", dict(default=None)), ("--cv", dict(default=None)), ("--notes", dict(default=None)),
-                                  ("--nigeria-eligibility", dict(default=None)), ("--technical-fit", dict(default=None)), ("--last-verified", dict(default=None)),
+                                  ("--home-eligibility", dict(default=None)), ("--nigeria-eligibility", dict(default=None, dest="home_eligibility_legacy", help=argparse.SUPPRESS)), ("--technical-fit", dict(default=None)), ("--last-verified", dict(default=None)),
                                   ("--duplicate-status", dict(default=None)), ("--salary-qualification", dict(default=None)),
                                   ("--gross-monthly-usd", dict(default=None)), ("--geo-facts", dict(default=None)), ("--comp-facts", dict(default=None)),
                                   ("--visa-sponsorship", dict(default=None)), ("--work-mode", dict(default=None)), ("--run-id", dict(default=None)),
@@ -484,6 +529,10 @@ def _build():
     cmd("export", "xlsx", h_export, [("--out", dict(default=None))], parent_group=s)
     cmd("report", None, h_report, mode_req + [("--run-id", dict(required=True))])
     cmd("audit", None, h_audit)
+    s = grp("maintenance")
+    cmd("maintenance", "prune", h_maint_prune, [("--dry-run", dict(action="store_true")), ("--min-listings", dict(type=int, default=30)),
+                                                ("--stale-hours", dict(type=int, default=24)), ("--now", dict(default=None))], parent_group=s)
+    cmd("maintenance", "unretire", h_maint_unretire, [("--id", dict(required=True))], parent_group=s)
     return top, table
 
 

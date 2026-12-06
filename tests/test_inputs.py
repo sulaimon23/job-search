@@ -39,8 +39,8 @@ class InputBase(BaseCase):
 
 
 class SchemaTests(BaseCase):
-    def test_fresh_is_v4(self):
-        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "4")
+    def test_fresh_is_v5(self):
+        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "5")
         tables = {r["name"] for r in self.env.sql("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"input_requests", "form_snapshots"} <= tables)
         self.assertIn("answers_json", {r["name"] for r in self.env.sql("PRAGMA table_info(applications)")})
@@ -61,7 +61,7 @@ class SchemaTests(BaseCase):
         conn.commit()
         conn.close()
         self.assertTrue(env.run("init")["ok"])
-        self.assertEqual(env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "4")
+        self.assertEqual(env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "5")
         row = env.sql("SELECT result, answers_json FROM applications")[0]
         self.assertEqual((row["result"], row["answers_json"]), ("SUBMITTED", "[]"))
         self.assertEqual(env.run("opp", "get", "--job-id", "J-old")["opportunity"]["status"], "APPLIED")
