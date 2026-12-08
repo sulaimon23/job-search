@@ -76,3 +76,19 @@ class DraftedTests(BaseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DraftSentLaterTests(BaseCase):
+    def test_sent_after_draft_upgrades_the_draft_row(self):
+        draft(self.env, 1)
+        r = self.env.run("outreach", "record", json={"job_id": "J-1", "employer": "Emp 1", "email": "p1@e1.example", "subject": "Subj 1",
+                                                    "body": self.env.body("Emp 1"), "cv_filename": "Jane_Doe_Resume.pdf",
+                                                    "gmail_confirmation": "Gmail Sent: Subj 1 to p1@e1.example, Dec 4",
+                                                    "sent_at": "2026-03-11T10:00:00Z", "status": "SENT"})
+        self.assertEqual((r["recorded"], r["status"], r.get("upgraded_from_draft")), (True, "SENT", True))
+        self.assertEqual(r["violations"], [])  # the draft row is this send, not a duplicate of it
+        self.assertIsNotNone(r["followup_due_at"])
+        rows = self.env.sql("SELECT status, sent_at FROM outreach")
+        self.assertEqual([(x["status"], x["sent_at"]) for x in rows], [("SENT", "2026-03-11T10:00:00Z")])
+        self.assertEqual(self.env.sql("SELECT outreach_status s FROM opportunities WHERE job_id='J-1'"), [] )  # no opp row in this fixture
+        self.assertEqual(self.run_cli("email", "quota", "--now", "2026-03-11T12:00:00Z")["sent_today"], 1)

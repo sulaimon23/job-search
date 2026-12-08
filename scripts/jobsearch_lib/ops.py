@@ -1241,12 +1241,14 @@ def email_quota(conn, now=None):
     return {"sent_today": n, "limit": QUOTA_LIMIT, "remaining": max(0, QUOTA_LIMIT - n), "date_local": day, "date_lagos": day}
 
 
-def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason):
+def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason, exclude_id=None):
     v = []
     if not email:
         v.append({"code": "MISSING_RECIPIENT", "detail": "SENT recorded without a recipient email"})
     d = dedupe_outreach(conn, {"job_id": jid, "employer": employer, "email": email, "linkedin_url": li, "run_id": p.get("run_id")},
                         now=sent_at, override_reason=override_reason)
+    if exclude_id is not None:  # the row being upgraded in place is this very send, not a duplicate of it
+        d["matches"] = [m for m in d["matches"] if m.get("outreach_id") != exclude_id]
     if d["dnc"]:
         v.append({"code": "DNC_CONTACTED", "matches": [m for m in d["matches"] if m.get("reason") == "do_not_contact"]})
     dups = [m for m in d["matches"] if m.get("reason") != "do_not_contact"]
@@ -1288,6 +1290,14 @@ def outreach_record(conn, p, profile=None):
                 upgrade_id = ex["outreach_id"]  # FAILED/SKIPPED row re-recorded as SENT: upgrade in place
         if status == "SENT" and not (ref or conf):
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
+        upgraded_from_draft = False
+        if status == "SENT" and upgrade_id is None and email:
+            # the draft was sent (by the user from Gmail Drafts, or by the agent): the DRAFTED row becomes the SENT row
+            who, who_args = ("job_id=?", [jid]) if jid else ("employer_norm=?", [norm_employer(employer)])
+            ex = conn.execute("SELECT outreach_id FROM outreach WHERE status='DRAFTED' AND email=? AND %s ORDER BY outreach_id DESC LIMIT 1" % who,
+                              [email] + who_args).fetchone()
+            if ex:
+                upgrade_id, upgraded_from_draft = ex["outreach_id"], True
         if status == "DRAFTED" and not conf:
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "DRAFTED requires gmail_confirmation (draft subject+timestamp or permalink)"}
         template_miss = None
@@ -1321,7 +1331,7 @@ def outreach_record(conn, p, profile=None):
                 return {"recorded": True, "idempotent": True, "outreach_id": ex["outreach_id"], "status": ex["status"]}
         violations = []
         if status == "SENT":
-            violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason)
+            violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason, exclude_id=upgrade_id)
             if template_miss:
                 violations.append({"code": "TEMPLATE_DEVIATION", "detail": "body differs from the fixed outreach template",
                                    "expected_body": template_miss["body"]})
@@ -1345,7 +1355,7 @@ def outreach_record(conn, p, profile=None):
             oid = cur.lastrowid
         out = {"recorded": True, "outreach_id": oid, "status": status, "job_id": jid or None}
         if upgrade_id is not None:
-            out["upgraded_from_failed"] = True
+            out["upgraded_from_draft" if upgraded_from_draft else "upgraded_from_failed"] = True
         if status == "SENT":
             if any(v["code"] == "DUPLICATE_OUTREACH" for v in violations):
                 out["followup_due_at"] = None  # a duplicate send never gets its own follow-up (the original's follow-up covers it)
