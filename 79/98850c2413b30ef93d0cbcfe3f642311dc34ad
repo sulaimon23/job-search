@@ -1,0 +1,12 @@
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.2",
+  "base_commit_sha": "7998850c2413b30ef93d0cbcfe3f642311dc34ad",
+  "prompts": {},
+  "humans": {
+    "h_fa9147f3aba15a": {
+      "author": "sulaimon <tsulaimon96@gmail.com>"
+    }
+  }
+}
