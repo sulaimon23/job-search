@@ -71,6 +71,9 @@ def norm_employer(name):
     if not name:
         return ""
     s = _strip_accents(str(name)).lower().replace("&", " and ")
+    # Drop parenthetical qualifiers a scraper or recruiter appends to the same employer, e.g.
+    # "Pavago (client)", "Acme (confidential)" — never a different company.
+    s = re.sub(r"\([^)]*\)", " ", s)
     s = re.sub(r"[^a-z0-9]+", " ", s)
     toks = [t for t in s.split() if t]
     while toks and toks[0] == "the":
@@ -203,6 +206,13 @@ def ats_keys(url):
         m = re.search(r"/j/([A-Za-z0-9]{6,})(?:/apply)?/?$", path)
         if m:
             add("workable:" + m.group(1).lower())
+        # jobs.workable.com/view/<token>/<slug>: a separate board-listing URL format Workable issues
+        # for the same vacancy, with its own token unrelated to the apply:// /j/<code> above (so this
+        # cannot be merged into the "workable:" key by regex alone, only self-deduped across repeats
+        # of this same view link).
+        m = re.search(r"/view/([A-Za-z0-9]{10,})(?:/|$)", path)
+        if m:
+            add("workable_view:" + m.group(1).lower())
     if host == "linkedin.com" or host.endswith(".linkedin.com"):
         if re.fullmatch(r"\d{5,}", q.get("currentjobid", "")):
             add("li:" + q["currentjobid"])
