@@ -108,3 +108,39 @@ class PruneTests(BaseCase):
 
     def test_bad_threshold_is_usage_error(self):
         self.run_cli("maintenance", "prune", "--min-listings", "0", expect=2)
+
+
+class StubPruneTests(BaseCase):
+    def stub(self, url, status="SKIPPED", **kw):
+        jid = "J-stub%02d" % (len(self.env.sql("SELECT 1 FROM opportunities")) + 1)
+        self.env.sql("INSERT INTO opportunities(job_id,canonical_url,job_url,employer,title,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                     (jid, url, url, kw.get("employer", ""), kw.get("title", ""), status, OLD, OLD))
+        self.env.sql("INSERT INTO opp_keys(key,job_id) VALUES(?,?)", ("url:" + url, jid))
+        self.env.sql("INSERT INTO skipped_items(skip_key,url,code,phase,job_id,created_at) VALUES(?,?,?,?,?,?)",
+                     ("k" + jid, url, "SKIPPED_GEO_RESTRICTED", "discovery", jid, OLD))
+        return jid
+
+    def prune(self, *extra):
+        return self.run_cli("maintenance", "prune", "--now", NOW, *extra)
+
+    def test_stub_deletion_dry_run_then_real(self):
+        listing = self.stub("builtin.com/jobs")
+        empty = self.stub("")
+        vacancy = self.stub("https://e.example/jobs/12345")
+        named = self.stub("dice.com", employer="Acme", title="Dev")
+        applied = self.stub("remoteyeah.com/remote-full-stack-engineer-jobs")
+        self.env.sql("INSERT INTO applications(job_id,result,created_at) VALUES(?,?,?)", (applied, "SUBMITTED", OLD))
+        new = self.stub("dice.com/jobs", status="NEW")
+        r = self.prune("--dry-run")
+        self.assertEqual(r["stub_opportunities_deleted"], sorted([listing, empty]))
+        self.assertIsNone(r["backup"])
+        self.assertEqual(len(self.env.sql("SELECT 1 FROM opportunities")), 6)
+        r = self.prune()
+        self.assertEqual(r["stub_opportunities_deleted"], sorted([listing, empty]))
+        self.assertTrue(os.path.exists(r["backup"]))
+        left = {x["job_id"] for x in self.env.sql("SELECT job_id FROM opportunities")}
+        self.assertEqual(left, {vacancy, named, applied, new})
+        self.assertEqual(self.env.sql("SELECT 1 FROM opp_keys WHERE job_id IN (?,?)", (listing, empty)), [])
+        self.assertEqual(self.env.sql("SELECT 1 FROM skipped_items WHERE job_id IN (?,?)", (listing, empty)), [])
+        self.assertEqual(len(self.env.sql("SELECT 1 FROM skipped_items WHERE job_id IS NULL")), 2)
+        self.assertEqual(self.prune()["stub_opportunities_deleted"], [])

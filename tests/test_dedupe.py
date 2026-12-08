@@ -160,7 +160,7 @@ class ApplicationDedupeTests(BaseCase):
 
 class OutreachDedupeTests(BaseCase):
     def send(self, n, **kw):
-        d = {"job_id": "J-%d" % n, "employer": "Employer %d" % n, "email": "p%d@emp%d.example" % (n, n), "subject": "Hello", "body": "Body",
+        d = {"job_id": "J-%d" % n, "employer": "Employer %d" % n, "email": "p%d@emp%d.example" % (n, n), "subject": "Hello", "body": self.env.body("Employer %d" % n),
              "cv_filename": "Jane_Doe_Resume.pdf", "gmail_message_ref": "gmail-%d" % n, "sent_at": T0, "status": "SENT"}
         d.update(kw)
         return self.run_cli("outreach", "record", json=d)
@@ -176,7 +176,7 @@ class OutreachDedupeTests(BaseCase):
         d = self.run_cli("dedupe", "outreach", json={"job_id": "J-2", "employer": "Different Co", "email": "P1@emp1.example"})
         self.assertEqual(d["code"], "SKIPPED_DUPLICATE_OUTREACH")
         self.assertEqual(d["matches"][0]["type"], "email_already_emailed")
-        r = self.send(2, email="P1@emp1.example", employer="Different Co", gmail_message_ref="g-x")
+        r = self.send(2, email="P1@emp1.example", employer="Different Co", body=self.env.body("Different Co"), gmail_message_ref="g-x")
         self.assertTrue(r["recorded"])  # it was really sent: recorded with a violation
         self.assertEqual(r["violations"], ["DUPLICATE_OUTREACH"])
         self.assertEqual(r["violation_details"][0]["matches"][0]["type"], "email_already_emailed")
@@ -260,7 +260,7 @@ class ReviewDedupeFixTests(BaseCase):
         self.assertNotEqual(a["job_id"], b["job_id"])
 
     def test_confirmation_only_outreach_is_idempotent(self):
-        d = {"job_id": "J-1", "employer": "Emp", "email": "p@emp.example", "subject": "s", "body": "b", "gmail_confirmation": "Sent banner",
+        d = {"job_id": "J-1", "employer": "Emp", "email": "p@emp.example", "subject": "s", "body": self.env.body("Emp"), "gmail_confirmation": "Sent banner",
              "sent_at": T0, "status": "SENT"}
         first = self.run_cli("outreach", "record", json=d)
         again = self.run_cli("outreach", "record", json=d)
@@ -363,6 +363,90 @@ class ApplyUrlNamespaceTests(BaseCase):
         probe = {"job_url": "https://www.linkedin.com/jobs/view/8800002", "employer": "Acme", "title": "Platform Engineer"}
         self.assertTrue(self.run_cli("dedupe", "application", json=probe)["duplicate"])
         self.assertFalse(self.run_cli("dedupe", "application", json=dict(probe, country="NG"))["duplicate"])
+
+
+class JobCheckTests(BaseCase):
+    def check(self, urls, **kw):
+        return self.run_cli("job", "check", json=dict(kw, urls=urls))
+
+    def skip(self, url, run="R1", code="SKIPPED_GEO_RESTRICTED", phase="discovery", **kw):
+        return self.run_cli("skip", "record", json=dict({"url": url, "code": code, "reason": "r", "phase": phase, "run_id": run}, **kw))
+
+    def counts(self):
+        return [len(self.env.sql("SELECT 1 FROM %s" % t)) for t in ("opportunities", "opp_keys", "skipped_items", "events", "locks")]
+
+    def test_failed_or_skipped_application_row_still_proceeds(self):
+        for res in ("FAILED", "SKIPPED"):
+            jid = self.run_cli("opp", "upsert", json=opp(status="QUALIFIED", title="Role " + res, job_url="https://careers.acme.com/jobs/" + res))["job_id"]
+            self.env.sql("INSERT INTO applications(job_id,result,created_at) VALUES('%s','%s','2026-01-01T00:00:00Z')" % (jid, res))
+            r = self.check(["https://careers.acme.com/jobs/" + res])
+            self.assertEqual((r["known"], r["status"], r["action"]), (True, "QUALIFIED", "proceed"), r)
+            self.assertIn("retry", r["reason"])
+
+    def test_unknown_url_proceeds_and_writes_nothing(self):
+        before = self.counts()
+        r = self.check("https://nowhere.example/jobs/90210")
+        self.assertEqual((r["known"], r["action"], r["job_id"], r["last_skip"]), (False, "proceed", None, None))
+        self.assertEqual(self.check([], employer="A", title="B")["action"], "proceed")
+        self.assertEqual(self.counts(), before)
+
+    def test_stored_skipped_job_by_url_and_by_employer_title(self):
+        jid = self.run_cli("opp", "upsert", json=opp(status="SKIPPED"))["job_id"]
+        self.skip("https://careers.acme.com/jobs/42", job_id=jid, employer="Acme Inc.", title="Senior Frontend Engineer", phase="qualification")
+        before = self.counts()
+        r = self.check(["https://www.careers.acme.com/jobs/42/?utm_source=x&gclid=1"])
+        self.assertEqual((r["known"], r["action"], r["job_id"], r["status"]), (True, "skip", jid, "SKIPPED"))
+        self.assertEqual(r["last_skip"]["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(r["last_skip"]["phase"], "qualification")
+        self.assertFalse(r["last_skip"]["transient"])
+        self.assertTrue(r["matched_on"])
+        r = self.check(["https://board.example/card/777"], employer="acme", title="Senior Frontend Engineer")
+        self.assertEqual((r["action"], r["job_id"]), ("skip", jid))
+        self.assertIn("et:", r["matched_on"][0])
+        self.assertEqual(self.counts(), before)
+
+    def test_new_job_proceeds_with_job_id(self):
+        jid = self.run_cli("opp", "upsert", json=opp(status="NEW"))["job_id"]
+        r = self.check(["https://careers.acme.com/jobs/42"])
+        self.assertEqual((r["known"], r["action"], r["job_id"], r["status"]), (True, "proceed", jid, "NEW"))
+        self.run_cli("opp", "set", "--job-id", jid, "--status", "QUALIFIED")
+        self.assertEqual(self.check(["https://careers.acme.com/jobs/42"])["action"], "proceed")
+
+    def test_application_record_forces_skip(self):
+        jid = self.run_cli("opp", "upsert", json=opp(status="QUALIFIED"))["job_id"]
+        self.env.sql("INSERT INTO applications(job_id,result,created_at) VALUES(?,?,?)", (jid, "FAILED", T0))
+        self.assertEqual(self.check(["https://careers.acme.com/jobs/42"])["action"], "proceed")
+        self.env.sql("INSERT INTO applications(job_id,result,created_at) VALUES(?,?,?)", (jid, "UNCONFIRMED", T0))
+        self.assertEqual(self.check(["https://careers.acme.com/jobs/42"])["action"], "skip")
+
+    def test_transient_skip_proceeds(self):
+        url = "https://t.example/jobs/55555"
+        self.skip(url, code="SKIPPED_BROWSER_UNAVAILABLE", phase="application")
+        r = self.check(url)
+        self.assertEqual((r["known"], r["action"]), (True, "proceed"))
+        self.assertTrue(r["last_skip"]["transient"])
+
+    def test_discovery_skip_on_vacancy_url_is_skip_next_run(self):
+        url = "https://remotefrontendjobs.example/jobs/frontend-dev-83211"
+        self.skip(url, run="R1")
+        r = self.check([url + "?utm_source=feed"])
+        self.assertEqual((r["known"], r["action"]), (True, "skip"))
+        self.assertEqual(r["last_skip"]["run_id"], "R1")
+
+    def test_listing_page_skip_creates_no_stub_and_is_unknown(self):
+        for u in ("https://builtin.com/jobs", "https://www.dice.com/", "remoteyeah.com/remote-full-stack-engineer-jobs"):
+            out = self.skip(u)
+            self.assertTrue(out["recorded"])
+            self.assertIsNone(out["job_id"])
+        self.assertEqual(self.counts()[0], 0)
+        self.assertEqual(len(self.env.sql("SELECT 1 FROM skipped_items WHERE job_id IS NULL")), 3)
+        r = self.check("https://builtin.com/jobs")
+        self.assertEqual((r["known"], r["action"]), (False, "proceed"))
+        self.run_cli("job", "check", json={"urls": []}, expect=2)
+
+    def test_listing_url_with_employer_title_still_creates_stub_job(self):
+        out = self.skip("https://builtin.com/jobs", employer="Acme", title="Dev")
+        self.assertTrue(out["job_id"])
 
 
 if __name__ == "__main__":

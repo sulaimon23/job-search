@@ -31,7 +31,8 @@
     "fully_remote": true,
     "international_remote": true,
     "hybrid": true,
-    "relocation": true
+    "relocation": true,
+    "apply_if_geo_unverified": false
   },
   "minimum_compensation": {
     "amount": 3000,
@@ -157,6 +158,9 @@
   },
   "answers_policy": {
     "generate_narratives": false
+  },
+  "outreach": {
+    "experience_line": "building web applications"
   },
   "known_answers": [
     {

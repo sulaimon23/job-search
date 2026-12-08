@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import db
 from . import rules
+from . import outreach as outreachmod
 from . import locality as localitymod
 from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
 from .countries import norm_country
@@ -741,6 +742,79 @@ def opp_get(conn, job_id):
             "keys": [r["key"] for r in conn.execute("SELECT key FROM opp_keys WHERE job_id=? ORDER BY key", (job_id,))]}
 
 
+JOB_CHECK_SKIP_STATUSES = ("SKIPPED", "APPLIED", "APPLYING", "UNCONFIRMED", "NEEDS_INPUT", "CLOSED", "FAILED", "BLOCKED_MANUAL_VERIFICATION")
+
+
+def job_check(conn, p):
+    """Read-only "have we already handled this card?" lookup (writes nothing). ``action`` is ``skip`` when a matching opportunity
+    is in a terminal/in-flight status or has an application record, or (no opportunity) a non-transient skip row has the URL."""
+    urls = p.get("urls")
+    if urls is None:
+        urls = p.get("url")
+    if isinstance(urls, str):
+        urls = [urls]
+    if not isinstance(urls, (list, tuple)) or any(not isinstance(u, str) for u in urls):
+        raise UsageError("urls must be a string or a list of strings")
+    urls = [u.strip() for u in urls if u.strip()]
+    for f in ("employer", "title", "ats_req_id"):
+        if p.get(f) is not None and not isinstance(p.get(f), (str, int)):
+            raise UsageError("%s must be a string" % f)
+    extra = {"employer": p.get("employer"), "title": p.get("title"), "ats_req_id": p.get("ats_req_id")}
+    if not urls and not (_s(extra["employer"]) and _s(extra["title"])):
+        raise UsageError("job check needs urls or employer+title")
+    found, order = {}, []
+    for probe in ([dict(extra, job_url=u, application_url=u) for u in urls] or [dict(extra)]):
+        for jid, mk in _match_opp(conn, probe, _opp_keys(probe), merge=False):
+            if jid not in found:
+                found[jid] = []
+                order.append(jid)
+            found[jid] += [k for k in mk if k not in found[jid]]
+    best = None
+    for jid in order:
+        row = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+        if not row:
+            continue
+        if best is None or (best["status"] in ("NEW", "QUALIFIED") and row["status"] not in ("NEW", "QUALIFIED")):
+            best = row
+    out = {"known": False, "job_id": None, "status": None, "application_status": None, "outreach_status": None, "employer": None,
+           "title": None, "matched_on": [], "last_skip": None, "action": "proceed", "reason": "not seen before"}
+    if best is not None:
+        jid = best["job_id"]
+        out.update(known=True, job_id=jid, status=best["status"], application_status=best["application_status"],
+                   outreach_status=best["outreach_status"], employer=best["employer"], title=best["title"], matched_on=found[jid])
+        sk = conn.execute("SELECT * FROM skipped_items WHERE job_id=? ORDER BY id DESC LIMIT 1", (jid,)).fetchone()
+        # only a submitted/in-flight application row means "handled"; FAILED/SKIPPED rows are retryable history
+        has_app = conn.execute("SELECT 1 FROM applications WHERE job_id=? AND result IN ('SUBMITTED','UNCONFIRMED') LIMIT 1", (jid,)).fetchone()
+        if best["status"] in JOB_CHECK_SKIP_STATUSES or has_app:
+            out["action"] = "skip"
+            out["reason"] = "already handled: status %s%s" % (best["status"], ", has an application record" if has_app else "")
+        elif conn.execute("SELECT 1 FROM applications WHERE job_id=? LIMIT 1", (jid,)).fetchone():
+            out["reason"] = "known %s job with only failed/skipped application attempts: retry with job_id" % best["status"]
+        else:
+            out["reason"] = "known %s job: continue with job_id" % best["status"]
+    else:
+        wanted = {canonical_url(u) for u in urls if not listing_url(u)} - {""}  # a listing page names no vacancy
+        sk = None
+        for r in conn.execute("SELECT * FROM skipped_items WHERE url IS NOT NULL AND url<>'' ORDER BY id DESC"):
+            if canonical_url(r["url"]) in wanted:
+                if sk is None or (sk["transient"] and not r["transient"]):
+                    sk = r
+                if not r["transient"]:
+                    break
+        if sk is not None:
+            out["known"] = True
+            out["matched_on"] = ["skip:" + canonical_url(sk["url"])]
+            if not sk["transient"]:
+                out["action"] = "skip"
+                out["reason"] = "already skipped (%s)" % sk["code"]
+            else:
+                out["reason"] = "only a transient skip (%s) recorded: retry" % sk["code"]
+    if sk is not None:
+        out["last_skip"] = {"code": sk["code"], "reason": sk["reason"], "phase": sk["phase"], "run_id": sk["run_id"],
+                            "created_at": sk["created_at"], "transient": bool(sk["transient"])}
+    return out
+
+
 def _check_enum(name, v, allowed):
     if v not in allowed:
         raise UsageError("invalid %s %r (allowed: %s)" % (name, v, ", ".join(repr(x) for x in allowed)))
@@ -1185,7 +1259,7 @@ def _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, ov
     return v
 
 
-def outreach_record(conn, p):
+def outreach_record(conn, p, profile=None):
     status = _s(p.get("status") or "SENT").upper()
     if status not in ("SENT", "FAILED", "SKIPPED", "DRAFTED"):
         raise UsageError("outreach status must be SENT|DRAFTED|FAILED|SKIPPED")
@@ -1216,6 +1290,26 @@ def outreach_record(conn, p):
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "SENT requires gmail_message_ref or gmail_confirmation"}
         if status == "DRAFTED" and not conf:
             return {"recorded": False, "code": "EVIDENCE_REQUIRED", "reason": "DRAFTED requires gmail_confirmation (draft subject+timestamp or permalink)"}
+        template_miss = None
+        if profile is not None and status in ("SENT", "DRAFTED") and _s(p.get("body")):
+            opp_row = conn.execute("SELECT employer, title FROM opportunities WHERE job_id=?", (jid,)).fetchone() if jid else None
+            opp = {"employer": (opp_row["employer"] if opp_row else None) or employer,
+                   "title": (opp_row["title"] if opp_row else None) or _s(p.get("title"))}
+            cname = _s(p.get("contact_name")) or _s((contact or {}).get("name"))
+            if not cname and jid and not contact:
+                cr = conn.execute("SELECT name FROM contacts WHERE job_id=? AND name<>'' ORDER BY updated_at DESC LIMIT 1", (jid,)).fetchone()
+                cname = _s(cr["name"]) if cr else ""
+            exp = outreachmod.compose(profile, opp, cname)
+            if not outreachmod.body_matches(exp["body"], p.get("body")):
+                # the greeting is the only variable line: a body composed without contact_name is valid too
+                fallback = outreachmod.compose(profile, opp, None)
+                if not outreachmod.body_matches(fallback["body"], p.get("body")):
+                    template_miss = exp
+        if status == "DRAFTED" and not _s(p.get("body")):
+            return {"recorded": False, "code": "BODY_REQUIRED", "reason": "DRAFTED requires the body produced by `outreach compose`"}
+        if status == "DRAFTED" and template_miss:
+            return {"recorded": False, "code": "TEMPLATE_MISMATCH", "reason": "body deviates from the fixed template; re-run `outreach compose` and use its output verbatim",
+                    "expected_body": template_miss["body"], "expected_subject": template_miss["subject"]}
         sent_dt = _dt(p.get("sent_at"), "sent_at") if status == "SENT" else None
         sent_at = db.iso(sent_dt) if sent_dt else None
         if status == "SENT" and not ref and email and p.get("sent_at"):
@@ -1228,6 +1322,9 @@ def outreach_record(conn, p):
         violations = []
         if status == "SENT":
             violations = _violations_for_send(conn, p, jid, employer, email, li, sent_at, sent_dt, override_reason)
+            if template_miss:
+                violations.append({"code": "TEMPLATE_DEVIATION", "detail": "body differs from the fixed outreach template",
+                                   "expected_body": template_miss["body"]})
         if status in ("SENT", "DRAFTED"):
             if not contact and (email or li):
                 cu = contact_upsert(conn, {"email": email, "linkedin_url": li, "employer": employer, "job_id": jid,
@@ -1464,7 +1561,9 @@ def skip_record(conn, p):
             m = _match_opp(conn, probe, _opp_keys(probe))
             if m:
                 jid = m[0][0]
-        if not jid and not transient and phase in PHASE_JOB and (url or (_s(p.get("employer")) and _s(p.get("title")))):
+        has_et = bool(_s(p.get("employer")) and _s(p.get("title")))
+        # a board listing/category page with no employer+title names no vacancy: record the skip row only, never a stub opportunity
+        if not jid and not transient and phase in PHASE_JOB and (has_et or (url and not listing_url(url))):
             jid = opp_upsert(conn, {"job_url": url, "employer": p.get("employer"), "title": p.get("title"), "country": p.get("country"),
                                     "source_id": p.get("source_id"), "status": "SKIPPED", "application_status": "SKIPPED", "run_id": run_id})["job_id"]
         key = sha1_hex("|".join([url, _s(p.get("employer")), _s(p.get("title")), phase, code, run_id, jid]))
@@ -1472,7 +1571,7 @@ def skip_record(conn, p):
             """INSERT OR IGNORE INTO skipped_items(skip_key,url,employer,title,source_id,country,code,reason,alternative_source_used,job_id,phase,run_id,created_at,transient)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (key, url, p.get("employer"), p.get("title"), p.get("source_id"), p.get("country"), code, reason,
-             _s(p.get("alternative_source_used")), jid, phase, run_id, now, 1 if transient else 0))  # a boolean is stored as "True"/"False", as before
+             _s(p.get("alternative_source_used")), jid or None, phase, run_id, now, 1 if transient else 0))  # a boolean is stored as "True"/"False", as before
         manual_verification = (not transient and phase in PHASE_JOB and code == MANUAL_VERIFICATION_CODE and bool(p.get("form_filled")))
         if jid:
             if transient:
@@ -1760,7 +1859,7 @@ RECONSIDERABLE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_GEO_UNVERIFIED", "SKI
 
 
 def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregions=None, dry_run=False):
-    """Re-run the geography/compensation checks of every SKIPPED job whose last qualification skip was one of
+    """Re-run the geography/compensation (and, when a score is stored, technical-fit) checks of every SKIPPED job whose last qualification skip was one of
     RECONSIDERABLE_CODES against the CURRENT profile, using the geo/compensation facts recorded at qualify time
     (opportunities.geo_facts/comp_facts). A job that now passes both checks is requeued to QUALIFIED (application
     status cleared) for the next run to pick up; nothing else (CV selection, technical fit, form answers) is
@@ -1769,7 +1868,7 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
     requeued, unchanged, blocked, no_facts = [], [], [], []
     with db.tx(conn):
         rows = conn.execute(
-            "SELECT o.job_id, o.geo_facts, o.comp_facts, o.country, "
+            "SELECT o.job_id, o.geo_facts, o.comp_facts, o.country, o.technical_fit, "
             "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id AND si.phase='qualification' "
             " ORDER BY si.id DESC LIMIT 1) AS last_code "
             "FROM opportunities o WHERE o.status='SKIPPED' ORDER BY o.job_id").fetchall()
@@ -1785,8 +1884,15 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
             if live:
                 blocked.append({"job_id": jid, "application": live})
                 continue
-            ev = rules.evaluate({"checks": ["geography", "compensation"], "geo": geo, "compensation": comp, "country": r["country"]},
-                                 profile, [], fx_fn, country_regions, country_subregions)
+            rq = {"checks": ["geography", "compensation"], "geo": geo, "compensation": comp, "country": r["country"]}
+            try:
+                tf = float(r["technical_fit"])
+                if math.isfinite(tf):
+                    rq["checks"].append("technical")
+                    rq["technical_fit"] = {"score": tf}
+            except (TypeError, ValueError):
+                pass
+            ev = rules.evaluate(rq, profile, [], fx_fn, country_regions, country_subregions)
             if ev["decision"] == "proceed":
                 requeued.append(jid)
                 if not dry_run:

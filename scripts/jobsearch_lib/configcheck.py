@@ -255,6 +255,8 @@ def _check_facts(errors, warnings, facts):
         cs = wa.get("countries")
         if not isinstance(cs, list) or not all(isinstance(c, str) and re.match(r"^[A-Z]{2}$", c) for c in cs):
             errors.append("facts.work_authorization.countries: expected an array of upper-case ISO 3166 alpha-2 codes, got %r" % (cs,))
+        if "complete" in wa and not isinstance(wa["complete"], bool):
+            errors.append("facts.work_authorization.complete: expected true or false, got %r" % (wa["complete"],))
     if "nationality" in facts and (not isinstance(facts["nationality"], str) or not facts["nationality"].strip()):
         errors.append("facts.nationality: expected a non-empty string, got %r" % (facts["nationality"],))
     le = obj("local_eligibility")
@@ -274,9 +276,18 @@ def _check_answers_policy(errors, ap):
         errors.append("answers_policy.generate_narratives: expected true or false, got %r" % (ap["generate_narratives"],))
 
 
+def _check_outreach(errors, warnings, outreach):
+    """Optional ``outreach``: {experience_line: non-empty string}. A missing line is only a warning (the email uses a generic phrase)."""
+    line = outreach.get("experience_line") if isinstance(outreach, dict) else None
+    if isinstance(outreach, dict) and "experience_line" in outreach and not (isinstance(line, str) and line.strip()):
+        errors.append("outreach.experience_line: expected a non-empty string, got %r" % (line,))
+    elif not (isinstance(line, str) and line.strip()):
+        warnings.append("outreach.experience_line: not set; the outreach email will say 'working in software development'")
+
+
 def _check_profile(workspace, prof, errors, warnings):
     ex = _example(PROFILE)
-    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality", "run_settings", "facts", "answers_policy")):
+    if not _check_shape(errors, PROFILE, prof, ex, optional=("locality", "run_settings", "facts", "answers_policy", "outreach")):
         return
     if isinstance(prof.get("run_settings"), dict):  # a non-object is already reported by the shape check
         for err in (_parallel_agents_error(prof["run_settings"]), _emails_as_drafts_error(prof["run_settings"])):
@@ -284,7 +295,13 @@ def _check_profile(workspace, prof, errors, warnings):
                 errors.append(err)
     _check_shape(errors, "identity", prof.get("identity"), ex["identity"])
     _check_shape(errors, "location", prof.get("location"), ex["location"])
-    _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"])
+    if isinstance(prof.get("location"), dict):
+        for k in ("address", "postal_code", "state"):
+            if k in prof["location"] and prof["location"][k] is not None and not isinstance(prof["location"][k], str):
+                errors.append("location.%s: expected a string, got %s" % (k, _kind(prof["location"][k])))
+    _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"], optional=("apply_if_geo_unverified",))
+    if "outreach" not in prof or isinstance(prof.get("outreach"), dict):
+        _check_outreach(errors, warnings, prof.get("outreach"))
     _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis", "apply_if_unstated"))
     _check_minimum_compensation(errors, prof.get("minimum_compensation"))
     _check_locality(errors, warnings, prof.get("locality"))
@@ -345,8 +362,6 @@ def _check_profile(workspace, prof, errors, warnings):
             seen.add(e["key"])
             for p in e["patterns"]:
                 _regex(errors, "%s(%s)" % (where, e["key"]), p)
-        if not ka:
-            errors.append("known_answers: empty")
     ua = prof.get("unknown_patterns")
     if isinstance(ua, list):
         for i, e in enumerate(ua):

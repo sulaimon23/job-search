@@ -1,5 +1,5 @@
 {
-  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Patterns in known_answers/unknown_patterns reference your home country/city and education: adjust them (search for 'kenya', 'nairobi', 'example university'). Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope). Optional run_settings.max_parallel_browser_agents (integer 1-10, default 5) caps how many browser agents search sources/countries at the same time. Optional run_settings.emails_as_drafts (true/false, default true): true means outreach emails are saved as Gmail drafts with your CV attached and you send them yourself; false means emails are sent automatically. Optional facts (every sub-key optional; true statements only, absent = the field stays unknown): expected_compensation {amount, currency, period month|year|hour, by_employment_type}, current_role {employer, title, since YYYY-MM}, skill_years {technology: years}, availability {notice_period, earliest_start}, work_authorization {countries: [ISO2]}, nationality, local_eligibility {nysc_status completed|exempted|not_completed, nimc_slip true|false} (Nigeria-specific, add only if it applies). Optional answers_policy.generate_narratives (true/false, default false): true lets the agent write short grounded answers to essay-style text questions. experience[].title/start/end/technologies come from the CV; current role and years per technology are computed from them; facts.current_role / facts.skill_years only for what the CV does not state.",
+  "_readme": "Example only. Copy to <workspace>/job-search-config/candidate-profile.json and replace every value. cvs.*.file names live in <workspace>/cvs/. Identity, location, link, timezone, total-years, work-preference and first-education answers (name, email, phone, city, country, location, LinkedIn, GitHub, portfolio, time zone, relocation/remote/hybrid, school, degree, graduation year) are derived from this profile automatically: do not copy them into known_answers. known_answers only holds extra answers (an entry with the same key as a derived one replaces it; with the same key and value it adds patterns); how_did_you_hear and resume_cv below are illustrations. The built-in categories (applied role, residence outside your home country, about-you prompts) need no setup; unknown_patterns may still mention 'example university' in the graduation_year entry: adjust it. Set minimum_compensation (your salary floor) and locality (where you are willing to work: scope 'worldwide', 'regions' or 'countries'; regions are africa/americas/asia/europe/oceania; include_home_country keeps your own country in scope). Optional run_settings.max_parallel_browser_agents (integer 1-10, default 5) caps how many browser agents search sources/countries at the same time. Optional run_settings.emails_as_drafts (true/false, default true): true means outreach emails are saved as Gmail drafts with your CV attached and you send them yourself; false means emails are sent automatically. Optional facts (every sub-key optional; true statements only, absent = the field stays unknown): expected_compensation {amount, currency, period month|year|hour, by_employment_type}, current_role {employer, title, since YYYY-MM}, skill_years {technology: years}, availability {notice_period, earliest_start}, work_authorization {countries: [ISO2], complete: true|false (default false; true means the list is exhaustive, so 'authorised to work in X' for any other country is answered No and 'require sponsorship in X' is answered Yes for X not in the list and No for X in it)}, nationality, local_eligibility {nysc_status completed|exempted|not_completed, nimc_slip true|false} (Nigeria-specific, add only if it applies). Optional work_preferences.apply_if_geo_unverified (true/false, default true): true applies to a remote role that neither confirms nor excludes your country instead of skipping it as SKIPPED_GEO_UNVERIFIED; explicit exclusions, residence or work-authorization requirements, timezone windows and hybrid/onsite roles abroad still skip. Optional outreach.experience_line: the phrase the outreach email uses for what you do (for example 'building and operating web applications'); without it the email says 'working in software development'. Optional location.address / location.postal_code / location.state (strings) are used to answer address fields. Optional answers_policy.generate_narratives (true/false, default false): true lets the agent write short grounded answers to essay-style text questions. experience[].title/start/end/technologies come from the CV; current role and years per technology are computed from them; facts.current_role / facts.skill_years only for what the CV does not state.",
   "version": 1,
   "identity": {
     "first_name": "Jane",
@@ -32,7 +32,8 @@
     "fully_remote": true,
     "international_remote": true,
     "hybrid": true,
-    "relocation": true
+    "relocation": true,
+    "apply_if_geo_unverified": true
   },
   "minimum_compensation": {
     "amount": 3000,
@@ -137,261 +138,10 @@
   "answers_policy": {
     "generate_narratives": false
   },
+  "outreach": {
+    "experience_line": "building and operating web applications"
+  },
   "known_answers": [
-    {
-      "key": "first_name",
-      "patterns": [
-        "(legal |given )?first name( \\(legal\\))?",
-        "given name",
-        "forename"
-      ],
-      "value": "Jane",
-      "source": "identity"
-    },
-    {
-      "key": "last_name",
-      "patterns": [
-        "(legal )?(last|family) name( \\(legal\\))?",
-        "surname"
-      ],
-      "value": "Doe",
-      "source": "identity"
-    },
-    {
-      "key": "preferred_name",
-      "patterns": [
-        "preferred (first )?name"
-      ],
-      "value": "Jane",
-      "source": "identity"
-    },
-    {
-      "key": "full_name",
-      "patterns": [
-        "(full |legal |full legal |complete )?name",
-        "(candidate|applicant) name",
-        "(first and last|first & last) name",
-        "name \\(first and last\\)"
-      ],
-      "value": "Jane Doe",
-      "source": "identity"
-    },
-    {
-      "key": "email",
-      "patterns": [
-        "(personal |contact |primary )?e-?mail( address)?",
-        "(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"
-      ],
-      "value": "jane@example.com",
-      "source": "identity.email"
-    },
-    {
-      "key": "phone_country_code",
-      "patterns": [
-        "(phone |mobile |telephone )?(number )?country (calling )?code",
-        "(phone )?dial(l)?ing code",
-        "phone prefix"
-      ],
-      "value": "+254",
-      "source": "identity.phone"
-    },
-    {
-      "key": "phone_national",
-      "patterns": [
-        "(mobile |cell |contact )?(phone|mobile|telephone|cell ?phone|cell)( number| no\\.?)?( \\((mobile|cell)\\))?\\W*(without|excluding|no|do not include|don'?t include|omit|exclude)( the)? (country|international|dial(l)?ing) ?(code|prefix)\\)?( please)?"
-      ],
-      "value": "700 000000",
-      "source": "identity.phone (national format)"
-    },
-    {
-      "key": "phone",
-      "patterns": [
-        "((mobile|cell|contact|primary|personal) )?(phone|mobile|telephone|cell ?phone|cell)( number| no\\.?)?( \\((mobile|cell|with country code|including country code)\\))?",
-        "contact (phone )?number",
-        "whatsapp( number)?",
-        "mobile phone( number)?",
-        "phone number (with|including) (the )?country code"
-      ],
-      "value": "+254 700 000000",
-      "source": "identity.phone"
-    },
-    {
-      "key": "city",
-      "patterns": [
-        "(current |home )?city",
-        "city of residence",
-        "city \\(current\\)",
-        "(which|what) city (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)"
-      ],
-      "value": "Nairobi",
-      "source": "location.city"
-    },
-    {
-      "key": "state",
-      "patterns": [
-        "(current )?(state|province)( ?/ ?(province|region|state))?"
-      ],
-      "value": "Nairobi County",
-      "source": "location (state/province, derived from city)"
-    },
-    {
-      "key": "country",
-      "patterns": [
-        "(current )?country( of residence)?",
-        "country \\(current\\)",
-        "residence country",
-        "(which|what) country (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)",
-        "in which country do you (currently )?(live|reside)",
-        "country (where )?you (currently )?(live|reside)( in)?"
-      ],
-      "value": "Kenya",
-      "source": "location.country"
-    },
-    {
-      "key": "resides_in_kenya",
-      "patterns": [
-        "(do you|are you) (currently )?(reside|live|living|based|located|resident) (in|within) (kenya|nairobi)(, kenya)?",
-        "(are you )?(currently )?(a )?resident (of|in) kenya"
-      ],
-      "value": "Yes",
-      "source": "location",
-      "boolean": true
-    },
-    {
-      "key": "location",
-      "patterns": [
-        "(current |home )?location",
-        "location \\(city(,| and) country\\)",
-        "location \\(city\\)",
-        "city(,| and) country",
-        "current city and country",
-        "where are you (currently )?(based|located)",
-        "where do you (currently )?(live|reside)"
-      ],
-      "value": "Nairobi, Kenya",
-      "source": "location.display"
-    },
-    {
-      "key": "timezone",
-      "patterns": [
-        "(current )?time ?zone",
-        "(what|which) time ?zone are you (currently )?(in|based in|located in)"
-      ],
-      "value": "Africa/Nairobi (UTC+3, EAT)",
-      "source": "timezone"
-    },
-    {
-      "key": "linkedin",
-      "patterns": [
-        "(link to (your )?)?linked ?in( profile)?( url| link| address)?",
-        "linked ?in profile url"
-      ],
-      "value": "https://www.linkedin.com/in/jane-doe-example/",
-      "source": "links.linkedin"
-    },
-    {
-      "key": "github",
-      "patterns": [
-        "(link to (your )?)?git ?hub( profile)?( url| link| address)?"
-      ],
-      "value": "https://github.com/janedoe-example",
-      "source": "links.github"
-    },
-    {
-      "key": "portfolio",
-      "patterns": [
-        "(personal )?(website|web site|homepage|portfolio)( url| link| address)?",
-        "personal (site|url)",
-        "(link to (your )?)?portfolio( website)?( url| link)?",
-        "portfolio ?(/|or|&) ?(personal )?website( url| link)?",
-        "(personal )?website ?(/|or|&) ?portfolio( url| link)?"
-      ],
-      "value": "https://janedoe.example.com/",
-      "source": "links.portfolio"
-    },
-    {
-      "key": "years_experience_total",
-      "patterns": [
-        "(total )?(number of )?years of (total |overall )?(professional )?(software (engineering |development )?)?(work(ing)? )?experience",
-        "how many years of (total |overall )?(professional )?(software (engineering |development )?)?(work(ing)? )?experience do you have( in total| overall)?",
-        "(total )?(professional )?experience \\((in )?years\\)",
-        "total (professional )?experience in years"
-      ],
-      "value": "7",
-      "source": "profile: years of professional experience (generic total-years questions only)"
-    },
-    {
-      "key": "willing_to_relocate",
-      "patterns": [
-        "(are you |would you be )?(willing|open) to relocat(e|ion)",
-        "willingness to relocate"
-      ],
-      "value": "Yes",
-      "source": "work_preferences.relocation",
-      "boolean": true
-    },
-    {
-      "key": "open_to_remote",
-      "patterns": [
-        "(are you )?(open|comfortable|willing|happy|able) (to work(ing)?|working|with working) (fully |100% )?remote(ly)?",
-        "(are you )?(open|comfortable) (to|with) remote work"
-      ],
-      "value": "Yes",
-      "source": "work_preferences.remote",
-      "boolean": true
-    },
-    {
-      "key": "highest_education",
-      "patterns": [
-        "(highest|current) (level of )?(education|degree|qualification)( level| attained| obtained| completed)?",
-        "education( level)?",
-        "level of education",
-        "what is (your )?highest (level of education|degree|qualification)( attained| obtained| completed)?"
-      ],
-      "value": "BSc Computer Science, Example University",
-      "source": "education"
-    },
-    {
-      "key": "graduation_year_bachelor",
-      "patterns": [
-        "(example\\s+university|bachelor'?s?( degree)?|bsc|highest (level of )?(education|degree|qualification)) (graduation|completion) year",
-        "(example\\s+university|bachelor'?s?( degree)?|bsc|highest (level of )?(education|degree|qualification)) year of (graduation|completion)",
-        "(graduation|completion) year \\((example\\s+university|bachelor'?s?( degree)?|bsc)\\)",
-        "year of (graduation|completion) \\((example\\s+university|bachelor'?s?( degree)?|bsc)\\)"
-      ],
-      "value": "2018",
-      "source": "education (only labels that name the bachelor/BSc or highest degree)"
-    },
-    {
-      "key": "school",
-      "patterns": [
-        "(school|university|college|institution|educational institution|school ?/ ?university|university ?/ ?college|college ?/ ?university|school or university)( name)?",
-        "name of (your )?(school|university|college|institution)"
-      ],
-      "value": "Example University",
-      "source": "education"
-    },
-    {
-      "key": "degree",
-      "patterns": [
-        "degree( name| title)?"
-      ],
-      "value": "BSc Computer Science",
-      "source": "education"
-    },
-    {
-      "key": "field_of_study",
-      "patterns": [
-        "field of study",
-        "major",
-        "discipline",
-        "area of study",
-        "major ?/ ?field of study",
-        "field of study ?/ ?major"
-      ],
-      "value": "Computer Science",
-      "source": "education"
-    },
     {
       "key": "how_did_you_hear",
       "patterns": [
@@ -718,17 +468,8 @@
       "legal": false,
       "patterns": [
         "\\byears?\\b.{0,50}\\bexperience\\b.{0,40}\\b(with|using|in|on|working\\s+with)\\s+(?!(software|professional|total|overall|web|full|front|back|engineering|development|programming|the\\s+(industry|field)|this\\s+(field|industry|role)|your\\s+(career|field)|a\\s+professional|tech|it)\\b)[a-z0-9.#+]",
-        "\\byears?\\s+of\\s+(?!(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|experience|web|full|front|back)\\b)[a-z0-9.#+/-]{2,}(\\s+[a-z0-9.#+/-]+){0,2}\\s+experience\\b",
+        "\\byears?\\s+of\\s+(?!(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|experience|web)\\b)[a-z0-9.#+/-]{2,}(\\s+[a-z0-9.#+/-]+){0,2}\\s+experience\\b",
         "\\bexperience\\b.{0,30}\\b(with|in|using)\\b.{0,40}\\(?\\byears?\\b"
-      ]
-    },
-    {
-      "category": "residence_outside_kenya",
-      "legal": false,
-      "patterns": [
-        "\\b(currently\\s+)?(reside|live|living|based|located)\\s+(in|within)\\s+(the\\s+)?(?!kenya\\b|nairobi\\b)[a-z]",
-        "\\bresident\\s+of\\s+(the\\s+)?(?!kenya\\b|nairobi\\b)[a-z]",
-        "\\bcurrent(ly)?\\s+resident\\s+in\\b(?!\\s+kenya)"
       ]
     },
     {

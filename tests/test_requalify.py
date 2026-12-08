@@ -105,3 +105,17 @@ class RequalifyTests(BaseCase):
         self.assertEqual(out["requeued"], [])
         self.assertEqual(out["no_facts"], [jid])
         self.assertEqual(self.status(jid), ("SKIPPED", "SKIPPED"))
+
+    def test_low_stored_technical_fit_stays_skipped_when_geo_now_passes(self):
+        self.edit_profile(lambda p: p.setdefault("work_preferences", {}).update(apply_if_geo_unverified=False))
+        jid = self.job(7)
+        r = self.qualify(jid, geo={"work_mode": "remote", "accepted_countries": ["US"]})
+        self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED")
+        self.env.sql("UPDATE opportunities SET technical_fit=? WHERE job_id=?", ("0.3", jid))
+        self.edit_profile(lambda p: p["location"].update(country="United States", country_iso2="US"))
+        out = self.sweep()
+        self.assertEqual(out["requeued"], [])
+        self.assertEqual(out["unchanged"], [{"job_id": jid, "code": "SKIPPED_GEO_UNVERIFIED", "still_failing": "SKIPPED_TECHNICAL_MISMATCH"}])
+        self.assertEqual(self.status(jid), ("SKIPPED", "SKIPPED"))
+        self.env.sql("UPDATE opportunities SET technical_fit=? WHERE job_id=?", ("0.8", jid))
+        self.assertEqual(self.sweep()["requeued"], [jid])

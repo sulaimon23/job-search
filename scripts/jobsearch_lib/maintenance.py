@@ -7,6 +7,7 @@ import datetime
 import sqlite3
 
 from . import db
+from . import ops
 
 # (table, column) pairs that tie a row to a run; a run with no hit in any of them did nothing.
 RUN_REFS = (("opportunities", "created_run_id"), ("opportunities", "qualified_run_id"), ("applications", "run_id"),
@@ -99,6 +100,25 @@ def _backup(conn, workspace):
     return str(target)
 
 
+STUB_CHILD_TABLES = ("applications", "outreach", "contacts", "input_requests", "form_snapshots")
+
+
+def stub_opportunities(conn):
+    """Junk SKIPPED opportunities with no employer, no title, no dependent rows and a listing-page (or empty) URL."""
+    tables = _tables(conn)
+    child = [t for t in STUB_CHILD_TABLES if t in tables]
+    out = []
+    for r in conn.execute("SELECT job_id, canonical_url, job_url FROM opportunities WHERE status='SKIPPED' "
+                          "AND COALESCE(TRIM(employer),'')='' AND COALESCE(TRIM(title),'')='' ORDER BY job_id"):
+        u = r["canonical_url"] or r["job_url"] or ""
+        if u and not ops.listing_url(u):
+            continue
+        if any(conn.execute("SELECT 1 FROM %s WHERE job_id=? LIMIT 1" % t, (r["job_id"],)).fetchone() for t in child):
+            continue
+        out.append(r["job_id"])
+    return out
+
+
 def prune(conn, workspace, dry_run=False, min_listings=30, stale_hours=24, now=None):
     if min_listings < 1:
         raise ValueError("--min-listings must be >= 1")
@@ -128,10 +148,13 @@ def prune(conn, workspace, dry_run=False, min_listings=30, stale_hours=24, now=N
             continue
         retire.append(y)
 
+    stubs = stub_opportunities(conn)
+
     out = {"dry_run": dry_run, "min_listings": min_listings, "stale_hours": stale_hours,
            "empty_runs_deleted": empty, "stale_runs_closed": stale,
+           "stub_opportunities_deleted": stubs,
            "sources_retired": [{"id": y["id"], "listings": y["listings"], "runs": y["runs"], "qualified": 0} for y in retire], "backup": None}
-    if dry_run or not (empty or stale or retire):
+    if dry_run or not (empty or stale or retire or stubs):
         return out
     out["backup"] = _backup(conn, workspace)
     ts = db.now_iso()
@@ -140,6 +163,10 @@ def prune(conn, workspace, dry_run=False, min_listings=30, stale_hours=24, now=N
             conn.execute("DELETE FROM runs WHERE run_id=?", (rid,))
         for rid in stale:
             conn.execute("UPDATE runs SET status='partial', finished_at=COALESCE(finished_at, ?) WHERE run_id=? AND status='running'", (ts, rid))
+        for jid in stubs:
+            conn.execute("UPDATE skipped_items SET job_id=NULL WHERE job_id=?", (jid,))
+            conn.execute("DELETE FROM opp_keys WHERE job_id=?", (jid,))
+            conn.execute("DELETE FROM opportunities WHERE job_id=?", (jid,))
         for y in retire:
             note = "%s: %d listings over %d runs, 0 qualified" % (RETIRED_NOTE, y["listings"], y["runs"])
             conn.execute("UPDATE sources SET status='skipped', note=?, updated_at=? WHERE id=?", (note, ts, y["id"]))

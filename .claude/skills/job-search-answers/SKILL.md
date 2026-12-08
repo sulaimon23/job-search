@@ -26,12 +26,15 @@ Invoking this command is the user's instruction to answer the questions earlier 
 
 2. One `question_key` group at a time: show the key, the exact form labels, the employers/titles (job count) and the form's `options` (for choice fields the answer must be one of them). Ask with AskUserQuestion: the form's options when they exist, free typing, and "Don't answer: skip these jobs". Ask follow-ups only as the mapping below says.
 
-3. Edit the profile with the Edit tool (add `facts` and sub-keys if missing; every sub-key optional; true statements only; `config validate` checks it):
+3. Before adding a `known_answers` entry, check whether a profile field answers the question and prefer adjusting that field: `facts.work_authorization` (`countries`, `complete`), `outreach.experience_line`, `location.address` / `location.postal_code`, `years_experience`, `work_preferences`. Identity, links, location, timezone, years, work preferences, education, the applied role (matched from the vacancy title) and the home-country residence question are derived automatically and are never parked. A `known_answers` entry shadows a derived answer only when its `key` matches.
+
+   Edit the profile with the Edit tool (add `facts` and sub-keys if missing; every sub-key optional; true statements only; `config validate` checks it):
    - `facts.expected_compensation`: `{amount (>0), currency (ISO), period (month|year|hour), by_employment_type?: {"<type>": {amount, currency, period}}}`
    - `facts.current_role`: `{employer, title, since: "YYYY-MM"}`
    - `facts.skill_years`: `{"<technology, lower case>": <number >= 0>}`
    - `facts.availability`: `{notice_period, earliest_start}` (non-empty strings)
-   - `facts.work_authorization`: `{countries: ["<ISO2 upper case>"]}`
+   - `facts.work_authorization`: `{countries: ["<ISO2 upper case>"], complete?: true|false}` (`complete: true` only if the user states the list is exhaustive)
+   - `outreach.experience_line`: non-empty string, the phrase after "I've spent the last N years" in the outreach email
    - `facts.nationality`: non-empty string
    - `facts.local_eligibility`: `{nysc_status: completed|exempted|not_completed, nimc_slip: true|false}` (Nigeria-specific national-service and ID slip)
    - `answers_policy.generate_narratives`: true|false
@@ -43,7 +46,7 @@ Invoking this command is the user's instruction to answer the questions earlier 
 | `availability_notice` | `facts.availability.notice_period` and/or `earliest_start`, whichever the label asks. |
 | `current_role` | Computed from the CV's dated role ending `present`; ask and store `facts.current_role` only when the CV has none or several. |
 | `nationality_citizenship` | `facts.nationality`. |
-| `work_authorization` | `facts.work_authorization.countries`: only countries the user explicitly confirms they may legally work in (ISO2). Only plain "authorised to work in <one country>" yes/no questions are answered from this; sponsorship questions stay unknown. |
+| `work_authorization` | `facts.work_authorization.countries`: only countries the user explicitly confirms they may legally work in (ISO2). Plain "authorised to work in <one country>" yes/no questions are answered Yes for a listed country. Ask the user whether the list is complete: only then (`complete: true`) are countries outside it answered No and "require sponsorship for <country>" questions answered (Yes outside the list, No inside; H-1B and green-card questions map to US). Without `complete`, those questions stay unknown. |
 | `local_eligibility` | `facts.local_eligibility`. A "No" to a national-service question is never filled automatically. |
 | `label:<...>`, `<key>:options`, other categories without a facts slot | a new `known_answers` entry `{"key":"<snake_case>","patterns":["<regex matching the WHOLE normalised label>"],"value":"<answer>","source":"user answer <YYYY-MM-DD>"}` (`"boolean": true` only for yes/no). Patterns match the whole lower-cased label with a leading "your", trailing `*`, `(required)` and punctuation removed. For a choice field the value must be exactly one option. `<key>:options` means an existing answer was not among the options: fix or add the right value. |
 | `narrative` | Not answered by the user: essay-style answers are written from the CV when `answers_policy.generate_narratives` is true (all stored for audit). Offer to set it true; otherwise dismiss (step 5). |

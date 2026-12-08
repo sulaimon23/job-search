@@ -9,6 +9,7 @@ from . import audit as auditmod
 from . import configcheck
 from . import cv as cvmod
 from . import maintenance
+from . import outreach as outreachmod
 from . import db, fx as fxmod, jobflow, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
 from .paths import UsageError
@@ -177,6 +178,10 @@ def h_job_qualify(ctx, a, j):
     return jobflow.qualify(ctx, _mode(a, j), j), 0
 
 
+def h_job_check(ctx, a, j):
+    return ops.job_check(ctx.conn, j), 0
+
+
 def h_job_start_apply(ctx, a, j):
     return jobflow.start_apply(ctx, _mode(a, j), j), 0
 
@@ -312,7 +317,22 @@ def h_out_record(ctx, a, j):
     mode = _mode(a, j)
     if ops.mode_forbids(mode, "send_email"):
         return ops.forbidden_result(mode, "send_email"), 0
-    return ops.outreach_record(ctx.conn, j), 0
+    return ops.outreach_record(ctx.conn, j, cvmod.load_profile(ctx.workspace)), 0
+
+
+def h_out_compose(ctx, a, j):
+    j = j or {}
+    jid = str(j.get("job_id") or "").strip()
+    row = None
+    if jid:
+        r = ctx.conn.execute("SELECT employer, title FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+        row = {"employer": r["employer"], "title": r["title"]} if r else None
+    opp = {"employer": (row or {}).get("employer") or j.get("employer") or "", "title": (row or {}).get("title") or j.get("title") or ""}
+    if not str(opp["employer"]).strip():
+        raise UsageError("no employer known for this job; pass employer (the email names the company)")
+    out = outreachmod.compose(cvmod.load_profile(ctx.workspace), opp, j.get("contact_name"))
+    out["job_id"] = jid or None
+    return out, 0
 
 
 def h_email_quota(ctx, a, j):
@@ -458,6 +478,7 @@ def _build():
     cmd("run", "verify", h_run_verify, mode_req + [("--run-id", dict(required=True))], json_in=True, parent_group=s)
     s = grp("job")
     cmd("job", "qualify", h_job_qualify, mode_req, json_in=True, parent_group=s)
+    cmd("job", "check", h_job_check, json_in=True, parent_group=s)
     cmd("job", "start-apply", h_job_start_apply, mode_req, json_in=True, parent_group=s)
     cmd("job", "finish", h_job_finish, mode_req, json_in=True, parent_group=s)
     s = grp("source")
@@ -508,6 +529,7 @@ def _build():
         parent_group=s)
     s = grp("outreach")
     cmd("outreach", "record", h_out_record, mode_opt, json_in=True, parent_group=s)
+    cmd("outreach", "compose", h_out_compose, json_in=True, parent_group=s)
     s = grp("email")
     cmd("email", "quota", h_email_quota, [("--now", dict(default=None))], parent_group=s)
     s = grp("followup")

@@ -87,6 +87,10 @@ class Env(object):
         finally:
             conn.close()
 
+    def body(self, employer, contact_name=None):
+        """Template-compliant outreach body (what `outreach compose` returns) for an employer."""
+        return self.run("outreach", "compose", json={"employer": employer, "contact_name": contact_name})["body"]
+
     def run(self, *argv, **kw):
         """run('opp','upsert', json={...}) -> dict. kw: json=obj, rates=True, expect=exit code (default 0)."""
         args = ["--workspace", self.ws, "--registry-dir", self.reg, "--offline"]

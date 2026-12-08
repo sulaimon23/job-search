@@ -54,14 +54,14 @@ No plugin or marketplace install is needed: Claude Code discovers the skills and
 
 | File | Purpose |
 |---|---|
-| `<workspace>/job-search-config/candidate-profile.json` | Identity, links, `location` (country, ISO2, region), `timezone` (IANA name and UTC offset), `minimum_compensation` (your minimum salary), `locality` (where you will work), CV files, `known_answers` (form answers) and `unknown_patterns` (questions never answered). |
+| `<workspace>/job-search-config/candidate-profile.json` | Identity, links, `location` (country, ISO2, region), `timezone` (IANA name and UTC offset), `minimum_compensation` (your minimum salary), `locality` (where you will work), CV files, `facts`/`known_answers` (extra form answers) and `unknown_patterns` (questions never answered). Name, email, phone, links, location, timezone, years of experience, work preferences, education and similar fields are derived from the profile; you do not copy them into `known_answers`. |
 | `<workspace>/job-search-config/cv-selection.json` | Keyword scoring used to choose which CV to send for a vacancy. |
 | `<workspace>/cvs/*.pdf` | Your CVs. |
 
 Two settings you choose yourself, both in `candidate-profile.json`:
 
 - **Minimum salary** (`minimum_compensation`): `amount`, `currency` (3-letter code such as USD or EUR), `period` (`hour`, `day`, `week`, `month`, `year`) and `basis` (only `"gross"` is supported: enter the gross, pre-tax amount; `config validate` reports any other value). Roles that guarantee less than this (converted to USD per month; the lower end of a range) are skipped. If you leave it out the floor is 3000 USD per month. `apply_if_unstated` (boolean, default `false`): `true` applies to listings that state no pay and skips only pay stated below the floor.
-- **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality, but still need your country, region or worldwide to be explicit. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
+- **Locality** (`locality`): where you are willing to work. `scope` is `worldwide` (anywhere), `regions` (also set `regions` to any of `africa`, `americas`, `asia`, `europe`, `oceania`) or `countries` (also set `countries`, e.g. `["DE","FR"]`). `include_home_country` (default `true`) always keeps your own country and its region's job boards in scope. Job boards and employers tied to a region or country outside your locality are not searched, and hybrid or onsite roles in other countries are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`). Remote roles are not limited by locality; their geography is decided by the rule below. If `locality` is absent it means worldwide. You can change it at any time; sources hidden by it keep their progress.
 
 Check both with `python3 scripts/jobsearch.py config validate`.
 
@@ -77,7 +77,10 @@ If a file is missing from `job-search-config/`, the CLI falls back to `config/<n
 
 How your profile drives behaviour:
 
-- **Geography eligibility:** `location.country_iso2` and `location.region` decide it. A plain "Remote" is never enough: your country, your region or worldwide must be explicit, or the role must offer relocation.
+- **Geography eligibility:** `location.country_iso2` and `location.region` decide it. Explicit exclusions (your country or region), residence or existing-work-authorization requirements and timezone windows that exclude you always skip. A remote role whose eligibility is simply not confirmed is applied to by default (`work_preferences.apply_if_geo_unverified`, default `true`; the stored `home_eligibility` becomes `Unverified`). Hybrid and onsite roles with unverified eligibility are still skipped (`SKIPPED_GEO_UNVERIFIED`) unless they are in your own country or offer relocation or visa sponsorship. Set the flag to `false` for the strict behaviour: a remote role then also needs your country, your region or worldwide to be explicit. After changing the flag run `JS requalify` to re-check roles already skipped.
+- **Derived form answers:** identity, links, location (plus optional `location.address` and `location.postal_code`), timezone, years of experience, `work_preferences` yes/no questions, education, "how did you hear", the resume/CV field, "authorised to work in your country of residence", your GitHub username and the applied role (from the vacancy title) are answered from the profile automatically. Add a `known_answers` entry only for a genuinely personal question; if its `key` matches a derived one, yours wins.
+- **Work authorization:** `facts.work_authorization.countries` lists where you may work. With `complete: true` the list is treated as exhaustive: "Are you authorised to work in X?" is answered No and "Do you require sponsorship for X?" Yes for any country not in the list (H-1B and green-card questions map to the US). Without `complete`, those questions are parked for `/job-search-answers`.
+- **Outreach email:** the email is a fixed template rendered by `JS outreach compose`; the agent never writes it by hand. `outreach.experience_line` is the phrase inserted into it ("I've spent the last N years {experience_line}, ...", for example `building and operating web applications`). Without it the email says "working in software development"; `config validate` warns when it is absent.
 - **Email-cap day and timestamps:** `timezone.name` defines the day used for the email cap and for timestamps without an offset (UTC if unset or invalid).
 
 ## Commands in detail
@@ -105,7 +108,7 @@ Every source and batch saves a checkpoint (phase, source, page, next action, pen
 
 ## Skips: transient vs permanent
 
-Every skipped item is recorded with a code, reason and phase (`skips_by_reason` in the report).
+Every skipped item is recorded with a code, reason and phase (`skips_by_reason` in the report). Before a listing card is opened the agent runs `JS job check --json '{"urls":[...]}'`; action `skip` means it was already handled, so it is neither opened nor recorded again. `skip record` creates no stub opportunity for a listing-page or empty URL without employer and title, and `maintenance prune` removes existing stubs (`stub_opportunities_deleted`) and still retires sources with zero qualified jobs after enough listings and at least 2 runs. `JS requalify` re-checks geography, compensation and technical fit of policy-skipped jobs.
 
 - Permanent skips (login required, CAPTCHA, closed vacancy, geo or pay rule, a form field that can never be answered ahead of time, duplicate, do-not-contact, and so on) mark the opportunity `SKIPPED` and it is not retried.
 - Transient skips (`SKIPPED_EMAIL_QUOTA_REACHED`, `SKIPPED_GMAIL_UNAVAILABLE`, `SKIPPED_BROWSER_UNAVAILABLE`, `SKIPPED_ATTACHMENT_FAILED`, `SKIPPED_CV_UNAVAILABLE`) leave the item retryable for the next run. Within one run an item is dispatched at most once, so a transient skip never makes a loop spin. The one exception is a closed browser tab: the orchestrator opens a new tab (at most 3 times per run) and re-dispatches the interrupted batch, checking Gmail Sent or the application record first so nothing is sent or submitted twice.
@@ -123,7 +126,7 @@ A form with required questions the profile cannot answer is not discarded when e
 
 ## Unlocking more applications (known_answers)
 
-Questions without a `facts` slot (for example an unusual select or a company-specific yes/no) are answered through `known_answers`; categorised questions (salary expectation, notice period, years with a technology, nationality, work authorization, current role, NYSC/NIMC) can only be answered through `facts`. To answer a recurring question truthfully, add a pattern to `known_answers` in `<workspace>/job-search-config/candidate-profile.json` (regex on the field label mapped to your real answer) and remove the matching entry from `unknown_patterns`.
+Profile fields (identity, location, links, years of experience, work preferences, education) are derived automatically, so `known_answers` is only for genuinely personal questions without a `facts` slot (for example an unusual select or a company-specific yes/no). A user entry shadows a derived answer only when its `key` matches. Before adding an entry, check whether a profile field answers the question (`work_authorization.complete`, `outreach.experience_line`, `location.address`); categorised questions (salary expectation, notice period, years with a technology, nationality, work authorization, current role, NYSC/NIMC) can only be answered through `facts`. To answer a recurring question truthfully, add a pattern to `known_answers` in `<workspace>/job-search-config/candidate-profile.json` (regex on the field label mapped to your real answer) and remove the matching entry from `unknown_patterns`.
 
 - Only add answers that are true. Typical candidates: notice period, salary expectation, and work-authorisation statements (for example "authorised to work in X" or "do not require sponsorship"), each only if it is accurate for you.
 - Patterns must match the whole normalised field label.
@@ -141,7 +144,7 @@ Questions without a `facts` slot (for example an unusual select or a company-spe
 - Email-finder tools (Hunter, Apollo, Snov.io, Lusha) are used only where already logged in or free without an account; otherwise the contact is skipped as `SKIPPED_NO_VERIFIED_EMAIL`. Addresses are never guessed.
 - LinkedIn needs an existing logged-in browser session; without it LinkedIn sources are skipped and Google sources still run.
 - Workday, Proxify, micro1 and Mercor are excluded.
-- Plain "Remote" listings are not treated as open to you; your country, your region or worldwide must be explicit, or the role must offer relocation. Pay below your profile's `minimum_compensation` (lower bound of a range) or unverifiable pay is skipped.
+- A remote role that explicitly excludes your country or region is skipped; one that does not state eligibility is applied to unless `work_preferences.apply_if_geo_unverified` is `false`. Pay below your profile's `minimum_compensation` (lower bound of a range) or unverifiable pay is skipped.
 - One run cannot cover every country or source; it stops at its budget and the next invocation resumes from the checkpoint.
 - Claude may still ask for confirmation before irreversible actions (submitting forms, sending email) depending on the session's permission settings. In an unattended run an unanswered prompt blocks it, so set the permission mode deliberately.
 - If Chrome or Gmail is unavailable the run degrades (public web discovery only; sends skipped) instead of stopping.

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import unittest
+import unittest.mock
 
 from tests.helpers import FIXTURE_CONFIG, BaseCase
 from jobsearch_lib import rules  # noqa: E402  (tests.helpers puts scripts/ on sys.path)
@@ -589,7 +590,7 @@ class KnownAnswerFuzzyReuseTests(FactsFormTests):
     def test_unrelated_new_question_is_not_matched(self):
         # a genuinely new question (never asked before) must still park for the user, never guess
         profile = self.profile(known_answers=[self.PROJECT_ANSWER])
-        u = self.unknown("Which role are you interested in?", "label:which role are you interested in",
+        u = self.unknown("Which team are you interested in?", "label:which team are you interested in",
                          "radio", ["Forward Deployed AI Engineer", "Product Designer (UX/UI)", "Open application"], profile=profile)
         self.assertEqual(u["category"], "unmapped")
 
@@ -599,7 +600,7 @@ class KnownAnswerFuzzyReuseTests(FactsFormTests):
             "key": "team_name_amtello", "patterns": ["name of the team you would like to join"],
             "value": "Platform", "source": "user answer 2026-12-05",
         }])
-        self.unknown("Name", "label:name", profile=profile)
+        self.unknown("Name", "label:name", profile=dict(profile, identity={}))  # identity-derived answers would otherwise answer "Name"
 
     def test_employer_specific_answer_does_not_leak_to_a_differently_worded_question(self):
         # a stored answer written for one employer's generic-sounding phrasing must not satisfy an
@@ -658,6 +659,293 @@ class OptionsUnverifiedTests(FactsFormTests):
         self.assertEqual(v, "Yes")
 
 
+class DerivedAnswersTests(unittest.TestCase):
+    """Identity/location/link/education answers come from the profile itself; built-in categories need no setup."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(FIXTURE_CONFIG, "candidate-profile.json"), encoding="utf-8") as fh:
+            cls.base = json.load(fh)
+
+    def profile(self, **over):
+        p = copy.deepcopy(self.base)
+        for k, v in over.items():
+            if v is None:
+                p.pop(k, None)
+            else:
+                p[k] = v
+        return p
+
+    def run_form(self, label, kind="text", options=None, required=True, profile=None, **form):
+        f = {"label": label, "required": required, "kind": kind}
+        if options is not None:
+            f["options"] = options
+        return rules.check_form(dict(form, fields=[f]), profile or self.profile())
+
+    def answer(self, label, kind="text", options=None, **kw):
+        code, _, d = self.run_form(label, kind, options, **kw)
+        self.assertIsNone(code, (label, d["unknown_fields"]))
+        return list(d["answers"].values())[0]
+
+    def unknown(self, label, key, kind="text", options=None, **kw):
+        code, _, d = self.run_form(label, kind, options, **kw)
+        self.assertEqual(d["answers"], {}, (label, d["answers"]))
+        self.assertEqual(len(d["unknown_fields"]), 1, (label, d))
+        self.assertEqual(d["unknown_fields"][0]["question_key"], key, d["unknown_fields"][0])
+        return d["unknown_fields"][0]
+
+    # ---- labels from real forms
+    def test_real_form_labels(self):
+        gh, loc = "https://github.com/janedoe-example", "Lagos, Nigeria"
+        for label, want in (
+            ("GitHub account", gh), ("GitHub profile URL", gh), ("Link to your GitHub", gh),
+            ("Location (city/country)", loc), ("Where are you currently based (City, State if applicable, Country)", loc),
+            ("Where do you live currently?", loc), ("Current city and country", loc), ("City, Country", loc),
+            ("Country of residence", "Nigeria"), ("What country do you live in?", "Nigeria"), ("Home country", "Nigeria"),
+            ("How many years experience do you have ?", "7"), ("Years of relevant experience", "7"),
+            ("How many years of relevant experience do you have?", "7"),
+            ("What time zone are you primarily working from?", "Africa/Lagos (UTC+1)"),
+            ("Time zone", "Africa/Lagos (UTC+1, WAT)"),  # the fixture's own known answer wins over the derived one
+            ("Are you open to working hybrid?", "Yes"),
+        ):
+            self.assertEqual(self.answer(label), want, label)
+
+    def test_github_username_is_not_answered_with_the_url(self):
+        self.assertEqual(self.answer("GitHub username"), "janedoe-example")
+
+    def test_work_authorization_in_country_of_residence(self):
+        label = "Are you legally authorized to work in your country of residence?"
+        self.assertEqual(self.answer(label, "radio", ["Yes", "No"]), "Yes")
+        elsewhere = self.profile(location=dict(self.base["location"], country="Germany", country_iso2="DE"))
+        self.unknown(label, "work_authorization", "radio", ["Yes", "No"], profile=elsewhere)
+        complete = copy.deepcopy(elsewhere)
+        complete["facts"]["work_authorization"]["complete"] = True
+        self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=complete), "No")
+
+    def test_sponsorship_needs_complete_authorization_list(self):
+        us = "Do you currently require sponsorship to work in the United States?"
+        self.unknown(us, "visa_sponsorship", "radio", ["Yes", "No"])
+        done = self.profile()
+        done["facts"]["work_authorization"]["complete"] = True
+        self.assertEqual(self.answer(us, "radio", ["Yes", "No"], profile=done), "Yes")
+        self.assertEqual(self.answer("Do you require sponsorship to work in Nigeria?", "radio", ["Yes", "No"], profile=done), "No")
+        self.assertEqual(self.answer("Do you require sponsorship for an H-1B visa?", "radio", ["Yes", "No"], profile=done), "Yes")
+        self.assertEqual(self.answer("Are you currently requiring sponsorship in the US?", "radio", ["Yes", "No"], profile=done), "Yes")
+        # common ATS phrasings that name the visa class instead of the country
+        for label in ("Will you now or in the future require H-1B sponsorship?", "Do you require H-1B visa sponsorship?",
+                      "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?"):
+            self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=done), "Yes")
+        # no country, other-person or negated phrasing stays unknown
+        for label in ("Do you now or in the future require sponsorship?", "Would you require sponsorship for anyone else to work in the United States?",
+                      "Have you never required sponsorship to work in the United States?"):
+            self.unknown(label, "visa_sponsorship", "radio", ["Yes", "No"], profile=done)
+        # complete=false/absent never answers
+        done["facts"]["work_authorization"]["complete"] = False
+        self.unknown(us, "visa_sponsorship", "radio", ["Yes", "No"], profile=done)
+
+    def test_authorisation_for_unlisted_country_is_no_only_when_complete(self):
+        label = "Are you legally authorized to work in the United States?"
+        self.unknown(label, "work_authorization", "radio", ["Yes", "No"])
+        done = self.profile()
+        done["facts"]["work_authorization"]["complete"] = True
+        self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=done), "No")
+        self.assertEqual(self.answer("Are you legally authorized to work in Nigeria?", "radio", ["Yes", "No"], profile=done), "Yes")
+
+    def test_timezone_commitment_wording_stays_unknown(self):
+        for label in ("Can you overlap at least 4 hours with US Pacific Time zone?", "What time zone are you in and can you work EST hours?"):
+            u = self.unknown(label, "timezone_commitment")
+            self.assertEqual(u["category"], "timezone_commitment")
+
+    def test_timezone_choice_field(self):
+        label = "What time zone are you primarily working from?"
+        self.assertEqual(self.answer(label, "select", ["America/New_York", "Africa/Lagos", "Asia/Tokyo"]), "Africa/Lagos")
+        self.assertEqual(self.answer(label, "select", ["(UTC-05:00) Eastern", "(UTC+01:00) West Africa", "(UTC+09:00) Tokyo"]), "(UTC+01:00) West Africa")
+        self.unknown(label, "timezone_commitment:options", "select", ["Eastern", "Pacific"])
+        self.assertEqual(self.answer("Time zone", "select", ["GMT+1", "GMT+2"]), "GMT+1")
+
+    def test_pick_timezone_option(self):
+        pick = rules._pick_timezone_option
+        self.assertEqual(pick("Africa/Lagos", 1, ["Europe/Paris", "africa/lagos (WAT)"]), "africa/lagos (WAT)")
+        for opt in ("UTC+1", "UTC+01:00", "GMT+1", "GMT+01:00", "(GMT+01:00) West Africa"):
+            self.assertEqual(pick("Africa/Lagos", 1, ["UTC+2", opt, "UTC-1"]), opt, opt)
+        self.assertIsNone(pick("Africa/Lagos", 1, ["UTC+10", "UTC+11"]))      # +1 is not +10
+        self.assertEqual(pick("America/New_York", -5, ["UTC-5", "UTC+5"]), "UTC-5")
+        self.assertEqual(pick("Asia/Kolkata", 5.5, ["UTC+05:30", "UTC+05:00"]), "UTC+05:30")
+        self.assertIsNone(pick("Africa/Lagos", 1, ["UTC+1", "GMT+1"]))        # two candidates
+        self.assertIsNone(pick("Africa/Lagos", 1, ["Eastern", "Pacific"]))    # none
+        self.assertEqual(pick("Africa/Lagos", 1, ["Africa/Lagos", "Africa/Kinshasa (UTC+1)"]), "Africa/Lagos")
+        self.assertIsNone(pick(None, None, ["UTC+1"]))
+
+    # ---- applied role
+    def test_applied_role_labels(self):
+        for label in ("Which role?", "Position applying for", "Position applied for", "Role you are applying for", "Desired position",
+                      "Which position are you applying for?", "Job title applying for", "Position of interest"):
+            u = self.unknown(label, "applied_role")
+            self.assertEqual(u["category"], "applied_role", label)
+            self.assertTrue(u["resolvable"])
+            self.assertEqual(self.answer(label, job_title="Senior Backend Engineer"), "Senior Backend Engineer", label)
+        code, _, d = self.run_form("Position applying for", job_title="Senior Backend Engineer")
+        self.assertEqual(d["fields"][0]["source"], "vacancy title")
+        # still a third party / unknown when it is not the role question
+        self.unknown("Which location are you applying for?", "third_party")
+
+    def test_applied_role_choice_field(self):
+        opts = ["Frontend Engineer", "Senior Backend Engineer", "Designer"]
+        self.assertEqual(self.answer("Which role?", "select", opts, job_title="senior backend engineer"), "Senior Backend Engineer")
+        self.unknown("Which role?", "applied_role:options", "select", opts, job_title="Designer (Remote)")  # no containment matching
+        self.unknown("Which role?", "applied_role:options", "select", opts, job_title="Backend")
+        self.unknown("Which role?", "applied_role:options", "select", opts, job_title="Product Manager")
+        self.unknown("Which role?", "applied_role:options", "select", ["Backend Engineer", "Senior Backend Engineer"], job_title="Backend")
+        self.unknown("Which role?", "applied_role", "select", opts)
+        code, _, d = self.run_form("Which role?", required=False)
+        self.assertIsNone(code)
+        self.assertEqual(d["blank_optional"], ["Which role?"])
+
+    # ---- consent
+    def test_consent_mentioning_the_company_is_a_declaration_not_third_party(self):
+        for label in ("I consent to the Company processing my personal data for recruitment purposes",
+                      "I agree that the company may retain my data (GDPR)"):
+            code, _, d = self.run_form(label, "checkbox")
+            self.assertIsNone(code, (label, d["unknown_fields"]))
+            self.assertEqual(d["fields"][0]["category"], "consent_declaration")
+        # a person-related consent stays third_party
+        self.unknown("I consent to the recruiter sharing my data", "third_party", "checkbox")
+
+    # ---- merge
+    def test_user_entry_with_same_key_and_value_gets_the_union_of_patterns(self):
+        url = self.base["links"]["github"]
+        user = [{"key": "github", "patterns": ["my code"], "value": url, "source": "user"}]
+        merged = rules.merge_known_answers(user, rules.derived_known_answers(self.base))
+        self.assertEqual(merged[0]["key"], "github")
+        self.assertEqual(merged[0]["patterns"][0], "my code")
+        self.assertIn(rules._P_GITHUB[0], merged[0]["patterns"])
+        self.assertEqual(sum(1 for e in merged if e["key"] == "github"), 1)
+        prof = self.profile(known_answers=user)
+        self.assertEqual(self.answer("My code", profile=prof), url)
+        self.assertEqual(self.answer("GitHub", profile=prof), url)
+
+    def test_user_entry_with_same_key_and_different_value_shadows_the_derived_one(self):
+        user = [{"key": "github", "patterns": ["my code"], "value": "https://github.com/other", "source": "user"}]
+        merged = rules.merge_known_answers(user, rules.derived_known_answers(self.base))
+        self.assertEqual([e["value"] for e in merged if e["key"] == "github"], ["https://github.com/other"])
+        prof = self.profile(known_answers=user)
+        self.assertEqual(self.answer("My code", profile=prof), "https://github.com/other")
+        self.unknown("GitHub", "label:github", profile=prof)
+        # user entries come first, derived ones after
+        self.assertEqual(merged[0]["key"], "github")
+        self.assertEqual(self.answer("City", profile=prof), "Lagos")
+
+    def test_derived_entries_skip_missing_values(self):
+        p = self.profile(links={"linkedin": "", "github": None}, known_answers=[])
+        keys = {e["key"] for e in rules.derived_known_answers(p)}
+        self.assertNotIn("github", keys)
+        self.assertNotIn("linkedin", keys)
+        self.assertNotIn("github_username", keys)
+        self.assertIn("first_name", keys)
+        p["location"].pop("city")
+        self.assertNotIn("city", {e["key"] for e in rules.derived_known_answers(p)})
+        q = self.profile(work_preferences={"relocation": "maybe"})
+        self.assertNotIn("willing_to_relocate", {e["key"] for e in rules.derived_known_answers(q)})
+
+    def test_derived_education_and_location_extras(self):
+        d = {e["key"]: e["value"] for e in rules.derived_known_answers(self.base)}
+        self.assertEqual(d["highest_education"], "BSc Computer Science, Example University")
+        self.assertEqual(d["field_of_study"], "Computer Science")
+        self.assertEqual(d["school"], "Example University")
+        self.assertEqual(d["graduation_year_bachelor"], "2018")
+        self.assertEqual(d["timezone"], "Africa/Lagos (UTC+1)")
+        self.assertNotIn("state", d)
+        self.assertNotIn("address", d)
+        edu = [dict(self.base["education"][0], qualification="MBA in Finance", year=None)]
+        d2 = {e["key"]: e["value"] for e in rules.derived_known_answers(self.profile(education=edu))}
+        self.assertEqual(d2["field_of_study"], "Finance")
+        self.assertNotIn("graduation_year_bachelor", d2)
+        loc = dict(self.base["location"], state="Lagos State", address="1 Marina Road", postal_code="100001")
+        d3 = {e["key"]: e["value"] for e in rules.derived_known_answers(self.profile(location=loc))}
+        self.assertEqual((d3["state"], d3["address"], d3["postal_code"]), ("Lagos State", "1 Marina Road", "100001"))
+
+    def test_resides_in_home_country_is_built_from_the_profile(self):
+        p = self.profile(known_answers=[])
+        self.assertEqual(self.answer("Do you currently live in Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
+        self.assertEqual(self.answer("Are you based in Lagos, Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
+        p["unknown_patterns"] = [e for e in p["unknown_patterns"] if not e["category"].startswith("residence_outside")]  # built-in only
+        for label in ("Do you currently live in Kenya?", "Are you currently based in Germany?", "Are you a resident of the United States?"):
+            self.unknown(label, "residence_outside_home", "radio", ["Yes", "No"], profile=p)
+
+    def test_empty_known_answers_still_answers_the_basics(self):
+        p = self.profile(known_answers=[])
+        for label, kind, opts, want in (
+            ("First name", "text", None, "Jane"), ("Email", "text", None, "jane@example.com"), ("Phone", "text", None, "+44 7700 900123"),
+            ("City", "text", None, "Lagos"), ("Country", "text", None, "Nigeria"), ("Location", "text", None, "Lagos, Nigeria"),
+            ("LinkedIn Profile", "text", None, "https://www.linkedin.com/in/jane-doe-example/"),
+            ("GitHub", "text", None, "https://github.com/janedoe-example"), ("Portfolio URL", "text", None, "https://janedoe.example.com/"),
+            ("Total years of professional experience", "text", None, "7"), ("Are you willing to relocate?", "radio", ["Yes", "No"], "Yes"),
+            ("Resume/CV", "file", None, "<CV>"), ("How did you hear about us?", "text", None, "<SOURCE>"),
+            ("Time zone", "text", None, "Africa/Lagos (UTC+1)"),
+        ):
+            self.assertEqual(self.answer(label, kind, opts, profile=p), want, label)
+
+    # ---- narratives and cover letters
+    def test_about_you_is_a_narrative(self):
+        self.unknown("About you", "narrative", "textarea")
+        on = self.profile(answers_policy={"generate_narratives": True})
+        code, _, d = self.run_form("About you", "textarea", profile=on)
+        self.assertIsNone(code)
+        self.assertEqual([g["label"] for g in d["generate"]], ["About you"])
+        for label in ("Introduce yourself", "Short bio"):
+            self.assertEqual(self.run_form(label, "textarea", profile=on)[2]["fields"][0]["status"], "generate", label)
+
+    def test_cover_letter_is_generated_only_when_narratives_are_allowed(self):
+        self.unknown("Cover letter", "cover_letter", "textarea")
+        on = self.profile(answers_policy={"generate_narratives": True})
+        code, _, d = self.run_form("Cover letter", "textarea", profile=on)
+        self.assertIsNone(code)
+        self.assertEqual(d["fields"][0]["status"], "generate")
+        self.assertEqual(d["fields"][0]["question_key"], "narrative")
+        self.assertEqual([g["label"] for g in d["generate"]], ["Cover letter"])
+        # optional stays blank, a file upload is never generated
+        code, _, d = self.run_form("Cover letter", "textarea", required=False, profile=on)
+        self.assertEqual(d["blank_optional"], ["Cover letter"])
+        code, _, d = self.run_form("Cover letter", "file", profile=on)
+        self.assertEqual(d["generate"], [])
+        self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")
+
+    # ---- technology years
+    def test_domain_skill_years_from_titles_are_capped_at_total_experience(self):
+        exp = [
+            {"name": "A", "kind": "employment", "title": "Full-Stack Developer", "start": "2010-01", "end": "2014-01", "technologies": []},
+            {"name": "B", "kind": "employment", "title": "Front End Engineer", "start": "2019-01", "end": "2021-01", "technologies": []},
+            {"name": "C", "kind": "contract", "title": "Backend Contractor", "start": "2021-01", "end": "2021-06", "technologies": []},
+            {"name": "D", "kind": "employment", "title": "DevOps Engineer", "start": "2022-01", "end": "present", "technologies": []},
+        ]
+        p = self.profile(experience=exp, facts=dict(self.base["facts"], skill_years={"devops": 2}))
+        with unittest.mock.patch.dict(os.environ, {"JOBSEARCH_TODAY": "2026-12"}):
+            sy = rules.merged_facts(p)["skill_years"]
+            self.assertEqual(sy["fullstack"], 4)
+            self.assertEqual(sy["frontend"], 2)
+            self.assertNotIn("backend", sy)         # 5 months
+            self.assertEqual(sy["devops"], 2)       # facts.skill_years overrides the derived 4 (capped at 7 anyway)
+            self.assertEqual(self.answer("Years of full-stack experience", profile=p), "4")
+            self.assertEqual(self.answer("How many years of front-end experience do you have?", profile=p), "2")
+            self.unknown("Years of back end experience", "skill_years:backend", profile=p)
+            capped = dict(p, years_experience=3)
+            self.assertEqual(rules.merged_facts(capped)["skill_years"]["fullstack"], 3)
+            self.assertEqual(self.answer("Years of full stack development experience", profile=capped), "3")
+            # a technology named in the CV is never overridden by the title-derived span
+            exp[1]["technologies"] = ["Frontend"]
+            exp[1]["end"] = "2019-07"
+            self.assertNotIn("frontend", rules.merged_facts(p)["skill_years"])
+            exp[1]["end"] = "2021-01"
+            exp[1]["technologies"] = ["Front-End"]
+            exp[1]["start"] = "2020-01"
+            self.assertEqual(rules.merged_facts(p)["skill_years"]["frontend"], 1)
+
+    def test_fullstack_label_without_recorded_years_is_keyed_per_domain(self):
+        u = self.unknown("Years of full-stack experience", "skill_years:fullstack")
+        self.assertEqual(u["category"], "years_experience_technology")
+        self.assertEqual(self.unknown("Years of frontend experience", "skill_years:frontend")["category"], "years_experience_technology")
+
+
 def _add(name, fn):
     assert not hasattr(FormMappingTests, name), name
     setattr(FormMappingTests, name, fn)
@@ -667,6 +955,76 @@ for _label in FABRICATION_LABELS:
     _add("test_fabrication_unknown__" + _slug(_label), (lambda lb: lambda self: self.assertUnknown(lb))(_label))
 for _i, (_label, _kind, _opts, _want) in enumerate(POSITIVE_LABELS):
     _add("test_legit_answer__%02d_%s" % (_i, _slug(_label)), (lambda a: lambda self: self.assertAnswer(*a))((_label, _kind, _opts, _want)))
+
+
+class AuditFixTests(unittest.TestCase):
+    """Regressions: single-country work-auth capture, tech over domain years, exact-only derived answers, job-title options, hybrid/remote."""
+
+    # reuse the DerivedAnswersTests helpers without re-running its tests
+    setUpClass = DerivedAnswersTests.__dict__["setUpClass"]
+    profile, answer, unknown, run_form = (DerivedAnswersTests.profile, DerivedAnswersTests.answer, DerivedAnswersTests.unknown,
+                                          DerivedAnswersTests.run_form)
+
+    def facts_profile(self, countries, complete=True):
+        p = self.profile()
+        p["facts"] = dict(p.get("facts") or {}, work_authorization={"countries": countries, "complete": complete})
+        return p
+
+    def test_work_auth_alternatives_and_regions_are_unknown(self):
+        yn = ["Yes", "No"]
+        p = self.facts_profile(["FR"])
+        for label in ("Are you authorized to work in the country in which you reside or the US?",
+                      "Are you authorized to work in the EU or the UK?", "Are you authorized to work in the EU?",
+                      "Are you authorized to work in Europe?", "Are you authorized to work in France or Germany?",
+                      "Are you authorized to work in France/Germany?", "Are you authorized to work in the EEA?"):
+            self.unknown(label, "work_authorization", "radio", yn, profile=p)
+        self.assertEqual(self.answer("Are you authorized to work in France?", "radio", yn, profile=p), "Yes")
+        self.assertEqual(self.answer("Are you authorized to work in the United Kingdom?", "radio", yn, profile=p), "No")
+
+    def test_sponsorship_alternatives_are_not_answered(self):
+        p = self.facts_profile(["FR"])
+        for label in ("Do you require sponsorship to work in the EU or the UK?", "Do you require sponsorship to work in the EU?",
+                      "Will you require sponsorship in France or the US?"):
+            code, _, d = self.run_form(label, "radio", ["Yes", "No"], profile=p)
+            self.assertEqual(d["answers"], {}, label)
+        self.assertEqual(self.answer("Do you require sponsorship to work in France?", "radio", ["Yes", "No"], profile=p), "No")
+
+    def test_domain_label_with_technology(self):
+        for label in ("Years of frontend experience using Vue", "Years of front end experience with React",
+                      "Years of full stack experience with Python"):
+            techs = rules._label_techs(rules.norm_label(label))
+            self.assertEqual(len(techs), 1, label)
+            self.assertNotIn(techs[0], ("frontend", "fullstack"), label)
+        self.assertEqual(rules._label_techs("years of front end experience with react"), ["react"])
+        self.assertEqual(rules._label_techs("years of frontend experience"), ["frontend"])
+        code, _, d = self.run_form("Years of frontend experience using Vue")
+        self.assertEqual(d["answers"], {})
+        self.assertNotIn(d["unknown_fields"][0]["question_key"], ("skill_years:frontend", "skill_years:fullstack"))
+        self.assertEqual(self.answer("Years of full stack experience with Python"), "3")  # python's own skill_years, not the domain years
+
+    def test_derived_answers_are_exact_only(self):
+        for label in ("Field of study (Master's)", "Second field of study", "Minor field of study", "Preferred city of residence",
+                      "Father's given name", "Father's home country", "Willingness to relocate at your own expense"):
+            code, _, d = self.run_form(label, profile=self.profile(known_answers=[]))  # only derived entries, no user-authored ones
+            self.assertEqual(d["answers"], {}, (label, d["answers"]))
+        # the exact derived label still answers
+        self.assertEqual(self.answer("Field of study", profile=self.profile(known_answers=[])), "Computer Science")
+
+    def test_job_title_option_exact_only(self):
+        pick = rules._pick_job_title_option
+        self.assertIsNone(pick("Internal Tools Engineer", ["Intern", "Designer"]))
+        self.assertIsNone(pick("Frontend Engineer", ["Senior Frontend Engineer", "Designer"]))
+        self.assertIsNone(pick("Senior Frontend Engineer", ["Frontend Engineer"]))
+        self.assertIsNone(pick("Staff Frontend Engineer (React)", ["Frontend Engineer"]))
+        self.assertEqual(pick("Senior Frontend Engineer", ["Frontend Engineer", "Senior Frontend Engineer"]), "Senior Frontend Engineer")
+        self.assertEqual(pick("frontend  engineer", ["Frontend Engineer"]), "Frontend Engineer")
+
+    def test_open_to_hybrid_and_remote_role(self):
+        yn = ["Yes", "No"]
+        for label in ("Are you open to a hybrid role?", "Are you willing to work hybrid?", "Are you comfortable with a hybrid arrangement?"):
+            self.assertEqual(self.answer(label, "radio", yn), "Yes", label)
+        self.assertEqual(self.answer("Are you open to a remote role?", "radio", yn), "Yes")
+        self.assertEqual(self.answer("Are you open to a remote role?", "radio", yn), "Yes")
 
 
 if __name__ == "__main__":

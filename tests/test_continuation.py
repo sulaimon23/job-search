@@ -167,7 +167,7 @@ class OutreachSimulation(BaseCase):
             assert claim["claimed"]
             try:
                 r = env.run("outreach", "record", "--mode", "emails", json={"job_id": item["job_id"], "employer": item["employer"], "email": item["email"], "subject": "Hi",
-                                                                            "body": "Body", "cv_filename": "Jane_Doe_Resume.pdf", "gmail_message_ref": ref,
+                                                                            "body": env.body(item["employer"]), "cv_filename": "Jane_Doe_Resume.pdf", "gmail_message_ref": ref,
                                                                             "sent_at": T0, "status": "SENT", "run_id": run_id})
                 assert r["recorded"], r
                 return "SENT"
@@ -188,7 +188,7 @@ class OutreachSimulation(BaseCase):
         self.assertEqual(rep["emails_sent"], 10)
         self.assertEqual(rep["emails_skipped"], len(items) - 10)
         # an 11th email that really went out is still recorded (truthful log) but flagged; audit reports the overrun (BUILD-SPEC 8H)
-        r = self.run_cli("outreach", "record", json={"job_id": "JOB-99", "employer": "Z", "email": "z@z.example", "subject": "s", "body": "b",
+        r = self.run_cli("outreach", "record", json={"job_id": "JOB-99", "employer": "Z", "email": "z@z.example", "subject": "s", "body": self.env.body("Z"),
                                                        "gmail_message_ref": "gmail-msg-99", "sent_at": T0, "status": "SENT", "run_id": run_id})
         self.assertTrue(r["recorded"], r)
         self.assertEqual(r["violations"], ["QUOTA_EXCEEDED"])

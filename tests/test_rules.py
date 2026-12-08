@@ -486,6 +486,72 @@ class GeographyBlocTests(BaseCase):
         self.assertEqual(self.geo("NG", "africa", accepted_regions=["West Africa"])["code"], "SKIPPED_GEO_UNVERIFIED")
 
 
+class GeoLeniencyTests(BaseCase):
+    """work_preferences.apply_if_geo_unverified: plain remote that neither confirms nor excludes the candidate proceeds."""
+    def geo(self, flag, geo=None, **extra):
+        def edit(p):
+            if flag is None:
+                p["work_preferences"].pop("apply_if_geo_unverified", None)
+            else:
+                p["work_preferences"]["apply_if_geo_unverified"] = flag
+        edit_profile(self.env, edit)
+        payload = {"checks": ["geography"]}
+        if geo is not None:
+            payload["geo"] = geo
+        return self.run_cli("rules", "evaluate", json=payload)
+
+    def test_plain_remote_proceeds_and_is_flagged(self):
+        r = self.geo(True, {"work_mode": "remote"})
+        self.assertEqual(r["decision"], "proceed", r)
+        self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_missing_or_empty_geo_is_not_lenient(self):
+        for geo in (None, {}):
+            r = self.geo(True, geo)
+            self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", (geo, r))
+
+    def test_free_text_onsite_and_hybrid_modes_are_not_lenient(self):
+        for mode in ("Office-based", "Onsite - Berlin", "Hybrid (3 days/week)", "In-office", "On-site", "On site"):
+            self.assertEqual(self.geo(True, {"work_mode": mode})["code"], "SKIPPED_GEO_UNVERIFIED", mode)
+        for mode in ("remote", "Fully remote", "Remote-first"):
+            self.assertEqual(self.geo(True, {"work_mode": mode})["decision"], "proceed", mode)
+
+    def test_confirmed_eligibility_is_not_flagged(self):
+        r = self.geo(True, {"work_mode": "remote", "accepted_countries": ["NG"]})
+        self.assertEqual(r["decision"], "proceed")
+        self.assertFalse(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_explicit_exclusion_and_residence_requirements_still_skip(self):
+        self.assertEqual(self.geo(True, {"work_mode": "remote", "excluded_countries": ["NG"]})["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo(True, {"work_mode": "remote", "excluded_countries": ["Africa"]})["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo(True, {"work_mode": "remote", "requires_residence_in": ["DE"]})["code"], "SKIPPED_GEO_RESTRICTED")
+
+    def test_work_authorization_requirement_still_skips(self):
+        r = self.geo(True, {"work_mode": "remote", "requires_existing_work_authorization": True})
+        self.assertEqual(r["code"], "SKIPPED_WORK_AUTH_REQUIRED")
+
+    def test_timezone_window_excluding_the_candidate_still_skips(self):
+        r = self.geo(True, {"work_mode": "remote", "timezone_utc_min": -8, "timezone_utc_max": -5})
+        self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED")
+
+    def test_onsite_or_hybrid_abroad_without_relocation_still_unverified(self):
+        for mode in ("onsite", "hybrid"):
+            r = self.geo(True, {"work_mode": mode, "role_country": "DE"})
+            self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", (mode, r))
+            self.assertFalse(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_false_keeps_the_strict_behaviour(self):
+        for geo in ({"work_mode": "remote"}, {}):
+            r = self.geo(False, geo)
+            self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", (geo, r))
+            self.assertFalse(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_absent_key_defaults_to_lenient(self):
+        r = self.geo(None, {"work_mode": "remote"})
+        self.assertEqual(r["decision"], "proceed", r)
+        self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
+
+
 class UnstatedPayTests(unittest.TestCase):
     def code(self, comp, flag=True):
         floor = resolve_floor({"minimum_compensation": {"amount": 3000, "currency": "USD", "period": "month", "apply_if_unstated": flag}}, None)

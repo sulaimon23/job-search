@@ -112,7 +112,9 @@ def derive_facts(j, ev):
     elif geo.get("visa_sponsorship") is False:
         out["visa_sponsorship"] = "No"
     g = ev["checks"]["geography"]
-    if g["status"] == "pass":
+    if g["status"] == "pass" and g.get("unverified_allowed"):
+        out["home_eligibility"] = "Unverified"  # applied to under apply_if_geo_unverified; the listing never confirmed it
+    elif g["status"] == "pass":
         out["home_eligibility"] = "Yes"
     elif g["code"] in ("SKIPPED_GEO_RESTRICTED", "SKIPPED_WORK_AUTH_REQUIRED"):
         out["home_eligibility"] = "No"

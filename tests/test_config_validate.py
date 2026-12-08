@@ -241,5 +241,47 @@ class ConfigValidateTests(unittest.TestCase):
         self.assertFails("answers_policy: expected object")
 
 
+    def test_new_optional_keys_have_type_checks(self):
+        cases = (
+            (lambda o: o["work_preferences"].update(apply_if_geo_unverified="yes"), "work_preferences.apply_if_geo_unverified"),
+            (lambda o: o.update(outreach=[]), "outreach: expected object"),
+            (lambda o: o.update(outreach={"experience_line": 5}), "outreach.experience_line"),
+            (lambda o: o.update(outreach={"experience_line": "  "}), "outreach.experience_line"),
+            (lambda o: o["facts"]["work_authorization"].update(complete="yes"), "facts.work_authorization.complete"),
+            (lambda o: o["location"].update(address=12), "location.address"),
+            (lambda o: o["location"].update(postal_code=100001), "location.postal_code"),
+        )
+        for fn, needle in cases:
+            self.setUp()
+            self._edit("candidate-profile.json", fn)
+            self.assertFails(needle)
+
+    def test_new_optional_keys_accepted(self):
+        def edit(o):
+            o["work_preferences"]["apply_if_geo_unverified"] = True
+            o["facts"]["work_authorization"]["complete"] = True
+            o["location"].update(address="1 Marina Road", postal_code="100001")
+        self._edit("candidate-profile.json", edit)
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertFalse(any("outreach.experience_line" in w for w in r["warnings"]), r["warnings"])
+
+    def test_missing_experience_line_warns(self):
+        for fn in (lambda o: o["outreach"].pop("experience_line"), lambda o: o.pop("outreach")):
+            self.setUp()
+            self._edit("candidate-profile.json", fn)
+            r = self.validate()
+            self.assertTrue(r["ok"], r["errors"])
+            self.assertTrue(any("outreach.experience_line: not set" in w for w in r["warnings"]), r["warnings"])
+
+    def test_empty_known_answers_is_valid(self):
+        self._edit("candidate-profile.json", lambda o: o.update(known_answers=[]))
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        # present entries keep their shape checks
+        self._edit("candidate-profile.json", lambda o: o.update(known_answers=[{"key": "x", "patterns": ["x"]}]))
+        self.assertFails("known_answers[0]: missing required key")
+
+
 if __name__ == "__main__":
     unittest.main()

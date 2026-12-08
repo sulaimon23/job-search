@@ -26,7 +26,7 @@ SPEC_HEADERS = {
 
 
 def send(env, n, sent_at=T0, **kw):
-    d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "Subj %d" % n, "body": "Body %d" % n,
+    d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "Subj %d" % n, "body": env.body("Emp %d" % n),
          "cv_filename": "Jane_Doe_Resume.pdf", "gmail_message_ref": "gm-%d" % n, "sent_at": sent_at, "status": "SENT"}
     d.update(kw)
     return env.run("outreach", "record", json=d)

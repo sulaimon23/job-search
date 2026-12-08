@@ -6,7 +6,7 @@ from tests.test_state import send
 
 
 def draft(env, n, **kw):
-    d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "Subj %d" % n, "body": "Body %d" % n,
+    d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "Subj %d" % n, "body": env.body("Emp %d" % n),
          "cv_filename": "Jane_Doe_Resume.pdf", "gmail_confirmation": "draft 'Subj %d' saved 2026-03-10T10:00Z" % n, "status": "DRAFTED"}
     d.update(kw)
     return env.run("outreach", "record", json=d)
@@ -42,7 +42,7 @@ class DraftedTests(BaseCase):
     def test_opportunity_status_and_candidates(self):
         jid = self.run_cli("opp", "upsert", json={"employer": "Emp1", "title": "T", "job_url": "https://e1.example/j", "status": "QUALIFIED"})["job_id"]
         self.assertEqual([c["job_id"] for c in self.run_cli("opp", "outreach-candidates")["candidates"]], [jid])
-        draft(self.env, 1, job_id=jid)
+        draft(self.env, 1, job_id=jid, body=self.env.body("Emp1"))
         self.assertEqual(self.env.sql("SELECT outreach_status s FROM opportunities WHERE job_id=?", (jid,))[0]["s"], "DRAFTED")
         self.assertEqual(self.run_cli("opp", "outreach-candidates")["candidates"], [])
         self.run_cli("opp", "set", "--job-id", jid, "--outreach-status", "DRAFTED")  # enum accepts DRAFTED

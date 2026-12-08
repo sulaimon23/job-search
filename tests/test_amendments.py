@@ -340,7 +340,7 @@ class TruthfulSendTests(BaseCase):
     """8H + review items 3/11."""
 
     def send(self, n, **kw):
-        d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "s", "body": "b",
+        d = {"job_id": "J-%d" % n, "employer": "Emp %d" % n, "email": "p%d@e%d.example" % (n, n), "subject": "s", "body": self.env.body("Emp %d" % n),
              "gmail_message_ref": "gm-%d" % n, "sent_at": T0, "status": "SENT"}
         d.update(kw)
         return self.run_cli("outreach", "record", json=d)
@@ -377,10 +377,10 @@ class TruthfulSendTests(BaseCase):
         self.assertEqual(self.send(9, gmail_message_ref="", gmail_confirmation="")["code"], "EVIDENCE_REQUIRED")
 
     def test_override_reason_field_is_required_and_stored(self):
-        self.send(1, employer="Initech")
-        r = self.send(2, employer="Initech", email="other@initech.example", reason="documented")  # `reason` is not an override
+        self.send(1, employer="Initech", body=self.env.body("Initech"))
+        r = self.send(2, employer="Initech", body=self.env.body("Initech"), email="other@initech.example", reason="documented")  # `reason` is not an override
         self.assertEqual(r["violations"], ["DUPLICATE_OUTREACH"])
-        r = self.send(3, employer="Initech", email="third@initech.example", override_reason="different team; CTO asked to contact")
+        r = self.send(3, employer="Initech", body=self.env.body("Initech"), email="third@initech.example", override_reason="different team; CTO asked to contact")
         self.assertEqual(r["violations"], [])
         self.assertEqual(self.env.sql("SELECT override_reason FROM outreach WHERE gmail_message_ref='gm-3'")[0]["override_reason"],
                          "different team; CTO asked to contact")
