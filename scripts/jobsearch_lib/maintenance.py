@@ -15,7 +15,7 @@ RUN_REFS = (("opportunities", "created_run_id"), ("opportunities", "qualified_ru
             ("input_requests", "run_id"), ("form_snapshots", "run_id"), ("dispatches", "run_id"), ("run_source_stats", "run_id"),
             ("sources", "last_run_id"))
 # Any of these means the source produced at least one job worth applying to.
-QUALIFIED_STATUSES = ("QUALIFIED", "APPLYING", "APPLIED", "NEEDS_INPUT", "UNCONFIRMED")
+QUALIFIED_STATUSES = ("QUALIFIED", "APPLYING", "APPLIED", "NEEDS_INPUT", "UNCONFIRMED", "BLOCKED_MANUAL_VERIFICATION")
 RETIRE_KINDS = ("job_board", "employer", "ats")
 # Only sources still being served can be retired; blocked ones are already out of rotation and keep their status.
 RETIRABLE_STATUSES = ("pending", "in_progress")

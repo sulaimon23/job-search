@@ -320,6 +320,15 @@ class TransientSkipTests(BaseCase):
         o = self.opp()
         self.assertEqual((o["status"], o["application_status"]), ("SKIPPED", "SKIPPED"))
 
+    def test_form_extraction_unverified_is_transient(self):
+        # regression: a dropdown that failed to hydrate even after a bounded retry must stay retryable,
+        # never treated the same as a genuine unanswerable-field rejection
+        self.run_cli("opp", "set", "--job-id", self.jid, "--status", "APPLYING")
+        r = self.skip("SKIPPED_FORM_EXTRACTION_UNVERIFIED", "application")
+        self.assertTrue(r["transient"] and r["retryable"], r)
+        o = self.opp()
+        self.assertEqual((o["status"], o["application_status"]), ("QUALIFIED", ""))
+
     def test_transient_skip_does_not_create_dead_stub(self):
         r = self.run_cli("skip", "record", json={"url": "https://new.example/9", "employer": "New", "title": "X", "code": "SKIPPED_BROWSER_UNAVAILABLE",
                                                   "phase": "application"})

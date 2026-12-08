@@ -17,8 +17,14 @@ from .rules import SKIP_CODES
 QUOTA_LIMIT = 10
 FOLLOWUP_DAYS = 7
 EMPLOYER_WINDOW_DAYS = 30
-OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED", "NEEDS_INPUT", "UNCONFIRMED"]
-APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED", "NEEDS_INPUT", "UNCONFIRMED"]
+OPP_STATUS = ["NEW", "QUALIFIED", "APPLYING", "APPLIED", "SKIPPED", "FAILED", "CLOSED", "NEEDS_INPUT", "UNCONFIRMED", "BLOCKED_MANUAL_VERIFICATION"]
+APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED", "NEEDS_INPUT", "UNCONFIRMED", "BLOCKED_MANUAL_VERIFICATION"]
+# A CAPTCHA/verification wall hit only after the form was already filled in: the answers were good, just never
+# submitted. Recorded distinctly from a permanent SKIPPED (opp/application_status BLOCKED_MANUAL_VERIFICATION) so
+# it keeps surfacing in `report`'s manual_handoff across runs, instead of a one-run mention followed by silent,
+# irreversible loss. Never auto-resubmitted: it is outside QUALIFIABLE_STATUSES, so `job qualify`/`start-apply`
+# never touch it again; only a human (`app record`, after finishing it by hand) or an explicit `skip record` moves it on.
+MANUAL_VERIFICATION_CODE = "SKIPPED_CAPTCHA_OR_VERIFICATION"
 OUT_STATUS = ["", "PENDING", "SENT", "DRAFTED", "SKIPPED", "FAILED", "REPLIED"]
 SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked"]
 COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
@@ -334,8 +340,19 @@ def _finite_or_none(field, v):
     return f
 
 
+def _reject_linkedin_url(out, field, rejected, expect):
+    """Drop ``out[field]`` and note it in ``rejected`` when it is not a linkedin.com URL shaped like ``expect``
+    ('post' or 'profile'). A non-LinkedIn aggregator URL or the wrong LinkedIn shape (e.g. a /in/ profile link
+    used in place of a post URL) is rejected the same way; a LinkedIn job-view URL used as ``job_url`` is a
+    separate, legitimate case (an ATS identity, see ``canon.ats_keys``) and is never touched here."""
+    v = out.get(field)
+    if v and not rules.check_linkedin_url(v, expect):
+        rejected.append({"field": field, "url": v, "reason": "not a linkedin.com/%s URL" % expect})
+        out[field] = ""
+
+
 def _normalise_opp_input(p):
-    """Apply aliases, flatten post_author, coerce types. Returns (clean dict, ignored_keys, truncated)."""
+    """Apply aliases, flatten post_author, coerce types. Returns (clean dict, ignored_keys, truncated, rejected_linkedin_urls)."""
     p = dict(p or {})
     ignored = []
     out = {}
@@ -375,7 +392,11 @@ def _normalise_opp_input(p):
     out["status"] = norm_opp_status(p.get("status"))
     out["application_status"] = _s(p.get("application_status")).upper()
     out["outreach_status"] = _s(p.get("outreach_status")).upper()
-    return out, ignored, truncated
+    rejected = []
+    if out.get("source_platform", "").lower() == "linkedin":
+        _reject_linkedin_url(out, "source_post_url", rejected, expect="post")
+    _reject_linkedin_url(out, "post_author_linkedin", rejected, expect="profile")
+    return out, ignored, truncated, rejected
 
 
 def _ats_identity(p):
@@ -594,7 +615,7 @@ def _match_opp(conn, p, keys, merge=True):
 
 
 def opp_upsert(conn, raw):
-    p, ignored, truncated = _normalise_opp_input(raw)
+    p, ignored, truncated, rejected = _normalise_opp_input(raw)
     keys = _opp_keys(p)
     if not keys:
         raise UsageError("opp upsert needs job_url/application_url or employer+title")
@@ -605,6 +626,8 @@ def opp_upsert(conn, raw):
     extra = {"ignored_keys": ignored}
     if truncated:
         extra["truncated"] = truncated
+    if rejected:
+        extra["rejected_linkedin_urls"] = rejected
     with db.tx(conn):
         matched = _match_opp(conn, p, keys)
         if matched:
@@ -1068,7 +1091,12 @@ def _contact_merge_candidate(conn, flds):
 def contact_upsert(conn, p):
     require_text(p, "email", "linkedin_url", "employer", "name", "position", "title", "verification_status", "source_post_url", "job_id",
                  "notes", "email_source", "run_id")
-    key = _contact_key(p.get("email"), p.get("linkedin_url"))
+    linkedin_url = _s(p.get("linkedin_url"))
+    rejected = []
+    if linkedin_url and not rules.check_linkedin_url(linkedin_url, "profile"):
+        rejected.append({"field": "linkedin_url", "url": linkedin_url, "reason": "not a linkedin.com/profile URL"})
+        linkedin_url = ""
+    key = _contact_key(p.get("email"), linkedin_url)
     if not key:
         raise UsageError("contact upsert needs email or linkedin_url")
     cid = "C-" + sha1_hex(key)[:10]
@@ -1076,7 +1104,7 @@ def contact_upsert(conn, p):
     with db.tx(conn):
         row = conn.execute("SELECT * FROM contacts WHERE contact_key=?", (key,)).fetchone()
         flds = {"employer": _s(p.get("employer")), "name": _s(p.get("name")), "position": _s(p.get("position")) or _s(p.get("title")),
-                "email": norm_email(p.get("email")), "linkedin_url": canonical_linkedin(p.get("linkedin_url")),
+                "email": norm_email(p.get("email")), "linkedin_url": canonical_linkedin(linkedin_url),
                 "verification_status": _s(p.get("verification_status")), "source_post_url": _s(p.get("source_post_url")),
                 "job_id": _s(p.get("job_id")), "notes": _s(p.get("notes")), "email_source": _s(p.get("email_source"))}
         merged = False
@@ -1095,13 +1123,18 @@ def contact_upsert(conn, p):
             out = {"contact_id": row["contact_id"], "created": False}
             if merged:
                 out["merged"] = True
+            if rejected:
+                out["rejected_linkedin_urls"] = rejected
             return out
         conn.execute(
             """INSERT INTO contacts(contact_id,contact_key,employer,employer_norm,name,position,email,linkedin_url,verification_status,source_post_url,
                  job_id,notes,run_id,created_at,updated_at,email_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (cid, key, flds["employer"], norm_employer(flds["employer"]), flds["name"], flds["position"], flds["email"], flds["linkedin_url"],
              flds["verification_status"], flds["source_post_url"], flds["job_id"], flds["notes"], _s(p.get("run_id")), now, now, flds["email_source"]))
-    return {"contact_id": cid, "created": True}
+    out = {"contact_id": cid, "created": True}
+    if rejected:
+        out["rejected_linkedin_urls"] = rejected
+    return out
 
 
 def contact_list(conn, job_id=None, employer=None, limit=500):
@@ -1376,7 +1409,7 @@ PHASE_ALIASES = {"job_discovery": "discovery", "job_qualification": "qualificati
 PHASE_JOB = ("discovery", "qualification", "application")
 PHASE_OUTREACH = ("signal", "outreach")
 TRANSIENT_CODES = ("SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
-                   "SKIPPED_CV_UNAVAILABLE")
+                   "SKIPPED_CV_UNAVAILABLE", "SKIPPED_FORM_EXTRACTION_UNVERIFIED")
 MAX_LOCK_TTL = 7 * 24 * 3600
 LOCK_PREFIXES = ("", "job:", "app:", "outreach:")  # per-job keys (job_lock_keys); lock claim accepts any non-empty key
 WORK_LOCK_PREFIXES = ("source:", "country:")  # parallel discovery: `source next --claim` and `lock claim --key country:<ISO2>`
@@ -1440,6 +1473,7 @@ def skip_record(conn, p):
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (key, url, p.get("employer"), p.get("title"), p.get("source_id"), p.get("country"), code, reason,
              _s(p.get("alternative_source_used")), jid, phase, run_id, now, 1 if transient else 0))  # a boolean is stored as "True"/"False", as before
+        manual_verification = (not transient and phase in PHASE_JOB and code == MANUAL_VERIFICATION_CODE and bool(p.get("form_filled")))
         if jid:
             if transient:
                 if phase in PHASE_OUTREACH:
@@ -1448,6 +1482,10 @@ def skip_record(conn, p):
                     conn.execute("UPDATE opportunities SET status='QUALIFIED', updated_at=? WHERE job_id=? AND status='APPLYING'", (now, jid))
             elif phase in PHASE_OUTREACH:
                 conn.execute("UPDATE opportunities SET outreach_status=CASE WHEN outreach_status IN ('SENT','REPLIED') THEN outreach_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+            elif manual_verification:
+                conn.execute("UPDATE opportunities SET status=CASE WHEN status IN ('APPLIED','UNCONFIRMED') THEN status ELSE 'BLOCKED_MANUAL_VERIFICATION' END, "
+                             "application_status=CASE WHEN application_status IN ('SUBMITTED','UNCONFIRMED') THEN application_status ELSE 'BLOCKED_MANUAL_VERIFICATION' END, "
+                             "updated_at=? WHERE job_id=?", (now, jid))
             elif phase in PHASE_JOB:
                 conn.execute("UPDATE opportunities SET status=CASE WHEN status IN ('APPLIED','UNCONFIRMED') THEN status ELSE 'SKIPPED' END, "
                              "application_status=CASE WHEN application_status IN ('SUBMITTED','UNCONFIRMED') THEN application_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
@@ -1456,7 +1494,7 @@ def skip_record(conn, p):
         released = lock_release_keys(conn, job_lock_keys(jid) + [url, canonical_url(url) if url else "", _s(p.get("lock_key"))], owner=_s(p.get("owner")) or None)
     sid = conn.execute("SELECT id FROM skipped_items WHERE skip_key=?", (key,)).fetchone()["id"]
     return {"recorded": True, "next": "continue", "skip_id": sid, "created": cur.rowcount > 0, "job_id": jid or None, "locks_released": released,
-            "phase": phase, "transient": transient, "retryable": transient}
+            "phase": phase, "transient": transient, "retryable": transient, "manual_verification": manual_verification}
 
 
 def lock_claim(conn, key, ttl=1800, owner=None):
@@ -1539,7 +1577,7 @@ def checkpoint_load(conn, mode):
 
 
 # ------------------------------------------------------------------ input requests (parked jobs awaiting facts from the user)
-NON_RESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled")  # mirrors rules.UNRESOLVABLE_CATEGORIES
+NON_RESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled", "options_unverified")  # mirrors rules.UNRESOLVABLE_CATEGORIES
 INPUT_STATUSES = ("OPEN", "RESOLVED", "DISMISSED")
 
 
@@ -1711,6 +1749,52 @@ def input_resolve(conn, profile, dry_run=False):
     if errors:
         out["errors"] = errors
     return out
+
+
+# Skip codes that reflect the current policy/profile config (home country, minimum_compensation, locality,
+# apply_if_unstated, ...) rather than the vacancy or the site itself. Only these are worth re-checking after a
+# config change; a technical mismatch, a closed vacancy or a login wall does not become true or false by editing
+# candidate-profile.json, so re-running those checks would be a no-op at best and misleading at worst.
+RECONSIDERABLE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_GEO_UNVERIFIED", "SKIPPED_WORK_AUTH_REQUIRED",
+                        "SKIPPED_LOCALITY_OUT_OF_SCOPE", "SKIPPED_BELOW_MIN_COMPENSATION", "SKIPPED_COMPENSATION_UNVERIFIED")
+
+
+def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregions=None, dry_run=False):
+    """Re-run the geography/compensation checks of every SKIPPED job whose last qualification skip was one of
+    RECONSIDERABLE_CODES against the CURRENT profile, using the geo/compensation facts recorded at qualify time
+    (opportunities.geo_facts/comp_facts). A job that now passes both checks is requeued to QUALIFIED (application
+    status cleared) for the next run to pick up; nothing else (CV selection, technical fit, form answers) is
+    re-derived here, since job qualify/start-apply redoes that fresh anyway."""
+    now = db.now_iso()
+    requeued, unchanged, blocked, no_facts = [], [], [], []
+    with db.tx(conn):
+        rows = conn.execute(
+            "SELECT o.job_id, o.geo_facts, o.comp_facts, o.country, "
+            "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id AND si.phase='qualification' "
+            " ORDER BY si.id DESC LIMIT 1) AS last_code "
+            "FROM opportunities o WHERE o.status='SKIPPED' ORDER BY o.job_id").fetchall()
+        for r in rows:
+            jid, code = r["job_id"], r["last_code"]
+            if code not in RECONSIDERABLE_CODES:
+                continue
+            geo, comp = db.jload(r["geo_facts"]), db.jload(r["comp_facts"])
+            if geo is None and comp is None:
+                no_facts.append(jid)
+                continue
+            live = _live_application(conn, jid)
+            if live:
+                blocked.append({"job_id": jid, "application": live})
+                continue
+            ev = rules.evaluate({"checks": ["geography", "compensation"], "geo": geo, "compensation": comp, "country": r["country"]},
+                                 profile, [], fx_fn, country_regions, country_subregions)
+            if ev["decision"] == "proceed":
+                requeued.append(jid)
+                if not dry_run:
+                    conn.execute("UPDATE opportunities SET status='QUALIFIED', application_status='', updated_at=? WHERE job_id=?", (now, jid))
+                    _event(conn, "", "requalify_resolved", "%s@%s" % (jid, now), "was %s, now passes under the current profile" % code)
+            else:
+                unchanged.append({"job_id": jid, "code": code, "still_failing": ev["code"]})
+    return {"requeued": requeued, "unchanged": unchanged, "blocked_by_application": blocked, "no_facts": no_facts, "dry_run": bool(dry_run)}
 
 
 def input_dismiss(conn, key, reason=None, run_id=None):

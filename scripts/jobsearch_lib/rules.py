@@ -1,5 +1,6 @@
 """Deterministic skip-rule engine (BUILD-SPEC section 4)."""
 import datetime
+import difflib
 import math
 import os
 import re
@@ -18,7 +19,7 @@ SKIP_CODES = [
     "SKIPPED_BELOW_MIN_COMPENSATION", "SKIPPED_COMPENSATION_UNVERIFIED", "SKIPPED_TECHNICAL_MISMATCH", "SKIPPED_CV_UNAVAILABLE",
     "SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH", "SKIPPED_DO_NOT_CONTACT", "SKIPPED_NO_VERIFIED_EMAIL",
     "SKIPPED_NO_CONTACT_FOUND", "SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
-    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN", "SKIPPED_LOCALITY_OUT_OF_SCOPE",
+    "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN", "SKIPPED_LOCALITY_OUT_OF_SCOPE", "SKIPPED_FORM_EXTRACTION_UNVERIFIED",
 ]
 CHECK_ORDER = ["platform", "access", "geography", "compensation", "technical", "form"]
 WORLDWIDE_REGIONS = {"worldwide", "global", "anywhere", "world"}
@@ -109,6 +110,47 @@ def check_platform(urls, excluded):
                     if m not in matches:
                         matches.append(m)
     return matches
+
+
+# ---------------------------------------------------------------- LinkedIn URL shape (hiring-signal discovery)
+LINKEDIN_HOST = {"host_suffixes": ["linkedin.com"]}
+_LINKEDIN_PATH_KINDS = (
+    ("post", re.compile(r"^/(posts|feed/update|pulse)(/|$)", re.I)),
+    ("profile", re.compile(r"^/in/", re.I)),
+    ("company", re.compile(r"^/company/", re.I)),
+    ("jobs", re.compile(r"^/jobs/", re.I)),
+)
+
+
+def _url_host(url):
+    u = str(url or "").strip()
+    if not u:
+        return None, None
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", u, re.I):
+        u = "https://" + u
+    try:
+        p = urlsplit(u)
+    except ValueError:
+        return None, None
+    return (p.hostname or "").lower().rstrip("."), p.path or "/"
+
+
+def linkedin_url_kind(url):
+    """Classify a LinkedIn URL as 'post' (/posts/, /feed/update/, /pulse/), 'profile' (/in/), 'company' (/company/)
+    or 'jobs' (/jobs/). None when the host is not really linkedin.com (a lookalike or a non-LinkedIn aggregator)
+    or the path matches none of the recognised shapes."""
+    host, path = _url_host(url)
+    if not host or not host_matches(host, LINKEDIN_HOST):
+        return None
+    for kind, rx in _LINKEDIN_PATH_KINDS:
+        if rx.match(path):
+            return kind
+    return None
+
+
+def check_linkedin_url(url, expect):
+    """True when ``url`` is really linkedin.com and shaped like ``expect`` ('post'/'profile'/'company'/'jobs')."""
+    return linkedin_url_kind(url) == expect
 
 
 # ---------------------------------------------------------------- strict typing helpers (BUILD-SPEC 8E)
@@ -588,7 +630,44 @@ _NARRATIVE_SENSITIVE_RX = re.compile(
     r"nationalit|citizenship|gender|ethnic|\brace\b|\bage\b|birth", re.I)
 
 
+_REGEX_META_RX = re.compile(r"[.^$*+?{}\[\]\\|()]")
+_FUZZY_TOKEN_RX = re.compile(r"[a-z0-9]+")
+_FUZZY_STOPWORDS = {"a", "an", "and", "are", "for", "in", "of", "on", "or", "the", "to", "you", "your"}
+_FUZZY_CONTAINMENT_MIN_CHARS = 8
+_FUZZY_CONTAINMENT_MIN_WORDS = 2
+_FUZZY_RATIO_MIN = 0.86
+_FUZZY_JACCARD_MIN = 0.7
+
+
+def _fuzzy_tokens(s):
+    return {w for w in _FUZZY_TOKEN_RX.findall(s) if w not in _FUZZY_STOPWORDS}
+
+
+def _label_similarity(nlabel, pattern):
+    """Conservative similarity between a normalised label and a stored known_answers pattern, treated as
+    plain text (regex metacharacters stripped: most patterns are literal copies of the label they were
+    written for, not hand-built regexes). A wrong reused answer is worse than asking the user again, so
+    this only fires for (a) one of the two strings being a long, multi-word, literal substring of the
+    other (e.g. a form's label was shortened or lengthened but kept the same core phrase), or (b) the two
+    strings being near-identical in both character sequence and word content (a trivial rewording).
+    Returns 0.0 for no match, else a confidence in (0, 1]."""
+    ptext = re.sub(r"\s+", " ", _REGEX_META_RX.sub(" ", pattern)).strip().lower()
+    if not ptext or not nlabel:
+        return 0.0
+    shorter, longer = sorted((nlabel, ptext), key=len)
+    if (len(shorter) >= _FUZZY_CONTAINMENT_MIN_CHARS and len(shorter.split()) >= _FUZZY_CONTAINMENT_MIN_WORDS
+            and shorter in longer):
+        return 0.9
+    ratio = difflib.SequenceMatcher(None, nlabel, ptext).ratio()
+    ta, tb = _fuzzy_tokens(nlabel), _fuzzy_tokens(ptext)
+    jaccard = (len(ta & tb) / len(ta | tb)) if (ta or tb) else 0.0
+    if ratio >= _FUZZY_RATIO_MIN and jaccard >= _FUZZY_JACCARD_MIN:
+        return min(ratio, jaccard)
+    return 0.0
+
+
 def _match_known(nlabel, entries, kind, yes_no):
+    candidates = []
     for e in entries:
         kinds = e.get("kinds")
         if kind == "file":
@@ -598,9 +677,24 @@ def _match_known(nlabel, entries, kind, yes_no):
             continue
         if yes_no and not e.get("boolean"):
             continue
+        candidates.append(e)
         for p in e.get("patterns", []):
             if _rx(p).fullmatch(nlabel):
                 return e
+    # No exact (regex, whole-label) match: a conservative normalised-label similarity fallback, so a
+    # reworded repeat of a question already answered isn't re-asked of the user (never for legal/boolean
+    # fields beyond what the candidate filter above already allows).
+    best, best_score = None, 0.0
+    for e in candidates:
+        for p in e.get("patterns", []):
+            score = _label_similarity(nlabel, p)
+            if score > best_score:
+                best, best_score = e, score
+    if best is not None:
+        fuzzy = dict(best)
+        fuzzy["matched_via"] = "fuzzy"
+        fuzzy["match_confidence"] = round(best_score, 2)
+        return fuzzy
     return None
 
 
@@ -1038,7 +1132,7 @@ def merged_facts(profile):
 
 
 NARRATIVE_GROUNDING = {"sources": ["cv_text", "profile.experience", "listing_text"], "max_words": 150}
-UNRESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled")
+UNRESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled", "options_unverified")
 
 
 def check_form(form, profile):
@@ -1060,7 +1154,7 @@ def check_form(form, profile):
             blank.append(label)
             entry.update(status="blank_optional", category=cat)
             return False
-        qk = qkey or ("label:" + nl if cat in ("unmapped", "unlabelled", "answer_not_in_options") else cat)
+        qk = qkey or ("label:" + nl if cat in ("unmapped", "unlabelled", "answer_not_in_options", "options_unverified") else cat)
         resolvable = cat not in UNRESOLVABLE_CATEGORIES
         unknown_fields.append({"label": label, "category": cat, "legal": is_legal, "question_key": qk, "resolvable": resolvable})
         entry.update(status="unknown", category=cat, legal=is_legal, question_key=qk, resolvable=resolvable)
@@ -1081,6 +1175,14 @@ def check_form(form, profile):
         entry = {"label": label, "required": required, "kind": kind}
         if not nl:
             legal_hit = mark_unknown(entry, label, required, "unlabelled", kind == "declaration") or legal_hit
+            detail.append(entry)
+            continue
+        if choice and not options and bool(f.get("options_unverified")):
+            # the agent read this choice field's options as empty even after its bounded hydration retry
+            # (BUILD-SPEC 8F): a technical extraction failure, not a request the user can answer, so it is
+            # never matched, never parked for /job-search-answers, and never a permanent rejection.
+            mark_unknown(entry, label, required, "options_unverified", False,
+                         "field kind %r read with no options after a bounded retry: not yet verified" % kind)
             detail.append(entry)
             continue
         u = _match_unknown(nl, unknown)
@@ -1144,11 +1246,21 @@ def check_form(form, profile):
                         continue
                     value = picked
                 answers[label] = value
-                entry.update(status="answered", value=value, source=k.get("source"), key=k.get("key"))
+                source = k.get("source")
+                if k.get("matched_via") == "fuzzy":
+                    source = "%s (reworded match, confidence %.2f)" % (source or "known answer", k["match_confidence"])
+                entry.update(status="answered", value=value, source=source, key=k.get("key"))
         detail.append(entry)
     code, reasons = None, []
     if unknown_fields:
-        code = "SKIPPED_UNKNOWN_LEGAL_DECLARATION" if legal_hit else "SKIPPED_UNKNOWN_MANDATORY_FIELD"
+        if legal_hit:
+            code = "SKIPPED_UNKNOWN_LEGAL_DECLARATION"
+        elif all(x["category"] == "options_unverified" for x in unknown_fields):
+            # every unknown is a technical extraction failure, not a real question: transient, never a
+            # permanent rejection and never parked for the user to answer (see UNRESOLVABLE_CATEGORIES).
+            code = "SKIPPED_FORM_EXTRACTION_UNVERIFIED"
+        else:
+            code = "SKIPPED_UNKNOWN_MANDATORY_FIELD"
         reasons = ["required field without a known truthful answer: %s [%s]" % (x["label"], x["category"]) for x in unknown_fields]
     return code, reasons, {"answers": answers, "blank_optional": blank, "unknown_fields": unknown_fields, "generate": generate, "fields": detail,
                            "all_resolvable": bool(unknown_fields) and all(x["resolvable"] for x in unknown_fields)}

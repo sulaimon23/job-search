@@ -48,6 +48,15 @@
       ],
       "host_regex": [],
       "host_contains": []
+    },
+    {
+      "id": "lemon_io",
+      "name": "Lemon.io",
+      "host_suffixes": [
+        "lemon.io"
+      ],
+      "host_regex": [],
+      "host_contains": []
     }
   ]
 }

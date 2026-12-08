@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS dispatches(
 CREATE INDEX IF NOT EXISTS idx_dispatches_run ON dispatches(run_id, kind, ref);
 CREATE TABLE IF NOT EXISTS run_source_stats(
   run_id TEXT NOT NULL, source_id TEXT NOT NULL, consecutive_without_qualified INTEGER NOT NULL DEFAULT 0, parked INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT, no_progress INTEGER NOT NULL DEFAULT 0, park_reason TEXT, PRIMARY KEY(run_id, source_id));
+  updated_at TEXT, no_progress INTEGER NOT NULL DEFAULT 0, park_reason TEXT, platform_excluded_seen INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(run_id, source_id));
 """
 
 # Columns added after schema v1. An existing DB gets them through ALTER TABLE ADD COLUMN (idempotent, no data loss).
@@ -128,6 +129,7 @@ MIGRATION_COLUMNS = [
     ("applications", "answers_json", "TEXT NOT NULL DEFAULT '[]'"),  # v4
     ("opportunities", "home_eligibility", "TEXT"),  # v5 (copied from the legacy nigeria_eligibility column, which is kept)
     ("run_source_stats", "no_progress", "INTEGER NOT NULL DEFAULT 0"), ("run_source_stats", "park_reason", "TEXT"),  # v5 (added during v5 development)
+    ("run_source_stats", "platform_excluded_seen", "INTEGER NOT NULL DEFAULT 0"),  # v5 (dry/no-progress counters discount excluded-platform listings)
 ]
 
 

@@ -552,6 +552,112 @@ class FactsFormTests(unittest.TestCase):
         self.assertEqual((r["generate"], r["all_resolvable"]), ([], False))
 
 
+class KnownAnswerFuzzyReuseTests(FactsFormTests):
+    """A reworded repeat of a previously answered known_answers question must reuse the stored answer
+    (regression for the audit's Amtello case: the prior run answered the long form of this question;
+    a later run shortened the label and the user was asked again). A wrong reuse is worse than asking
+    again, so the fallback must stay conservative: unrelated new questions must still park."""
+
+    PROJECT_ANSWER = {
+        "key": "relevant_project_amtello",
+        "patterns": ["about you - one relevant project, and what you personally built or designed"],
+        "value": "Built and shipped a Kafka-based ingestion pipeline at Example Corp.",
+        "source": "user answer 2026-12-05",
+    }
+
+    def test_shortened_label_reuses_the_stored_answer(self):
+        profile = self.profile(known_answers=[self.PROJECT_ANSWER])
+        v = self.answer("About you", "textarea", profile=profile)
+        self.assertEqual(v, self.PROJECT_ANSWER["value"])
+
+    def test_lengthened_label_reuses_the_stored_answer(self):
+        short = {**self.PROJECT_ANSWER, "patterns": ["about you"]}
+        profile = self.profile(known_answers=[short])
+        v = self.answer("About you - one relevant project, and what you personally designed and shipped",
+                        "textarea", profile=profile)
+        self.assertEqual(v, self.PROJECT_ANSWER["value"])
+
+    def test_reused_answer_carries_fuzzy_provenance(self):
+        profile = self.profile(known_answers=[self.PROJECT_ANSWER])
+        code, _, d = self.run_form("About you", "textarea", profile=profile)
+        self.assertIsNone(code)
+        field = d["fields"][0]
+        self.assertEqual(field["status"], "answered")
+        self.assertIn("reworded match", field["source"])
+        self.assertIn("confidence", field["source"])
+
+    def test_unrelated_new_question_is_not_matched(self):
+        # a genuinely new question (never asked before) must still park for the user, never guess
+        profile = self.profile(known_answers=[self.PROJECT_ANSWER])
+        u = self.unknown("Which role are you interested in?", "label:which role are you interested in",
+                         "radio", ["Forward Deployed AI Engineer", "Product Designer (UX/UI)", "Open application"], profile=profile)
+        self.assertEqual(u["category"], "unmapped")
+
+    def test_short_common_word_does_not_trivially_match(self):
+        # "Name" must not fuzzy-match into an unrelated longer known_answers entry sharing that one word
+        profile = self.profile(known_answers=[{
+            "key": "team_name_amtello", "patterns": ["name of the team you would like to join"],
+            "value": "Platform", "source": "user answer 2026-12-05",
+        }])
+        self.unknown("Name", "label:name", profile=profile)
+
+    def test_employer_specific_answer_does_not_leak_to_a_differently_worded_question(self):
+        # a stored answer written for one employer's generic-sounding phrasing must not satisfy an
+        # unrelated question that merely shares a few common words
+        profile = self.profile(known_answers=[{
+            "key": "role_interested_in_seerbit", "patterns": ["which role are you interested in"],
+            "value": "Backend Engineer", "source": "user answer 2026-11-20",
+        }])
+        u = self.unknown("Which team would you like to join?", "label:which team would you like to join", profile=profile)
+        self.assertEqual(u["category"], "unmapped")
+
+
+class OptionsUnverifiedTests(FactsFormTests):
+    """Regression for the audit's FingerprintJS case: a choice field whose options read as empty even
+    after the agent's bounded hydration retry (`options_unverified: true`) is a technical extraction
+    failure, never a question the user can answer, and never a permanent rejection."""
+
+    def field_unverified(self, label="Country of legal residence", kind="select", required=True, options_unverified=True):
+        f = {"label": label, "required": required, "kind": kind, "options": [], "options_unverified": options_unverified}
+        return rules.check_form({"fields": [f]}, self.profile())
+
+    def test_unverified_empty_options_is_its_own_category_not_a_question(self):
+        code, _, d = self.field_unverified()
+        self.assertEqual(code, "SKIPPED_FORM_EXTRACTION_UNVERIFIED")
+        u = d["unknown_fields"][0]
+        self.assertEqual(u["category"], "options_unverified")
+        self.assertFalse(u["resolvable"])
+        self.assertFalse(d["all_resolvable"])  # never parked for the user to answer
+
+    def test_unverified_empty_options_optional_field_is_left_blank(self):
+        code, _, d = self.field_unverified(required=False)
+        self.assertIsNone(code)
+        self.assertEqual(d["answers"], {})
+        self.assertEqual(d["unknown_fields"], [])
+
+    def test_confirmed_empty_options_without_the_flag_behaves_as_before(self):
+        # no options_unverified flag set: an empty-options choice field with no stored answer is the
+        # ordinary "unmapped" path (unchanged), not the new technical category
+        f = {"label": "Favourite colour", "required": True, "kind": "select", "options": []}
+        code, _, d = rules.check_form({"fields": [f]}, self.profile())
+        self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")
+        self.assertEqual(d["unknown_fields"][0]["category"], "unmapped")
+        self.assertTrue(d["unknown_fields"][0]["resolvable"])
+
+    def test_unverified_mixed_with_a_real_unknown_keeps_the_mandatory_field_code(self):
+        # a genuinely resolvable unknown alongside a technical one must not be masked by the technical code
+        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+                  {"label": "Referrer's email", "required": True}]
+        code, _, d = rules.check_form({"fields": fields}, self.profile())
+        self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")
+        self.assertFalse(d["all_resolvable"])
+
+    def test_populated_options_after_retry_are_matched_normally(self):
+        # once the agent's retry succeeds and real options come back, matching proceeds as usual
+        v = self.answer("Are you willing to relocate?", "select", ["Yes", "No"])
+        self.assertEqual(v, "Yes")
+
+
 def _add(name, fn):
     assert not hasattr(FormMappingTests, name), name
     setattr(FormMappingTests, name, fn)

@@ -66,6 +66,10 @@ def run_audit(conn):
     for r in conn.execute("SELECT a.id, a.job_id, a.created_at FROM applications a WHERE " + ops.ACTIVE_UNCONFIRMED + " AND a.created_at<?", (cutoff,)):
         add("STALE_UNCONFIRMED", "warning", "UNCONFIRMED application older than 7 days: check the employer mailbox/portal and record SUBMITTED or FAILED",
             application_id=r["id"], job_id=r["job_id"], created_at=r["created_at"])
+    for r in conn.execute("SELECT job_id, updated_at FROM opportunities WHERE status='BLOCKED_MANUAL_VERIFICATION' AND updated_at<?", (cutoff,)):
+        add("STALE_BLOCKED_MANUAL_VERIFICATION", "warning",
+            "fully-filled application blocked on manual verification (CAPTCHA) for over 7 days: finish it by hand and record it with app record, or give up with skip record",
+            job_id=r["job_id"], updated_at=r["updated_at"])
     for r in conn.execute("SELECT id, kind FROM sources WHERE status='in_progress'"):
         if not conn.execute("SELECT 1 FROM checkpoints WHERE source_id=?", (r["id"],)).fetchone():
             add("SOURCE_IN_PROGRESS_WITHOUT_CHECKPOINT", "warning", "source in_progress but no checkpoint references it", source_id=r["id"])

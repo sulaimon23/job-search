@@ -445,6 +445,25 @@ class RunVerifyTests(NextBase):
         self.assertEqual(self.verify(self.next(), good)["source"]["consecutive_without_qualified"], 3)  # the tail after the last QUALIFIED
         self.assertEqual(self.verify(self.next(), dict(good, consecutive_without_qualified=None))["source"]["consecutive_without_qualified"], 0)
 
+    def test_excluded_platform_skips_do_not_consume_the_dry_budget(self):
+        # regression: the audit found excluded-platform listings (e.g. Lemon.io, Proxify) were counted the
+        # same as genuinely non-qualifying ones toward the 30-listing dry-source park threshold, wasting
+        # dispatch slots that should have reached qualifying listings further down the page.
+        u = self.next()
+        self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--run-id", "R1")
+        for i in range(6):
+            self.run_cli("skip", "record", json={"url": "https://lemon.io/jobs/%d" % i, "code": "SKIPPED_EXCLUDED_PLATFORM",
+                                                  "phase": "discovery", "source_id": "globalboard", "run_id": "R1"})
+        s = {"source_id": "globalboard", "listings_handled": 10, "qualified": 0, "consecutive_without_qualified": 10, "jobs": []}
+        r = self.verify(u, s)
+        self.assertEqual(r["source"]["consecutive_without_qualified"], 4)  # only the 4 genuinely non-qualifying listings count
+        self.assertFalse(r["source"]["parked"])
+        # a second dispatch of 6 more genuine non-qualifying listings (no new platform skips) reaches the limit normally
+        u = self.next()
+        s2 = {"source_id": "globalboard", "listings_handled": 26, "qualified": 0, "consecutive_without_qualified": 26, "jobs": []}
+        r = self.verify(u, s2)
+        self.assertEqual((r["source"]["parked"], r["source"]["consecutive_without_qualified"]), (True, 30))
+
     def test_done_source_is_released(self):
         u = self.next()
         self.run_cli("source", "update", "--id", "globalboard", "--status", "done", "--last-page", "9", "--run-id", "R1")

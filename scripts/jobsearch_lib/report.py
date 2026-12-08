@@ -31,14 +31,22 @@ HANDOFF_CODES = ("SKIPPED_CAPTCHA_OR_VERIFICATION", "SKIPPED_ACCOUNT_CREATION_RE
 
 def _input_sections(conn, run_id):
     """Items that need the user: parked questions, skips a human has to finish by hand, submissions that could not be confirmed."""
-    handoff = conn.execute(
+    handoff = db.rds(conn.execute(
         "SELECT code, url, employer, title, reason, job_id FROM skipped_items WHERE run_id=? AND (code IN (%s) OR lower(COALESCE(reason,'')) LIKE '%%external task%%') ORDER BY id"
-        % ",".join("?" * len(HANDOFF_CODES)), (run_id,) + HANDOFF_CODES)
+        % ",".join("?" * len(HANDOFF_CODES)), (run_id,) + HANDOFF_CODES))
+    # A fully-filled application blocked only on CAPTCHA/verification (BLOCKED_MANUAL_VERIFICATION) is never a
+    # permanent skip, so unlike the run-scoped handoff above it must keep appearing in every run's report until the
+    # user finishes it by hand (app record) or gives up (skip record), not just the run that hit the block.
+    blocked = db.rds(conn.execute(
+        "SELECT job_id, employer, title, application_url AS url, 'manual verification required (CAPTCHA/verification wall after the form was filled in)' AS reason "
+        "FROM opportunities WHERE status='BLOCKED_MANUAL_VERIFICATION' ORDER BY updated_at, job_id"))
     unconfirmed = conn.execute(
         "SELECT o.job_id, o.employer, o.title, o.application_url, o.updated_at, (SELECT a.reason FROM applications a WHERE a.job_id=o.job_id AND a.result='UNCONFIRMED' "
         "ORDER BY a.id DESC LIMIT 1) reason FROM opportunities o WHERE o.status='UNCONFIRMED' OR EXISTS (SELECT 1 FROM applications a WHERE "
         "a.job_id=o.job_id AND " + ops.ACTIVE_UNCONFIRMED + ") ORDER BY o.updated_at, o.job_id")
-    return {"needs_input": ops.input_list(conn), "manual_handoff": db.rds(handoff), "unconfirmed": db.rds(unconfirmed)}
+    seen = {r["job_id"] for r in handoff}
+    manual_handoff = handoff + [dict(r, code="SKIPPED_CAPTCHA_OR_VERIFICATION") for r in blocked if r["job_id"] not in seen]
+    return {"needs_input": ops.input_list(conn), "manual_handoff": manual_handoff, "unconfirmed": db.rds(unconfirmed)}
 
 
 def build(conn, mode, run_id, locality=None):

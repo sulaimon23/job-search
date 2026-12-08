@@ -297,6 +297,8 @@ def finish(ctx, mode, j):
             if sk.get(k) is not None:
                 p[k] = sk[k]
         p.update({"code": sk["code"], "phase": sk.get("phase") or "application", "reason": sk.get("reason"), "owner": owner, "lock_key": key})
+        if sk.get("form_filled") is not None:
+            p["form_filled"] = bool(sk["form_filled"])
         out = ops.skip_record(conn, p)
     else:
         park = _dict(j, "park")
@@ -504,16 +506,25 @@ def _check_job(conn, jid, claim):
 
 def _stats_row(conn, run_id, sid):
     r = conn.execute("SELECT * FROM run_source_stats WHERE run_id=? AND source_id=?", (run_id, sid)).fetchone()
-    return (r["consecutive_without_qualified"], bool(r["parked"]), r["no_progress"], r["park_reason"]) if r else (0, False, 0, None)
+    return (r["consecutive_without_qualified"], bool(r["parked"]), r["no_progress"], r["park_reason"], r["platform_excluded_seen"]) if r else (0, False, 0, None, 0)
 
 
-def _save_stats(conn, run_id, sid, count, parked, no_progress, park_reason):
+def _save_stats(conn, run_id, sid, count, parked, no_progress, park_reason, platform_excluded_seen):
     with db.tx(conn):
-        conn.execute("INSERT INTO run_source_stats(run_id,source_id,consecutive_without_qualified,parked,updated_at,no_progress,park_reason) "
-                     "VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,source_id) DO UPDATE SET "
+        conn.execute("INSERT INTO run_source_stats(run_id,source_id,consecutive_without_qualified,parked,updated_at,no_progress,park_reason,"
+                     "platform_excluded_seen) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id,source_id) DO UPDATE SET "
                      "consecutive_without_qualified=excluded.consecutive_without_qualified, parked=excluded.parked, updated_at=excluded.updated_at, "
-                     "no_progress=excluded.no_progress, park_reason=excluded.park_reason",
-                     (run_id, sid, count, 1 if parked else 0, db.now_iso(), no_progress, park_reason))
+                     "no_progress=excluded.no_progress, park_reason=excluded.park_reason, platform_excluded_seen=excluded.platform_excluded_seen",
+                     (run_id, sid, count, 1 if parked else 0, db.now_iso(), no_progress, park_reason, platform_excluded_seen))
+
+
+def _platform_excluded_count(conn, run_id, sid):
+    """How many SKIPPED_EXCLUDED_PLATFORM listings have been recorded for this source in this run so far
+    (cumulative, not just this dispatch): a deterministic count from skipped_items, never the agent's own
+    self-reported totals, so a platform-excluded listing can never consume the dry/no-progress budget."""
+    row = conn.execute("SELECT COUNT(*) AS n FROM skipped_items WHERE run_id=? AND source_id=? AND code='SKIPPED_EXCLUDED_PLATFORM'",
+                        (run_id, sid)).fetchone()
+    return row["n"] if row else 0
 
 
 def _page(v):
@@ -528,15 +539,18 @@ def _manage_source(conn, run_id, sid, summary, unit):
     if not got.get("found"):
         return {"id": sid, "status": None, "last_page": None, "parked": False, "error": "unknown source id"}
     s = got["source"]
-    count, parked, no_progress, park_reason = _stats_row(conn, run_id, sid)
+    count, parked, no_progress, park_reason, plat_seen = _stats_row(conn, run_id, sid)
+    plat_total = _platform_excluded_count(conn, run_id, sid)
+    plat_delta = max(0, plat_total - plat_seen)  # excluded-platform listings this dispatch recorded: never dry/no-progress budget
     tail = summary.get("consecutive_without_qualified")
     if _count(summary.get("qualified")) > 0:
-        count = _count(tail)  # the listings since the last QUALIFIED one in this dispatch
+        count = max(0, _count(tail) - plat_delta)  # the listings since the last QUALIFIED one in this dispatch
     else:
-        count += _count(tail if tail is not None else summary.get("listings_handled"))
+        count += max(0, _count(tail if tail is not None else summary.get("listings_handled")) - plat_delta)
     # page progress only when the unit (as `run next` returned it) says where the dispatch started
     advanced = "last_page" in unit and s["last_page"] is not None and s["last_page"] != _page(unit.get("last_page"))
-    if _count(summary.get("listings_handled")) > 0 or advanced or s["status"] in ("done", "skipped", "blocked"):
+    handled = max(0, _count(summary.get("listings_handled")) - plat_delta)
+    if handled > 0 or advanced or s["status"] in ("done", "skipped", "blocked"):
         no_progress = 0
     else:
         no_progress += 1
@@ -555,7 +569,7 @@ def _manage_source(conn, run_id, sid, summary, unit):
     out["parked"] = parked
     if park_reason:
         out["park_reason"] = park_reason
-    _save_stats(conn, run_id, sid, count, parked, no_progress, park_reason)
+    _save_stats(conn, run_id, sid, count, parked, no_progress, park_reason, plat_total)
     return out
 
 

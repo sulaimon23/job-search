@@ -387,6 +387,12 @@ def h_input_dismiss(ctx, a, j):
     return ops.input_dismiss(ctx.conn, a.key, a.reason, a.run_id), 0
 
 
+def h_requalify(ctx, a, j):
+    prof = cvmod.load_profile(ctx.workspace)
+    return ops.requalify_sweep(ctx.conn, prof, _fx_fn(ctx), localitymod.country_regions(ctx.registry_dir),
+                                localitymod.country_subregions(ctx.registry_dir), a.dry_run), 0
+
+
 def h_maint_prune(ctx, a, j):
     try:
         return maintenance.prune(ctx.conn, ctx.workspace, a.dry_run, a.min_listings, a.stale_hours, a.now), 0
@@ -529,6 +535,7 @@ def _build():
     cmd("export", "xlsx", h_export, [("--out", dict(default=None))], parent_group=s)
     cmd("report", None, h_report, mode_req + [("--run-id", dict(required=True))])
     cmd("audit", None, h_audit)
+    cmd("requalify", None, h_requalify, [("--dry-run", dict(action="store_true"))])
     s = grp("maintenance")
     cmd("maintenance", "prune", h_maint_prune, [("--dry-run", dict(action="store_true")), ("--min-listings", dict(type=int, default=30)),
                                                 ("--stale-hours", dict(type=int, default=24)), ("--now", dict(default=None))], parent_group=s)

@@ -62,6 +62,11 @@ class RuleTests(BaseCase):
         self.assertSkip(r, "SKIPPED_EXCLUDED_PLATFORM")
         self.assertEqual(r["checks"]["platform"]["matches"][0]["via"], "embedded")
 
+    def test_lemon_io(self):
+        # regression: audit found Lemon.io listings were not in the registry, so the agent self-labelled
+        # them with inconsistent skip codes instead of the deterministic platform check catching them
+        self.assertSkip(self.ev(urls=["https://lemon.io/jobs/senior-backend-developer"]), "SKIPPED_EXCLUDED_PLATFORM")
+
     def test_path_text_is_not_a_platform_match(self):
         r = self.ev(urls=["https://example.com/jobs/workday-engineer-proxify-mercor"])
         self.assertEqual(r["decision"], "proceed", r)
