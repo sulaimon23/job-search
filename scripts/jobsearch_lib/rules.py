@@ -364,6 +364,10 @@ def check_geography(geo, home=None, locality_res=None, role_country=None):
     code, rs = check_locality(g, mode, locality_res, role_country)
     if code:
         return code, rs
+    if mode in ("hybrid", "onsite"):
+        iso_role = country_iso2(g.get("role_country") or g.get("country") or role_country)
+        if iso_role and home["iso2"] and iso_role == home["iso2"]:
+            return None, ["%s role located in the candidate's own country (%s)" % (mode, home["iso2"])]
     relocation = is_true(g, "relocation_support") or is_true(g, "visa_sponsorship")
     req = as_list(g.get("requires_residence_in"))
     if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")):

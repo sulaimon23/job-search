@@ -146,6 +146,18 @@ class RuleTests(BaseCase):
         g = {"work_mode": "hybrid", "requires_residence_in": ["DE"], "relocation_support": True}
         self.assertEqual(self.ev(geo=g)["decision"], "proceed")
 
+    def test_onsite_role_in_candidate_home_country_proceeds(self):
+        # An onsite/hybrid role located in the candidate's own country needs no accepted_countries,
+        # worldwide flag or relocation support to clear geography: the candidate already lives there.
+        g = {"work_mode": "onsite", "role_country": "NG"}
+        self.assertEqual(self.ev(geo=g)["decision"], "proceed")
+        g = {"work_mode": "hybrid", "country": "NG"}
+        self.assertEqual(self.ev(geo=g)["decision"], "proceed")
+
+    def test_onsite_role_in_other_country_still_needs_explicit_coverage(self):
+        g = {"work_mode": "onsite", "role_country": "DE"}
+        self.assertSkip(self.ev(geo=g), "SKIPPED_GEO_UNVERIFIED")
+
     def test_plain_remote_geo_unverified(self):
         self.assertSkip(self.ev(geo={"work_mode": "remote"}), "SKIPPED_GEO_UNVERIFIED")
         self.assertSkip(self.ev(geo=None), "SKIPPED_GEO_UNVERIFIED")
