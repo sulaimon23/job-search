@@ -5,9 +5,9 @@ The runtime source of truth is `registry/job-sources.json`. The scripts' `init` 
 | Group | Region | Sources (ids) |
 |---|---|---|
 | A | Africa | workafro, freshtalent-africa, opentoafrica, aworkado, abl-jobs, myjobmag, remotefrontendjobs |
-| B | Global remote | remoteok, remoteyeah, wellfound, ycombinator, hackernews, workingnomads |
-| C | Europe | eures, make-it-in-germany, uk-find-a-job, jobsireland, jobs-ch, stepstone-de, apec, infojobs-es, justjoin-it, startupjobs-cz, net-empregos |
-| D | Americas | canada-job-bank, getonboard, torre |
+| B | Global remote | remoteok, remoteyeah, wellfound, ycombinator, hackernews, workingnomads, onlyfrontendjobs, weworkremotely, remotive, himalayas, nodesk, jobicy |
+| C | Europe | eures, make-it-in-germany, uk-find-a-job, jobsireland, jobs-ch, stepstone-de, apec, infojobs-es, justjoin-it, startupjobs-cz, net-empregos, welcometothejungle, landing-jobs |
+| D | Americas | canada-job-bank, getonboard, torre, builtin |
 | E | Asia | japan-dev, tokyodev, mycareersfuture, bayt, gulftalent, jobstreet-my |
 | F | Oceania | seek-au-482 (three SEEK Australia sponsorship pages), seek-nz |
 | G | Direct employers | Canonical, Cloudflare, GitLab, Automattic, Toptal, Crossover, Deel, Remote, Revolut, Shopify |
