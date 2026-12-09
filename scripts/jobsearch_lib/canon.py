@@ -223,4 +223,10 @@ def ats_keys(url):
         jk = q.get("jk") or q.get("vjk") or ""
         if re.fullmatch(r"[0-9a-fA-F]{8,}", jk):
             add("indeed:" + jk.lower())
+    # SmartRecruiters: /Company/744000160531111 or /Company/744000160531111-title-slug
+    # The numeric req ID is globally unique; strip any trailing slug for a stable key.
+    if host == "jobs.smartrecruiters.com":
+        m = re.match(r"^/[^/]+/(\d{10,})(?:-[^/]*)?/?$", path)
+        if m:
+            add("sr:" + m.group(1))
     return out
