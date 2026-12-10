@@ -8,7 +8,7 @@ SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
-from jobsearch_lib.canon import norm_employer, ats_keys  # noqa: E402
+from jobsearch_lib.canon import norm_employer, ats_keys, canonical_url, norm_title  # noqa: E402
 
 
 class NormEmployerParentheticalTests(unittest.TestCase):
@@ -51,3 +51,65 @@ class WorkableAtsKeysTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewAtsKeyTests(unittest.TestCase):
+    PUB = "2b09a09b-6092-4d4f-bf4d-07285e0f704d"
+
+    def test_oneclick_success_and_plain_share_key(self):
+        base = "https://jobs.smartrecruiters.com/oneclick-ui/company/SeekaTechnology/publication/" + self.PUB
+        for u in (base, base + "/success", base + "/success?dcr_ci=SeekaTechnology", base + "?dcr_ci=SeekaTechnology"):
+            self.assertIn("srpub:" + self.PUB, ats_keys(u), u)
+
+    def test_oneclick_canonical_url_collides(self):
+        base = "https://jobs.smartrecruiters.com/oneclick-ui/company/SeekaTechnology/publication/" + self.PUB
+        self.assertEqual(canonical_url(base + "/success?dcr_ci=SeekaTechnology"), canonical_url(base + "?dcr_ci=SeekaTechnology"))
+        self.assertEqual(canonical_url(base + "/success?dcr_ci=X"), canonical_url(base))
+
+    def test_success_not_stripped_elsewhere(self):
+        self.assertNotEqual(canonical_url("https://x.example/a/success"), canonical_url("https://x.example/a"))
+
+    def test_seeka_job_urls_share_sr_key(self):
+        a = ats_keys("https://jobs.smartrecruiters.com/SeekaTechnology/744000160531111-angular-frontend-developer-wfh-remote-work-4-years-exp-needed-at-least-?ref=x")
+        b = ats_keys("https://jobs.smartrecruiters.com/SeekaTechnology/744000160531111")
+        self.assertEqual(a, ["sr:744000160531111"])
+        self.assertEqual(a, b)
+
+    def test_wellfound_id(self):
+        self.assertIn("wf:3456789", ats_keys("https://wellfound.com/jobs/3456789-senior-engineer"))
+        self.assertIn("wf:3456789", ats_keys("https://wellfound.com/jobs/3456789"))
+        self.assertEqual(ats_keys("https://wellfound.com/company/acme/jobs"), [])
+
+    def test_ashby_key(self):
+        u = "5f1a2b3c-1111-4222-8333-444455556666"
+        self.assertEqual(ats_keys("https://jobs.ashbyhq.com/acme/%s/application" % u), ["ashby:" + u])
+        self.assertEqual(ats_keys("https://jobs.ashbyhq.com/acme/" + u.upper()), ["ashby:" + u])
+
+    def test_speedrun_key(self):
+        self.assertEqual(ats_keys("https://speedrun-talent-network.com/jobs/senior-engineer-5f1a2b3c"), ["srn:5f1a2b3c"])
+        self.assertEqual(ats_keys("https://speedrun-talent-network.com/jobs/senior-engineer"), [])
+
+
+class NormTitleGroupTests(unittest.TestCase):
+    def test_trailing_parentheticals_stripped(self):
+        self.assertEqual(norm_title("Angular Frontend Developer - WFH/Remote Work (4 Years Exp Needed At least)"),
+                         norm_title("Angular Frontend Developer - WFH/Remote Work"))
+        self.assertEqual(norm_title("Backend Engineer [Contract]"), "backend engineer")
+        self.assertEqual(norm_title("Backend Engineer (Contract) (Remote)"), "backend engineer")
+
+    def test_specialisation_group_is_kept(self):
+        self.assertNotEqual(norm_title("Senior Engineer (Angular)"), norm_title("Senior Engineer"))
+
+    def test_role_naming_groups_are_kept(self):
+        for g in ("Full Stack", "Angular 9", "React 18", "L5", "Web3", "Level 2", "New Grad", "Intern", "Internship", "Angular", "Full", "Part",
+                  "Paid", "Salary", "Opening", "Vacancy"):
+            self.assertNotEqual(norm_title("Engineer (%s)" % g), norm_title("Engineer"), g)
+        for g in ("3+ yrs", "6 months", "4 Years Exp Needed At least", "Full-Time", "Part time", "Urgent", "Remote", "Contract"):
+            self.assertEqual(norm_title("Engineer (%s)" % g), "engineer", g)
+
+    def test_keys_version_bumped(self):
+        from jobsearch_lib.canon import KEYS_VERSION
+        self.assertGreaterEqual(KEYS_VERSION, 3)
+
+    def test_title_never_emptied(self):
+        self.assertEqual(norm_title("(Contract)"), "contract")

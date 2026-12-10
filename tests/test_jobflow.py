@@ -434,7 +434,7 @@ class RunVerifyTests(NextBase):
         self.assertEqual(lock["owner"], "R1:pipeline")
         nxt = self.next()
         self.assertEqual(nxt["source"]["id"], "workafro")  # the parked one is not offered again
-        self.assertEqual(self.env.sql("SELECT status FROM sources WHERE id='globalboard'")[0]["status"], "in_progress")
+        self.assertEqual(self.env.sql("SELECT status FROM sources WHERE id='globalboard'")[0]["status"], "parked")  # cross-run park (parked_until in extra_json)
 
     def test_qualifying_resets_dry_counter(self):
         u = self.next()
@@ -702,7 +702,9 @@ class AdversarialRegressionTests(NextBase):
             if n["action"] == "source":
                 self.close_sources(n["source"]["id"])
                 self.run_cli("source", "release", "--id", n["source"]["id"], "--owner", "R1:pipeline")
-        self.assertTrue(self.next("R2")["action"] == "source")  # another run may take it again
+        self.assertNotEqual(self.next("R2")["action"], "source")  # parked across runs until parked_until
+        self.env.sql("UPDATE sources SET extra_json='{\"parked_until\": \"2000-01-01T00:00:00Z\"}' WHERE id='globalboard'")
+        self.assertEqual(self.next("R3")["source"]["id"], "globalboard")  # window passed: another run may take it again
 
     # 10
     def test_job_commands_require_mode(self):
@@ -715,7 +717,7 @@ class AdversarialRegressionTests(NextBase):
 
 class SchemaV5Tests(BaseCase):
     def test_fresh_is_v5_with_new_tables(self):
-        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "5")
+        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "6")
         tables = {r["name"] for r in self.env.sql("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"dispatches", "run_source_stats"} <= tables)
         self.assertIn("home_eligibility", {r["name"] for r in self.env.sql("PRAGMA table_info(opportunities)")})
@@ -737,7 +739,7 @@ class SchemaV5Tests(BaseCase):
         conn.commit()
         conn.close()
         self.assertTrue(env.run("init")["ok"])
-        self.assertEqual(env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "5")
+        self.assertEqual(env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "6")
         row = env.sql("SELECT home_eligibility, nigeria_eligibility FROM opportunities WHERE job_id='J-old'")[0]
         self.assertEqual((row["home_eligibility"], row["nigeria_eligibility"]), ("Yes", "Yes"))
         self.assertIsNone(env.sql("SELECT home_eligibility FROM opportunities WHERE job_id='J-none'")[0]["home_eligibility"])
@@ -768,3 +770,24 @@ class NeutralNamingTests(BaseCase):
         q = self.run_cli("email", "quota")
         self.assertEqual(q["date_local"], q["date_lagos"])
         self.assertRegex(q["date_local"], r"^\d{4}-\d\d-\d\d$")
+
+
+class ApplyChainDuplicateTests(FlowBase):
+    def test_start_apply_blocks_when_chain_url_belongs_to_submitted_job(self):
+        pub = "https://jobs.smartrecruiters.com/oneclick-ui/company/Seeka/publication/2b09a09b-6092-4d4f-bf4d-07285e0f704d"
+        a = self.job(1)
+        self.qualify(a)
+        self.assertTrue(self.start(a, urls=[pub])["proceed"])
+        self.assertTrue(self.fin(a, "app", app=dict(self.submitted(a), application_url=pub + "/success?dcr_ci=Seeka"))["recorded"])
+        b = self.job(2)
+        self.qualify(b)
+        r = self.start(b, urls=["https://elsewhere.example/redirect", pub + "/success"])
+        self.assertEqual((r["proceed"], r["code"]), (False, "SKIPPED_DUPLICATE_APPLICATION"))
+        self.assertFalse(self.lock_live("job:" + b))
+        self.assertEqual(self.opp(b)["opportunity"]["status"], "SKIPPED")
+
+    def test_start_apply_persists_chain_keys(self):
+        a = self.job(3)
+        self.qualify(a)
+        self.assertTrue(self.start(a, urls=["https://jobs.ashbyhq.com/acme/5f1a2b3c-1111-4222-8333-444455556666/application"])["proceed"])
+        self.assertIn("ats:ashby:5f1a2b3c-1111-4222-8333-444455556666", self.opp(a)["keys"])

@@ -2,6 +2,36 @@
  "version": 1,
  "sources": [
   {
+   "id": "speedrun",
+   "name": "a16z speedrun talent network",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://speedrun-talent-network.com/jobs/engineering-remote",
+    "https://speedrun-talent-network.com/jobs/frontend-engineer",
+    "https://speedrun-talent-network.com/jobs/full-stack-engineer",
+    "https://speedrun-talent-network.com/jobs/ai-engineer",
+    "https://speedrun-talent-network.com/jobs/remote"
+   ],
+   "search_terms": [
+    "https://speedrun-talent-network.com/jobs/engineering-remote",
+    "https://speedrun-talent-network.com/jobs/frontend-engineer",
+    "https://speedrun-talent-network.com/jobs/full-stack-engineer",
+    "https://speedrun-talent-network.com/jobs/ai-engineer",
+    "https://speedrun-talent-network.com/jobs/remote"
+   ],
+   "actions": [
+    "http_prefetch_listing",
+    "paginate_all_pages",
+    "follow_apply_link"
+   ],
+   "notes": "a16z talent network (static Astro site, ~50 cards per page). Never open cards in the browser: run `job prefetch` per listing page, which reads each detail page's JobPosting JSON-LD over HTTP (applicantLocationRequirements is decisive for geography) and rejects what is clearly ineligible. Apply on the linked ATS (ashby, greenhouse, lever, workable...) only for the returned candidates. search_terms are the listing URLs, so `source update --query <listing url> --last-page N` keeps per-listing page progress.",
+   "fetch": "http_jsonld",
+   "pagination": "?page=N",
+   "card_pattern": "^/jobs/[a-z0-9-]+-[0-9a-f]{8}$"
+  },
+  {
    "id": "remoteok",
    "name": "Remote OK",
    "kind": "job_board",
@@ -1811,6 +1841,24 @@
     "follow_apply_link"
    ],
    "notes": "Major US tech job board covering most metro tech hubs plus a remote filter; listings link to the employer's own ATS."
+  },
+  {
+   "id": "speedrun-companies",
+   "name": "a16z speedrun companies directory",
+   "kind": "employer",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://speedrun-talent-network.com/companies"
+   ],
+   "search_terms": [],
+   "actions": [
+    "open_site",
+    "find_careers_or_jobs_page",
+    "open_listing",
+    "follow_apply_link"
+   ],
+   "notes": "Fallback directory of ~900 a16z portfolio companies. Their open roles already appear on the speedrun job board (/jobs); use this only when the speedrun source is exhausted."
   }
  ]
 }

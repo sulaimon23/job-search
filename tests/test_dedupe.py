@@ -451,3 +451,61 @@ class JobCheckTests(BaseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApplyChainKeyTests(BaseCase):
+    PUB = "2b09a09b-6092-4d4f-bf4d-07285e0f704d"
+    ONECLICK = "https://jobs.smartrecruiters.com/oneclick-ui/company/SeekaTechnology/publication/"
+
+    def test_seeka_pair_dedups_on_upsert(self):
+        a = self.run_cli("opp", "upsert", json={
+            "employer": "Seeka Technology", "title": "Angular Frontend Developer - WFH/Remote Work",
+            "job_url": "https://jobs.smartrecruiters.com/SeekaTechnology/744000160531111-angular-frontend-developer-wfh-remote-work-4-years-exp-needed-at-least-?ref=abc"})
+        b = self.run_cli("opp", "upsert", json={
+            "employer": "Seeka Technology", "title": "Angular Frontend Developer - WFH/Remote Work (4 Years Exp Needed At least)",
+            "job_url": "https://jobs.smartrecruiters.com/SeekaTechnology/744000160531111"})
+        self.assertEqual(a["job_id"], b["job_id"])
+        self.assertFalse(b["created"])
+
+    def test_title_parenthetical_alone_merges_with_employer(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "Seeka", "title": "Angular Dev", "job_url": "https://a.example/1"})
+        b = self.run_cli("opp", "upsert", json={"employer": "Seeka", "title": "Angular Dev (4 Years Exp Needed At least)", "job_url": "https://b.example/2"})
+        self.assertEqual(a["job_id"], b["job_id"])
+
+    def test_keys_backfill_reruns_when_keys_version_differs(self):
+        jid = self.run_cli("opp", "upsert", json={"employer": "Seeka", "title": "Dev", "job_url": "https://jobs.smartrecruiters.com/Seeka/744000160531111"})["job_id"]
+        key = "ats:sr:744000160531111"
+        self.assertTrue(self.env.sql("SELECT 1 FROM opp_keys WHERE key=? AND job_id=?", (key, jid)))
+        self.env.sql("DELETE FROM opp_keys WHERE key=?", (key,))
+        self.env.sql("UPDATE meta SET value='0' WHERE key='keys_version'")
+        self.run_cli("opp", "get", "--job-id", jid)
+        self.assertTrue(self.env.sql("SELECT 1 FROM opp_keys WHERE key=? AND job_id=?", (key, jid)))
+        from jobsearch_lib.canon import KEYS_VERSION
+        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='keys_version'")[0][0], str(KEYS_VERSION))
+        n = self.env.sql("SELECT count(*) FROM opp_keys")[0][0]
+        self.env.sql("UPDATE meta SET value='0' WHERE key='keys_version'")
+        self.run_cli("opp", "get", "--job-id", jid)  # idempotent
+        self.assertEqual(self.env.sql("SELECT count(*) FROM opp_keys")[0][0], n)
+
+    def test_backfill_drops_stale_et_keys_and_recomputes_title_norm(self):
+        jid = self.run_cli("opp", "upsert", json={"employer": "Global Talent", "title": "Senior Software Engineer (Full Stack)", "job_url": "https://g.example/1"})["job_id"]
+        stale = "et:global talent|senior software engineer"
+        self.env.sql("INSERT INTO opp_keys(key,job_id) VALUES(?,?)", (stale, jid))
+        self.env.sql("UPDATE opportunities SET title_norm='senior software engineer' WHERE job_id=?", (jid,))
+        self.env.sql("UPDATE meta SET value='2' WHERE key='keys_version'")
+        self.run_cli("opp", "get", "--job-id", jid)
+        self.assertFalse(self.env.sql("SELECT 1 FROM opp_keys WHERE key=?", (stale,)))
+        self.assertTrue(self.env.sql("SELECT 1 FROM opp_keys WHERE key LIKE 'et:global talent|%fullstack%' AND job_id=?", (jid,)))
+        self.assertIn("fullstack", self.env.sql("SELECT title_norm FROM opportunities WHERE job_id=?", (jid,))[0][0])
+        self.assertTrue(self.env.sql("SELECT 1 FROM opp_keys WHERE key=? AND job_id=?", ("url:https://g.example/1", jid)))  # non-et keys untouched
+
+    def test_app_record_persists_application_url_key_without_stealing(self):
+        a = self.run_cli("opp", "upsert", json={"employer": "A", "title": "T1", "job_url": "https://a.example/jobs/1001", "status": "QUALIFIED"})["job_id"]
+        url = self.ONECLICK + self.PUB + "/success?dcr_ci=X"
+        r = self.run_cli("app", "record", json={"job_id": a, "result": "SUBMITTED", "confirmation_evidence": "ok", "application_url": url})
+        self.assertTrue(r["recorded"], r)
+        self.assertEqual(self.env.sql("SELECT job_id FROM opp_keys WHERE key=?", ("ats:srpub:" + self.PUB,))[0][0], a)
+        b = self.run_cli("opp", "upsert", json={"employer": "B", "title": "T2", "job_url": "https://b.example/jobs/2002", "status": "QUALIFIED"})["job_id"]
+        r = self.run_cli("app", "record", json={"job_id": b, "result": "FAILED", "reason": "x", "application_url": self.ONECLICK + self.PUB})
+        self.assertTrue(r["recorded"])
+        self.assertEqual(self.env.sql("SELECT job_id FROM opp_keys WHERE key=?", ("ats:srpub:" + self.PUB,))[0][0], a)

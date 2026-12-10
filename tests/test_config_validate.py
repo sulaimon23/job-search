@@ -183,7 +183,9 @@ class ConfigValidateTests(unittest.TestCase):
         for facts in ({}, {"nationality": "Nigerian"}, {"expected_compensation": {"amount": 50.5, "currency": "eur", "period": "year"}},
                       {"skill_years": {"react": 0, "node.js": 2.5}}, {"availability": {"notice_period": "1 month"}},
                       {"work_authorization": {"countries": []}}, {"local_eligibility": {"nimc_slip": False}},
-                      {"current_role": {"employer": "Acme"}}):
+                      {"current_role": {"employer": "Acme"}},
+                      {"over_18": True, "willing_to_travel": False, "standard_hours_ok": True,
+                       "skills": [{"name": "React", "years": 4.5}, {"name": "Jest"}, {"name": "Docker"}]}):
             self._set(facts=facts, answers_policy={"generate_narratives": True})
             r = self.validate()
             self.assertTrue(r["ok"], (facts, r["errors"]))
@@ -220,6 +222,13 @@ class ConfigValidateTests(unittest.TestCase):
             ({"work_authorization": {"countries": ["NGA"]}}, "facts.work_authorization.countries"),
             ({"work_authorization": {"countries": "NG"}}, "facts.work_authorization.countries"),
             ({"nationality": 5}, "facts.nationality"),
+            ({"over_18": "yes"}, "facts.over_18"),
+            ({"willing_to_travel": 1}, "facts.willing_to_travel"),
+            ({"standard_hours_ok": None}, "facts.standard_hours_ok"),
+            ({"skills": "React"}, "facts.skills"),
+            ({"skills": [{"years": 3}]}, "facts.skills[0].name"),
+            ({"skills": [{"name": "React", "years": -1}]}, "facts.skills[0].years"),
+            ({"skills": [{"name": "React", "years": "5"}]}, "facts.skills[0].years"),
         ]
         for facts, needle in cases:
             self._set(facts=facts)

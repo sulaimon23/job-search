@@ -589,7 +589,7 @@ class MigrationTests(BaseCase):
         self.assertIn("violations", {row["name"] for row in self.env.sql("PRAGMA table_info(outreach)")})
         self.assertIn("transient", {row["name"] for row in self.env.sql("PRAGMA table_info(skipped_items)")})
         self.assertIn("email_source", {row["name"] for row in self.env.sql("PRAGMA table_info(contacts)")})
-        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "5")
+        self.assertEqual(self.env.sql("SELECT value FROM meta WHERE key='schema_version'")[0]["value"], "6")
         o = self.run_cli("opp", "get", "--job-id", "J-old")["opportunity"]
         self.assertEqual((o["country"], o["salary"], o["status"], o["origin"]), ("NG", "5000 USD", "APPLIED", "board"))
         self.assertEqual(self.env.sql("SELECT violations FROM outreach")[0]["violations"], "[]")

@@ -599,10 +599,13 @@ CHOICE_KINDS = ("select", "radio", "checkbox", "multiselect", "dropdown")
 def norm_label(label):
     """Lower-case label without decoration: leading "Your", trailing "*", "(required)", "(optional)" and punctuation."""
     s = re.sub(r"\s+", " ", str(label or "")).strip().lower()
+    s = re.sub(r"\s*\?\s*(?=\()", " ", s)  # "where are you located? (city and country)" -> "... located (city and country)"
     for _ in range(6):
         prev = s
         s = re.sub(r"^[\s*:\-]+", "", s)
         s = re.sub(r"(\s*\((required|optional|mandatory)\)|\s*\brequired\b|[\s*:?.!•]+)$", "", s)
+        s = re.sub(r"[\s,;]*\(?\b(if\s+(available|applicable|any|you\s+have\s+(one|any|it)|you\s+have\s+a\s+\w+)|optional)\b\)?$", "", s)
+        s = re.sub(r"^please\s+(enter|provide|share|leave|include|add|give|submit|paste)\s+(us\s+)?(a\s+|an\s+|the\s+)?(?=link\b|url\b|your\b)", "", s)
         s = re.sub(r"^(please\s+(enter|provide|share)\s+|enter\s+)?your\s+", "", s)
         if s == prev:
             break
@@ -617,15 +620,42 @@ _FIRST_CATEGORIES = ("applied_role", "current_role", "third_party")  # checked f
 _CR_PREFIX = r"(?:current|most\s+recent|latest|present)(?:\s*(?:/|or)\s*(?:current|most\s+recent|latest|present))?"
 _CURRENT_ROLE_WHOLE_RX = re.compile(
     r"(?:name\s+of\s+)?(?:the\s+|your\s+)?" + _CR_PREFIX + r"\s+(?:job\s+)?(?:employer|company|organi[sz]ation|title|position|role)(?:\s+(?:name|title))?")
+_PRIVACY_NOTICE_RX = re.compile(r"\bprivacy\s+(notice|policy|statement)\b|\bdata\s+(protection|privacy)\s+(notice|policy)\b|\bgdpr\b|\bterms\s+(and|&)\s+conditions\b|\bterms\s+of\s+(use|service)\b")
+_THIRD_PARTY_DETAIL_RX = re.compile(r"\b(e-?mail|phone|linkedin|address)\b")
 # an unanchored third_party hit on one of these is really the more specific category
 _SPECIFIC_OVER_THIRD_PARTY = ("current_salary", "availability_notice", "consent_declaration", "applied_role")
 
 
-def _match_unknown(nlabel, entries):
+_ACK_LABEL_RX = re.compile(r"\bi\s+(?:have\s+)?(?:read|acknowledge|agree|accept|consent)\b|\bi\s+understand\b")
+_AGREE_OPTION_RX = re.compile(r"\b(yes|agree|accept|consent|acknowledge)", re.I)
+
+
+def _is_acknowledgement_field(nlabel, kind, options):
+    """A privacy-notice label is a consent field only when it is an acknowledgement ("I have read...") on a checkbox/declaration, or on a
+    radio/select that offers a yes/agree option. A text field or a question about someone else's reading keeps its own category."""
+    if not _ACK_LABEL_RX.search(nlabel):
+        return False
+    if kind in ("checkbox", "declaration"):
+        return True
+    return kind in ("radio", "select", "dropdown") and any(_AGREE_OPTION_RX.search(str(o)) for o in (options or []))
+
+
+def _match_unknown(nlabel, entries, kind=None, options=None):
     ordered = [e for c in _FIRST_CATEGORIES for e in entries if e.get("category") == c] + [e for e in entries if e.get("category") not in _FIRST_CATEGORIES]
     for e in ordered:
         for p in e.get("patterns", []):
             if _rx(p).search(nlabel):
+                if (e.get("category") == "third_party" and _PRIVACY_NOTICE_RX.search(nlabel) and not _THIRD_PARTY_DETAIL_RX.search(nlabel)
+                        and not _NARRATIVE_PERSON_RX.search(nlabel)
+                        and _is_acknowledgement_field(nlabel, kind, options)):
+                    consent = next((n for n in entries if n.get("category") == "consent_declaration"), None)
+                    if consent:
+                        return consent  # "I acknowledge the Candidate Privacy Notice" is a consent field, not a request for a third party's details
+                if (e.get("category") == "consent_declaration" and _PRIVACY_NOTICE_RX.search(nlabel) and _THIRD_PARTY_PERSON_RX.search(nlabel)
+                        and not _is_acknowledgement_field(nlabel, kind, options)):
+                    tp = next((n for n in entries if n.get("category") == "third_party"), None)
+                    if tp:
+                        return tp  # "Reference contact (privacy notice applies)": a referee's details, not a consent
                 if e.get("category") == "current_role" and not _CURRENT_ROLE_WHOLE_RX.fullmatch(nlabel):
                     break  # not the bare current-employer/title question: let the normal category order decide
                 if e.get("category") == "third_party" and not _THIRD_PARTY_PERSON_RX.search(nlabel):
@@ -730,6 +760,51 @@ def _match_known(nlabel, entries, kind, yes_no):
     return None
 
 
+def _pick_yes_no_option(value, options):
+    """"Yes"/"No" -> the single option that starts with that word ("Yes, I am", "No - I am not"); several candidates -> None."""
+    v = str(value).strip().lower()
+    if v not in ("yes", "no"):
+        return None
+    hits = [o for o in options if re.match(r"%s\b(?!\s*\()" % v, str(o).strip().lower()) and not (v == "yes" and re.match(r"yes\b.*\b(but|except|only)\b", str(o).strip().lower()))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _loc_norm(x):
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", str(x).lower())).strip()
+
+
+def _pick_location_option(profile, options, key="location"):
+    """The option naming the candidate's location: "City, Country", "City, State, Country", then City or Country alone. For a country
+    field (key "country") also the one option whose last part is the country ("Lagos, Lagos, Nigeria")."""
+    loc = (profile or {}).get("location")
+    if not isinstance(loc, dict):
+        return None
+    city, state, country, display = (_nonempty(loc.get(k)) for k in ("city", "state", "country", "display"))
+    iso = _nonempty(loc.get("country_iso2"))
+    wants = [x for x in (display, "%s, %s" % (city, country) if city and country else None,
+                         "%s, %s, %s" % (city, state, country) if city and state and country else None,
+                         "%s, %s" % (city, iso) if city and iso else None) if x]
+    for want in wants:
+        hits = [o for o in options if _loc_norm(o) == _loc_norm(want)]
+        if len(hits) == 1:
+            return hits[0]
+    # a bare city is ambiguous (Lagos, Portugal vs Lagos, Nigeria) as soon as the option list names any country: then only a country match counts
+    city_ok = key != "country" and not any(_countries_in_label(str(o)) for o in options)
+    for want in (city if city_ok else None, country):
+        hits = [o for o in options if want and _loc_norm(o) == _loc_norm(want)]
+        if len(hits) == 1:
+            return hits[0]
+    if key == "country" and country:
+        hits = [o for o in options if _loc_norm(o).endswith(" " + _loc_norm(country))]
+        if len(hits) == 1:
+            return hits[0]
+    if key == "location" and city and country:  # "Lagos, Lagos State, Nigeria", "Lagos (Nigeria)"
+        hits = [o for o in options if re.search(r"\b%s\b" % re.escape(_loc_norm(city)), _loc_norm(o)) and re.search(r"\b%s\b" % re.escape(_loc_norm(country)), _loc_norm(o))]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
 def _pick_option(value, options):
     v = str(value).strip().lower()
     for o in options:
@@ -738,19 +813,25 @@ def _pick_option(value, options):
     return None
 
 
-_BUCKET_RANGE_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*[-–to]+\s*(\d+(?:\.\d+)?)$")
-_BUCKET_PLUS_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*\+$")
-_BUCKET_UNDER_RX = re.compile(r"^(?:less than|under|<)\s*(\d+(?:\.\d+)?)$")
-_BUCKET_OVER_RX = re.compile(r"^(?:more than|over|>)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_RANGE_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*(?:-|–|—|to|through)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_PLUS_RX = re.compile(r"^(\d+(?:\.\d+)?)\s*(?:\+|or\s+(?:more|above|over|greater)|and\s+(?:above|over)|plus)$")
+_BUCKET_ATLEAST_RX = re.compile(r"^(?:at least|minimum(?: of)?|min\.?)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_UNDER_RX = re.compile(r"^(?:less than|fewer than|under|below|<)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_OVER_RX = re.compile(r"^(?:more than|over|above|greater than|>)\s*(\d+(?:\.\d+)?)$")
+_BUCKET_UNIT_RX = re.compile(r"\s*(?:years?|yrs?)\b\.?")
 
 
 def _parse_bucket(option):
     s = re.sub(r"\s+", " ", str(option)).strip().lower()
     s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)  # "50,000-70,000" -> "50000-70000"
+    s = _BUCKET_UNIT_RX.sub("", s).strip()  # "3-5 years", "5 or more years", "> 10 years"
     m = _BUCKET_RANGE_RX.match(s)
     if m:
         return float(m.group(1)), float(m.group(2))
     m = _BUCKET_PLUS_RX.match(s)
+    if m:
+        return float(m.group(1)), math.inf
+    m = _BUCKET_ATLEAST_RX.match(s)
     if m:
         return float(m.group(1)), math.inf
     m = _BUCKET_UNDER_RX.match(s)
@@ -851,10 +932,13 @@ def _currencies_in(text):
 _TECH_ALIASES = {"node": "node.js", "nodejs": "node.js", "node js": "node.js", "react.js": "react", "reactjs": "react", "react js": "react",
                  "ts": "typescript", "js": "javascript", "next": "next.js", "nextjs": "next.js", "next js": "next.js",
                  "full stack": "fullstack", "full-stack": "fullstack", "front end": "frontend", "front-end": "frontend",
-                 "back end": "backend", "back-end": "backend"}
+                 "back end": "backend", "back-end": "backend",
+                 "amazon web services": "aws", "mongo": "mongodb", "postgres": "postgresql", "expressjs": "express", "express.js": "express",
+                 "tailwind": "tailwind css", "tailwindcss": "tailwind css", "rxjs": "rxjs", "web sockets": "websockets", "web socket": "websockets",
+                 "rest": "rest api", "restful api": "rest api", "restful apis": "rest api", "rest apis": "rest api"}
 _TECH_TRAIL_RX = re.compile(r"\s+(development|developer|engineering|programming|framework|library|language|experience|professionally|commercially|"
-                            r"in production|production|environments?|projects?|applications?|apps?|stack|ecosystem)$")
-_TECH_GENERIC_RX = re.compile(r"^(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|web|hands)\b")
+                            r"in production|production|environments?|projects?|applications?|apps?|stack|ecosystem|products?|services|technologies|tools|software|focused)$")
+_TECH_GENERIC_RX = re.compile(r"^(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|web|hands|active|relevant|practical|real-world|industry|commercial)\b")
 _SPONSOR_RX = re.compile(r"\b(sponsor\w*|visa|immigration|require|need|permit)\b", re.I)
 _WA_COUNTRY = r"(?:the\s+)?(?P<c>[a-z.,' -]+?)"
 _WA_TEMPLATE_RXS = tuple(re.compile(t) for t in (
@@ -891,6 +975,8 @@ def _label_techs(nl):
     else:
         m = re.search(r"\bexperience\b.*?\b(?:working\s+with|with|using|in|on)\s+(.+)$", nl)
         raw = m.group(1) if m else ""
+    raw = re.sub(r"\s+(do|did|have|has|you|would|can|could)\b.*$", "", raw)  # "frontend development do you have" -> "frontend development"
+    raw = re.sub(r"[\s-]+focused\b", "", raw)  # "frontend-focused development" -> "frontend development"
     raw = _DOMAIN_WORD_RX.sub(lambda mm: mm.group(1).lower() + mm.group(2).lower(), raw)  # "full stack" -> "fullstack" (before "stack" is trimmed)
     extra = [x for x in re.findall(r"\(([^)]*)\)", raw) if not re.fullmatch(r"\s*(required|optional|preferred|mandatory|in\s+years|years?|number|numeric)?\s*", x, re.I)]
     raw = re.sub(r"\([^)]*\)", " ", raw)
@@ -968,12 +1054,45 @@ def _fact_availability(nl, facts):
     return ("value", v.strip())
 
 
+_DOMAIN_SKILLS = ("frontend", "fullstack", "backend", "devops", "mobile")
+_TOTAL_YEARS_RX = re.compile(
+    r"(?:how\s+many\s+)?years(?:\s+of)?\s+(?:(?:active|hands-?on|relevant|total|overall|professional|work(?:ing)?|commercial|industry|practical|real-world|"
+    r"software(?:\s+(?:engineering|development))?)\s+)*experience(?:\s+do\s+you\s+have)?(?:\s+in\s+total|\s+overall)?")
+
+
+def _skill_map(facts):
+    """{normalised technology or domain: years or None}: facts.skills ([{name, years?}]) over facts.skill_years (stated or CV-derived)."""
+    out = {}
+    sy = facts.get("skill_years")
+    if isinstance(sy, dict):
+        for k, v in sy.items():
+            if isinstance(v, NUM_TYPES) and not isinstance(v, bool):
+                out[_norm_tech(k)] = v
+    sk = facts.get("skills")
+    if isinstance(sk, list):
+        for e in sk:
+            name = e.get("name") if isinstance(e, dict) else e
+            if not isinstance(name, str) or not name.strip():
+                continue
+            key = _norm_tech(name)
+            yrs = e.get("years") if isinstance(e, dict) else None
+            if isinstance(yrs, NUM_TYPES) and not isinstance(yrs, bool):
+                out[key] = yrs
+            else:
+                out.setdefault(key, None)
+    return out
+
+
 def _fact_skill_years(nl, facts):
     sy = facts.get("skill_years")
     if not isinstance(sy, dict):
         sy = {}  # still key the question per technology, so the user is asked "years of React?" rather than a generic question
-    skills = {_norm_tech(k): v for k, v in sy.items()}
+    skills = {k: v for k, v in _skill_map(facts).items() if v is not None}
     techs = _label_techs(nl)
+    if not techs and _TOTAL_YEARS_RX.fullmatch(nl):
+        ty = finite_number(facts.get("_total_years"))
+        if ty is not None:
+            return ("value", _num_text(ty))
     if not techs:
         return ("unknown", "years_experience_technology", "technology not recognised in the label")
     if len(techs) > 1:
@@ -982,6 +1101,95 @@ def _fact_skill_years(nl, facts):
     if isinstance(v, bool) or not isinstance(v, NUM_TYPES):
         return ("unknown", "skill_years:" + techs[0], "no years recorded for %s in facts.skill_years" % techs[0])
     return ("value", _num_text(v))
+
+
+_THRESH_RX = re.compile(r"(?:at\s+least|a\s+minimum\s+of|minimum(?:\s+of)?|more\s+than|over)?\s*(\d+(?:\.\d+)?)\s*(\+)?\s*(?:or\s+more\s+)?(?:years?|yrs?)\b")
+_THRESH_GENERIC_RX = re.compile(
+    r"(?:do\s+you\s+(?:have|possess)|have\s+you\s+(?:got\s+|had\s+)?)\s*(?:at\s+least\s+|a\s+minimum\s+of\s+|more\s+than\s+|over\s+)?\d+(?:\.\d+)?\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)"
+    r"(?:\s+of)?\s+(?:(?:professional|relevant|total|overall|work(?:ing)?|commercial|industry|software(?:\s+(?:engineering|development))?)\s+)*experience"
+    r"(?:\s+(?:in|as)\s+(?:a\s+)?(?:software\s+(?:engineer(?:ing)?|developer|development)|the\s+industry))?")
+
+
+def _fact_skill_threshold(nl, facts):
+    """Yes/no "do you have N+ years of experience in X": Yes iff the derived years reach N; anything else stays unknown (never No)."""
+    if not re.match(r"(?:do|have)\s+you\b", nl):
+        return None
+    m = _THRESH_RX.search(nl)
+    if not m:
+        return None
+    need = float(m.group(1))
+    if re.search(r"\b(manag|lead|led|supervis|mentor)\w*", nl):
+        return None
+    techs = _label_techs(nl)
+    skills = _skill_map(facts)
+    if not techs:
+        ty = finite_number(facts.get("_total_years"))
+        if ty is not None and _THRESH_GENERIC_RX.fullmatch(nl):
+            return ("value", "Yes") if ty >= need else None
+        return None
+    has_or = bool(re.search(r"\bor\b|/", nl))
+    has_and = bool(re.search(r"\band\b|&|,", nl))
+    if has_or and has_and:
+        return None
+    ys = [skills.get(t) for t in techs]
+    ys = [y for y in ys]
+    if has_or or len(techs) == 1:
+        return ("value", "Yes") if any(y is not None and y >= need for y in ys) else None
+    return ("value", "Yes") if all(y is not None and y >= need for y in ys) else None
+
+
+def _skill_names(facts):
+    return {k for k in _skill_map(facts) if k not in _DOMAIN_SKILLS}
+
+
+def _skill_mention_rx(name):
+    forms = {re.escape(name)}
+    for alias, target in _TECH_ALIASES.items():
+        if target == name and alias not in ("ts", "js", "rest"):
+            forms.add(re.escape(alias))
+    return r"(?<![a-z0-9.+#])(?:%s)(?![a-z0-9+#])(?!\.[a-z0-9])(?!-[a-z])" % "|".join(sorted(forms, key=len, reverse=True))
+
+
+_CAP_HEAD = (r"(?:do you have|have you (?:got|had)|have you (?:used|worked with|built with)|"
+             r"are you (?:experienced|proficient|familiar) with)")
+_CAP_MID = r"(?: (?:any|professional|hands-on|solid|strong))*(?: (?:experience|expertise))?(?: (?:with|using|in|building with))?"
+_CAP_TAIL = r"(?: (?:applications|apps|development|projects))?"
+_CAP_WHOLE_RX = re.compile(_CAP_HEAD + _CAP_MID + r" (?P<list>.+?)" + _CAP_TAIL)
+_CAP_NEGATION_RX = re.compile(r"\b(no|not|never|lack\w*|without|don't|dont|employed|worked\s+(?:for|at))\b|n't|[()]", re.I)
+_CAP_SEP_RX = re.compile(r"\s*(and/or|,|/|&|\band\b|\bor\b)\s*")
+_CAP_GENERIC_PREFIX = ("modern ", "web ")
+
+
+def _fact_skill_capability(label, nl, facts):
+    """Yes/no "do you have experience with A and B": Yes only for a whole-label match of the shape
+    "<have you / do you have / are you familiar with> [experience] [with] <skill list> [applications]" where every item of the list is a
+    recorded skill ("and"/comma/"/" lists need all of them, an "or" list at least one). Negations, past employment, parentheses, trailing
+    follow-up questions, unlisted technologies and any other shape stay unknown. This never answers No."""
+    text = re.sub(r"\s+", " ", str(label)).strip()
+    if text.endswith("?"):
+        text = text[:-1].rstrip()
+    if "?" in text or _CAP_NEGATION_RX.search(text):
+        return None
+    m = _CAP_WHOLE_RX.fullmatch(text.lower())
+    if not m:
+        return None
+    known = _skill_names(facts)
+    parts = _CAP_SEP_RX.split(m.group("list"))
+    items = [i.strip() for i in parts[0::2] if i.strip()]  # ", and" leaves an empty item between the comma and the word
+    seps = {sp.strip() for sp in parts[1::2]}
+    is_or = bool(seps & {"or", "and/or"})
+    if not items or (is_or and seps & {"and", "&", "/"}):
+        return None  # a mixed and/or list is ambiguous
+    cleaned = items
+    resolved = []
+    for it in cleaned:
+        for g in _CAP_GENERIC_PREFIX:
+            if it.startswith(g):
+                it = it[len(g):]
+        resolved.append(_norm_tech(it) in known)
+    if is_or:
+        return ("value", "Yes") if any(resolved) else None
+    return ("value", "Yes") if all(resolved) else None
 
 
 def _countries_in_label(label):
@@ -1076,7 +1284,50 @@ def _fact_work_authorization(label, nl, yes_no, facts, profile=None):
     return ("unknown", "work_authorization", "the question does not name exactly one country listed in facts.work_authorization.countries")
 
 
-_SP_COUNTRY = r"(?:\s+in\s+(?:the\s+)?(?P<c>[a-z0-9.,' -]+?))?"
+def _real_country_iso(value):
+    """ISO2 of a real country (a name or ISO code); None for "Remote", "Worldwide", regions, "EU", free text."""
+    from .countries import ISO3, _names
+    if not isinstance(value, str) or not value.strip():
+        return None
+    iso = country_iso2(value.strip())
+    return iso if iso and iso in (set(_names().values()) | set(ISO3.values())) else None
+
+
+def _job_country_iso(form):
+    """ISO2 of the vacancy's country when check_form was given one (form.country / form.job_country, a name or an ISO code).
+    None when it is missing or not a real country ("Remote", "Worldwide", a region)."""
+    for k in ("country", "job_country"):
+        iso = _real_country_iso((form or {}).get(k))
+        if iso:
+            return iso
+    return None
+
+
+_CITIZEN_OR_AUTH_RX = re.compile(
+    r"(?:are|do)\s+you\s+(?:a\s+|an\s+)?(?:citizen|national)\s+of\s+(?:the\s+)?(?P<c1>[a-z.' -]+?),?\s+or\s+(?:are\s+you\s+)?(?:otherwise\s+)?(?:legally\s+)?"
+    r"(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+work\s+(?:in|within)\s+(?:the\s+)?(?P<c2>[a-z.' -]+?)"
+    r"(?:\s+without\s+(?:any\s+)?(?:restrictions?|limitations?))?")
+
+
+def _fact_citizen_or_authorized(label, nl, yes_no, facts):
+    """"Are you a citizen of X, or otherwise authorised to work in X?": Yes iff X is in facts.work_authorization.countries. Never No."""
+    m = _CITIZEN_OR_AUTH_RX.fullmatch(nl) if yes_no else None
+    wa = facts.get("work_authorization")
+    if not m or not isinstance(wa, dict) or not isinstance(wa.get("countries"), list):
+        return None
+    c1, c2 = _single_country(m.group("c1"), label), _single_country(m.group("c2"), label)
+    if c1 and c1 == c2 and c1 in {str(c).upper() for c in wa["countries"]}:
+        return ("value", "Yes")
+    return ("unknown", "work_authorization", "citizenship is only answered when the named country is in facts.work_authorization.countries")
+
+
+_OVER18_RX = re.compile(
+    r"(?:(?:do\s+you\s+)?confirm\s+(?:that\s+)?you\s+are|(?:are|am)\s+you|you\s+are)\s+(?:currently\s+)?"
+    r"(?:(?:at\s+least|over|above|older\s+than|more\s+than)\s+(?:the\s+age\s+of\s+)?(?:18|eighteen)(?:\s+years?(?:\s+(?:old|of\s+age))?)?"
+    r"|(?:18|eighteen)(?:\+|\s+(?:years?\s+(?:old|of\s+age)\s+)?or\s+(?:older|over|above))(?:\s+years?(?:\s+(?:old|of\s+age))?)?"
+    r"|(?:of\s+)?legal\s+(?:working\s+)?age)")
+
+_SP_COUNTRY = r"(?:\s+(?:in\s+(?:the\s+)?|(?=where\s+you\s))(?P<c>[a-z0-9.,' -]+?))?"
 _SP_VISA = r"(?:\s+(?:a\s+|an\s+)?(?:work\s+|employment\s+)?(?:h-?1b\s+)?(?:visa|permit|green\s+card))"
 _SP_TEMPLATE_RXS = tuple(re.compile(t) for t in (
     r"(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+in\s+the\s+future\s+)?(?:require|need)\s+(?:visa\s+|work\s+visa\s+|employment\s+visa\s+|immigration\s+|h-?1b\s+(?:visa\s+)?)?"
@@ -1084,11 +1335,14 @@ _SP_TEMPLATE_RXS = tuple(re.compile(t) for t in (
     r"(?:are\s+you|will\s+you\s+be)\s+(?:currently\s+|now\s+)?(?:requiring|in\s+need\s+of)\s+(?:visa\s+)?sponsorship(?:\s+to\s+work)?" + _SP_COUNTRY
     + r"(?:\s+\([^)]*\))?",
 ))
+_SP_HOME_RX = re.compile(r"(?:(?:your|the)\s+)?(?:current\s+|home\s+)?(?:location|country|region|country\s+of\s+(?:current\s+|legal\s+)?residence|"
+                         r"country\s+(?:where|in\s+which)\s+you\s+(?:currently\s+)?(?:live|reside|are\s+(?:based|located))|"
+                         r"country\s+you\s+(?:currently\s+)?(?:live|reside)\s+in|where\s+you\s+(?:currently\s+)?(?:live|reside|are\s+(?:based|located)))")
 _SP_REFUSE_RX = re.compile(r"\b(not|never|ever|other\s+than|outside|except|anyone|household|previously|another|spouse|partner|family)\b|n't", re.I)
 _US_HINT_RX = re.compile(r"\bh-?1b\b|\bgreen\s+card\b", re.I)
 
 
-def _fact_visa_sponsorship(label, nl, yes_no, facts):
+def _fact_visa_sponsorship(label, nl, yes_no, facts, form=None, profile=None):
     """Yes/No 'do you require sponsorship (in <country>)?', only when facts.work_authorization.complete is true (the countries
     list is then exhaustive). None = no fact applies (the field stays unknown, as without ``complete``)."""
     wa = facts.get("work_authorization")
@@ -1100,16 +1354,29 @@ def _fact_visa_sponsorship(label, nl, yes_no, facts):
     if not m:
         return None
     found = set()
-    if m.group("c"):
+    listed = {str(c).upper() for c in wa["countries"]}
+    if m.group("c") and _SP_HOME_RX.fullmatch(m.group("c").strip()):
+        home = _home_iso(profile)  # "sponsorship to work in your country of residence": the candidate's own country
+        if not home:
+            return None
+        found = {home}
+    elif m.group("c"):
         iso = _single_country(m.group("c"), label)
         if not iso:
             return None
         found = {iso}
     if not found and _US_HINT_RX.search(nl):
         found = {"US"}
+    if not found:
+        # No country in the question ("now or in the future require sponsorship"): the role's country decides. No sponsorship is
+        # needed only where the candidate is authorised; anywhere else, or when the role's country is unknown, it is needed.
+        jc = _job_country_iso(form)
+        if not jc:
+            return None  # no real job country (missing, "Remote", "Worldwide", a region): the field goes to the user
+        return ("value", "No" if jc in listed else "Yes")
     if len(found) != 1:
         return None
-    return ("value", "No" if next(iter(found)) in {str(c).upper() for c in wa["countries"]} else "Yes")
+    return ("value", "No" if next(iter(found)) in listed else "Yes")
 
 
 def _fact_current_role(nl, yes_no, facts):
@@ -1224,17 +1491,24 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
         return _fact_skill_years(nl, facts or {})
     if not facts:
         return None
+    if cat == "date_of_birth_age":
+        return ("value", "Yes") if yes_no and facts.get("over_18") is True and _OVER18_RX.fullmatch(nl) else None
     if cat == "expected_salary":
         return None if yes_no else _fact_expected_salary(label, options, facts, form, kind)
     if cat == "availability_notice":
         return None if yes_no else _fact_availability(nl, facts)
     if cat == "years_experience_technology":
-        return None if yes_no else _fact_skill_years(nl, facts)
+        if yes_no:
+            return _fact_skill_threshold(nl, facts) or _fact_skill_capability(label, nl, facts)
+        return _fact_skill_years(nl, facts)
     if cat == "work_authorization":
-        return _fact_work_authorization(label, nl, yes_no, facts, profile)
+        return _fact_citizen_or_authorized(label, nl, yes_no, facts) or _fact_work_authorization(label, nl, yes_no, facts, profile)
     if cat == "visa_sponsorship":
-        return _fact_visa_sponsorship(label, nl, yes_no, facts)
+        return _fact_visa_sponsorship(label, nl, yes_no, facts, form, profile)
     if cat == "nationality_citizenship":
+        cz = _fact_citizen_or_authorized(label, nl, yes_no, facts)
+        if cz:
+            return cz if cz[0] == "value" else None
         n = facts.get("nationality")
         whole = re.fullmatch(r"(what\s+is\s+)?(your\s+)?(nationality|citizenship|country\s+of\s+(citizenship|nationality)|citizenship\s+country)", nl)
         return ("value", n.strip()) if isinstance(n, str) and n.strip() and not yes_no and whole else None
@@ -1288,7 +1562,8 @@ def cv_facts(profile, today=None):
         for t in e.get("technologies") or []:
             if isinstance(t, str) and t.strip():
                 spans.setdefault(_norm_tech(t.strip().lower()), []).append((a, b))
-        title = _s_str(e.get("title")).lower()
+        # "Frontend Developer, later Full Stack Developer": only the first title is dated by the entry's whole span
+        title = re.split(r"[,;(]?\s*\b(?:later|then|promoted\s+to|now)\b", _s_str(e.get("title")).lower())[0]
         for dom, rx in _DOMAIN_TITLE_RXS:
             if rx.search(title):
                 domain_spans.setdefault(dom, []).append((a, b))
@@ -1336,6 +1611,20 @@ def merged_facts(profile):
             out[k] = dict(derived["skill_years"], **{_norm_tech(str(t).strip().lower()): y for t, y in v.items()})
         else:
             out[k] = v
+    # facts.skills: [{name, years?}]. A stated years figure beats the CV-derived one; a name without years keeps the derived figure.
+    sk = stated.get("skills")
+    if isinstance(sk, list):
+        merged = dict(out.get("skill_years") or {})
+        for e in sk:
+            if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"].strip():
+                y = e.get("years")
+                if isinstance(y, NUM_TYPES) and not isinstance(y, bool) and y >= 0:
+                    merged[_norm_tech(e["name"])] = y
+        if merged:
+            out["skill_years"] = merged
+    ty = finite_number(profile.get("years_experience"))
+    if ty is not None:
+        out["_total_years"] = ty
     return out
 
 
@@ -1351,7 +1640,8 @@ _BACHELOR_PREFIX_RX = re.compile(r"^(?:b\.?\s?sc|b\.?\s?a|b\.?\s?b\.?\s?a|b\.?\s
 _P_FIRST = [r"(legal |given )?first name( \(legal\))?", r"given name", r"forename"]
 _P_LAST = [r"(legal )?(last|family) name( \(legal\))?", r"surname"]
 _P_PREFERRED = [r"preferred (first )?name"]
-_P_FULL = [r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"name \(first and last\)"]
+_P_FULL = [r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"name \(first and last\)",
+           r"(first|given) name ?(&|and|\+|/) ?(last name|surname|family name)", r"name ?(&|and) ?surname"]
 _P_EMAIL = [r"(personal |contact |primary )?e-?mail( address)?", r"(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"]
 _P_PHONE_CC = [r"(phone |mobile |telephone )?(number )?country (calling )?code", r"(phone )?dial(l)?ing code", r"phone prefix"]
 _P_PHONE_NATIONAL = [r"(mobile |cell |contact )?(phone|mobile|telephone|cell ?phone|cell)( number| no\.?)?( \((mobile|cell)\))?\W*"
@@ -1366,7 +1656,9 @@ _P_COUNTRY = [r"(current )?country( of residence)?", r"country \(current\)", r"r
               r"in which country do you (currently )?(live|reside)", r"country (where )?you (currently )?(live|reside)( in)?",
               r"country of (current |legal )?residence",
               r"(which |what |in which )?country (do you|are you|will you|would you) (currently )?(be )?(live|living|reside|residing|based|located|work|working) (in|from)",
-              r"home country"]
+              r"home country",
+              r"(considering[^,]*, ?|since[^,]*, ?)?(from |in )?(which|what) country (will|would|do|are|can) you (currently )?(be )?"
+              r"(work|working|live|living|reside|residing|based|located|working from|work from)( (in|from))?"]
 _P_LOCATION = [r"(current |home )?location", r"location \(city(,| and) country\)", r"location \(city ?/ ?country\)", r"location \(city\)",
                r"city(,| and) country", r"(current )?city(,| and|/)? ?country", r"current city and country",
                r"where are you (currently )?(based|located)", r"where do you (currently )?(live|reside)",
@@ -1378,6 +1670,8 @@ _P_TIMEZONE = [r"(current |primary |preferred |home )?time ?zone( \([^)]*\))?", 
 _P_LINKEDIN = [r"(link to (your )?)?linked ?in( profile)?( url| link| address)?", r"linked ?in profile url"]
 _P_GITHUB = [r"(link to (your )?)?git ?hub( profile| account)?( url| link| address)?"]
 _P_GITHUB_USER = [r"(your )?git ?hub (username|user ?name|handle)", r"git ?hub (username|handle)( \([^)]*\))?"]
+_P_GITHUB_OR_PORTFOLIO = [r"(link to (your )?)?git ?hub ?(/|or|&|and/or) ?(a |your |personal )?(portfolio|website|personal site|personal website)( url| link| address)?",
+                          r"(link to (your )?)?(portfolio|personal website|website) ?(/|or|&|and/or) ?git ?hub( profile)?( url| link| address)?"]
 _P_PORTFOLIO = [r"(personal )?(website|web site|homepage|portfolio)( url| link| address)?", r"personal (site|url)",
                 r"(link to (your )?)?portfolio( website)?( url| link)?", r"portfolio ?(/|or|&) ?(personal )?website( url| link)?",
                 r"(personal )?website ?(/|or|&) ?portfolio( url| link)?"]
@@ -1386,7 +1680,8 @@ _P_YEARS = [r"(total )?(number of )?years of (total |overall )?(professional )?(
             r"(total )?(professional )?experience \((in )?years\)", r"total (professional )?experience in years",
             r"how many years( of)? (total |overall |relevant |professional |work |working )*(software (engineering |development )?)?experience do you have( in total| overall)?",
             r"(total |overall |relevant |professional )?years of (total |overall |relevant |professional |work |working )*(software (engineering |development )?)?experience",
-            r"experience \((in )?years\)"]
+            r"experience \((in )?years\)",
+            r"(how many )?years of (active|hands-on|commercial|industry|practical) (professional )?(software )?experience( do you have)?( in total| overall)?"]
 _P_RELOCATE = [r"(are you |would you be )?(willing|open) to relocat(e|ion)", r"willingness to relocate"]
 _P_REMOTE = [r"(are you )?(open|comfortable|willing|happy|able) (to work(ing)?|working|with working) (fully |100% )?remote(ly)?",
              r"(are you )?(open|comfortable) (to|with) remote work",
@@ -1404,6 +1699,21 @@ _P_HEAR = [r"how did you (hear|find out|learn) about (us|this (job|role|position
            r"where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
            r"how did you find us", r"(referral|application|candidate) source", r"source"]
 _P_RESUME = [r"((upload|attach) )?(your )?(resume|résumé|cv|curriculum vitae)( ?(/|or) ?(resume|résumé|cv))?( (file|upload|document))?( \([^)]*\))?"]
+
+
+_P_HEADLINE = [r"(professional |linkedin |profile )?headline", r"(professional )?tagline"]
+_P_EMPLOYED = [r"are you (currently |presently )?(employed|working)( full[- ]time| (at|in) (the|this) moment| right now)?",
+               r"are you (currently |presently )?(employed|working) (at|with) (a|any) (company|employer|organi[sz]ation)"]
+_P_TRAVEL = [r"(if (hired|selected|offered( the (job|role|position))?|successful)[, ]+)?(are you|would you be|will you be) "
+             r"(willing|able|open|prepared|happy|available)( and able)? to travel( (for work|for business|as (needed|required|necessary)|occasionally|when (needed|required|necessary)))?"]
+_STD_HOURS_RANGE = r"\d{1,2}(?::\d\d)? ?(?:am|pm|a\.m\.|p\.m\.)? ?(?:to|-|\u2013|until) ?\d{1,2}(?::\d\d)? ?(?:am|pm|a\.m\.|p\.m\.)?"
+_P_STD_HOURS = [r"^(?!.*\b(pst|pdt|est|edt|cst|cdt|mst|mdt|cet|cest|gmt|utc|bst|pacific|eastern|central|mountain|time ?zone|on-?call|overtime|rotation|night|holidays?|"
+                r"on-?site|office|remote|hybrid)\b)"
+                r"(are you|would you be|do you) (comfortable|okay|ok|fine|happy|able|willing|available|open)( with| to|ing)?( working| work)? (a |an |the )?"
+                r"(standard |regular |normal |typical )?(monday|mon)\.?\s*(to|-|\u2013|through|thru|until)\s*(friday|fri)\.?"
+                r"( schedule| work ?week| workweek| week)?"
+                r"(,? ?\(?with (weekends|saturday and sunday|saturdays? and sundays?) off\)?)?"
+                r"(,? ?(from |between )?" + _STD_HOURS_RANGE + r")?$"]
 
 
 def _nonempty(v):
@@ -1477,6 +1787,7 @@ def derived_known_answers(profile):
         segs = [x for x in re.split(r"[/?#]", re.sub(r"^[a-z]+://", "", gh, flags=re.I)) if x]
         add("github_username", _P_GITHUB_USER, segs[1] if len(segs) > 1 else None, "links.github (account name)")
     add("portfolio", _P_PORTFOLIO, links.get("portfolio"), "links.portfolio")
+    add("github_or_portfolio", _P_GITHUB_OR_PORTFOLIO, _nonempty(links.get("portfolio")) or gh, "links.portfolio (else links.github)")
 
     yrs = profile.get("years_experience")
     if finite_number(yrs) is not None:
@@ -1512,6 +1823,16 @@ def derived_known_answers(profile):
              r"(graduation|completion) year \(%s\)" % w, r"year of (graduation|completion) \(%s\)" % w],
             str(year), "education (only labels that name the institution, the bachelor/BSc or the highest degree)")
 
+    stated_facts = profile.get("facts") if isinstance(profile.get("facts"), dict) else {}
+    cr = merged_facts(profile).get("current_role")
+    cr = cr if isinstance(cr, dict) else {}
+    if _nonempty(cr.get("title")):
+        add("headline", _P_HEADLINE, cr["title"], "current role title (facts.current_role / dated CV role ending present)", kinds=["text", "textarea"])
+    if _nonempty(cr.get("employer")) or _nonempty(cr.get("title")):
+        add("currently_employed", _P_EMPLOYED, "Yes", "a dated CV role ends 'present' (or facts.current_role)", boolean=True)
+    for key, fk, pats in (("willing_to_travel", "willing_to_travel", _P_TRAVEL), ("standard_hours_ok", "standard_hours_ok", _P_STD_HOURS)):
+        if isinstance(stated_facts.get(fk), bool):
+            add(key, pats, "Yes" if stated_facts[fk] else "No", "facts.%s" % fk, boolean=True)
     add("how_did_you_hear", _P_HEAR, "<SOURCE>", "placeholder: replace with the name of the job source")
     add("resume_cv", _P_RESUME, "<CV>", "placeholder: replace with the selected CV file", kinds=["file"])
     return out
@@ -1555,9 +1876,19 @@ def builtin_unknown_patterns(profile):
             r"\bresident\s+of\s+(the\s+)?(?!(%s)\b)[a-z]" % names,
             r"\bcurrent(ly)?\s+resident\s+in\b(?!\s+(%s))" % _ws_rx(country)]})
     out.append({"category": "years_experience_technology", "legal": False, "patterns": [
-        r"\byears?\s+of\s+(full|front|back)[\s-]?(stack|end)\s+(\w+\s+)?experience\b"]})
+        r"\byears?\s+of\s+(full|front|back)[\s-]?(stack|end)\s+(\w+\s+)?experience\b",
+        r"\byears?\b.{0,40}\bexperience\b.{0,30}\b(with|using|in|on)\s+(full[\s-]?stack|front[\s-]?end|back[\s-]?end)\b",
+        r"^(do|have)\s+you\b.{0,25}\b\d+\s*\+?\s*(or\s+more\s+)?years?\b.{0,40}\bexperience\b"]})
+    out.append({"category": "date_of_birth_age", "legal": False, "patterns": [
+        r"\b(at\s+least|over|above|older\s+than)\s+(the\s+age\s+of\s+)?(18|eighteen)\b", r"\b(18|eighteen)\s*(\+|years?\s+(old|of\s+age)|or\s+(older|over|above))"]})
+    out.append({"category": "expected_salary", "legal": False, "patterns": [
+        r"\b(expected|desired|target|required|preferred)\s+((gross|net|base|annual|monthly|yearly|total|take-home)\s+)*(salary|compensation|pay|remuneration)\b",
+        r"\b(gross|annual|monthly|yearly)\s+(salary|compensation)\s+expectations?\b"]})
     out.append({"category": "narrative", "legal": False, "builtin": True, "patterns": [
-        r"\babout\s+(you|yourself)\b", r"\bintroduce\s+yourself\b", r"\b(short |brief |personal |professional )?(bio|biography|summary|introduction)\b"]})
+        r"\babout\s+(you|yourself)\b", r"\bintroduce\s+yourself\b", r"\b(short |brief |personal |professional )?(bio|biography|summary|introduction)\b",
+        r"^(a\s+)?(personal\s+|short\s+)?(message|cover\s+note|note)(\s+(to|for)\s+(us|the\s+(hiring\s+)?team))?$",
+        r"^(any\s+)?(additional|other|further)\s+(information|comments?|details|notes?)(\s+you.*)?$",
+        r"^(a\s+)?(short\s+)?(pitch|headline\s+pitch)$"]})
     return out
 
 
@@ -1621,7 +1952,7 @@ def check_form(form, profile):
                          "field kind %r read with no options after a bounded retry: not yet verified" % kind)
             detail.append(entry)
             continue
-        u = _match_unknown(nl, unknown)
+        u = _match_unknown(nl, unknown, kind, options)
         if u and u.get("builtin") and kind != "declaration" and _match_known(nl, known, kind, yes_no):
             u = None  # the built-in "about you"-style prompts never hide an answer the user already stored
         if u and u.get("category") == "cover_letter" and kind != "file" and not required:
@@ -1669,7 +2000,7 @@ def check_form(form, profile):
                     if picked is None and options and cat == "timezone_commitment":
                         picked = _pick_timezone_option(tz_name, tz_off, options)
                     if picked is None and options:
-                        picked = _pick_numeric_bucket(value, options)
+                        picked = _pick_yes_no_option(value, options) or _pick_numeric_bucket(value, options)
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
                                                  "profile fact answer %r is not one of the field's options" % value, cat + ":options") or legal_hit
@@ -1684,7 +2015,23 @@ def check_form(form, profile):
                                      fa[2] if fa else None, fa[1] if fa else None) or legal_hit
         else:
             k = None if kind == "declaration" else _match_known(nl, known, kind, yes_no)
-            if not k:
+            fa = None
+            if not k and kind not in ("declaration", "file") and yes_no and facts:
+                # yes/no capability question ("Do you write tests using Jest alongside Playwright or Cypress?") answered from facts.skills
+                fa = _fact_skill_capability(label, nl, facts)
+            if fa and fa[0] == "value":
+                value = fa[1]
+                if choice:
+                    picked = (_pick_option(value, options) or _pick_yes_no_option(value, options)) if options else None
+                    if picked is None:
+                        legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
+                                                 "profile fact answer %r is not one of the field's options" % value, "skill_capability:options") or legal_hit
+                        detail.append(entry)
+                        continue
+                    value = picked
+                answers[label] = value
+                entry.update(status="answered", value=value, category="skill_capability", source="profile facts (facts.skills)")
+            elif not k:
                 legal_hit = mark_unknown(entry, label, required, "unmapped", kind == "declaration") or legal_hit
             else:
                 value = k["value"]
@@ -1692,6 +2039,10 @@ def check_form(form, profile):
                     picked = _pick_option(value, options) if options else None
                     if picked is None and options and k.get("key") == "timezone":
                         picked = _pick_timezone_option(tz_name, tz_off, options)
+                    if picked is None and options and k.get("key") in ("location", "country"):
+                        picked = _pick_location_option(profile, options, k["key"])
+                    if picked is None and options and k.get("boolean"):
+                        picked = _pick_yes_no_option(value, options)
                     if picked is None and options:
                         picked = _pick_numeric_bucket(value, options)
                     if picked is None:
@@ -1790,7 +2141,10 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
     if "form" in wanted:
         if explicit and p.get("form") is None:
             raise UsageError("checks includes 'form' but no form.fields were supplied")
-        code, rs, finfo = check_form(p.get("form"), profile)
+        form_in = p.get("form")
+        if isinstance(form_in, dict) and not (form_in.get("country") or form_in.get("job_country")) and p.get("country"):
+            form_in = dict(form_in, country=p.get("country"))  # the vacancy's country decides country-less sponsorship questions
+        code, rs, finfo = check_form(form_in, profile)
         checks["form"] = {"status": "fail" if code else ("pass" if p.get("form") else "na"), "code": code, "reasons": rs}
     else:
         checks["form"] = dict(skipped)

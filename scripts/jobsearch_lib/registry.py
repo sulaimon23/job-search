@@ -5,6 +5,8 @@ from .paths import load_json_file, REPO_ROOT
 REQUIRED = ["job-sources.json", "outreach-sources.json", "countries.json"]
 OPTIONAL = ["search-terms.json"]
 RETIRED_NOTE = "removed from registry"
+RUNTIME_EXTRA = ("parked_until", "parked_reason")  # written by the data layer, never by the registry: survive a re-sync
+JOB_SOURCE_KNOWN = ("id", "name", "kind", "region", "country", "urls", "search_terms", "actions", "notes")
 OUTREACH_LISTS = ("linkedin_post_searches", "google_searches", "email_tools")
 
 
@@ -45,6 +47,11 @@ def default_search_terms(registry_dir):
 
 def _upsert_source(conn, seq, sid, name, kind, region, country, urls, terms, actions, notes, extra):
     now = db.now_iso()
+    extra = dict(extra or {})
+    old = conn.execute("SELECT extra_json FROM sources WHERE id=?", (sid,)).fetchone()
+    for k, v in (db.jload(old["extra_json"], {}) if old else {}).items():
+        if k in RUNTIME_EXTRA:
+            extra[k] = v
     conn.execute(
         """INSERT INTO sources(id, seq, name, kind, region, country, urls_json, search_terms_json, actions_json, extra_json, notes, updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -117,7 +124,8 @@ def seed(conn, registry_dir):
                 seq += 1
                 keep.add(s["id"])
                 _upsert_source(conn, seq, s["id"], s.get("name") or s["id"], s.get("kind") or "job_board", s.get("region"),
-                               s.get("country"), s.get("urls"), s.get("search_terms"), s.get("actions"), s.get("notes"), {})
+                               s.get("country"), s.get("urls"), s.get("search_terms"), s.get("actions"), s.get("notes"),
+                               {k: v for k, v in s.items() if k not in JOB_SOURCE_KNOWN})
                 counts["job_sources"] += 1
         if os_ is not None:
             for s in os_.get("linkedin_post_searches") or []:

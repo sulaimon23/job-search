@@ -10,6 +10,7 @@ from . import configcheck
 from . import cv as cvmod
 from . import maintenance
 from . import outreach as outreachmod
+from . import prefetch
 from . import db, fx as fxmod, jobflow, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
 from .paths import UsageError
@@ -182,6 +183,14 @@ def h_job_check(ctx, a, j):
     return ops.job_check(ctx.conn, j), 0
 
 
+def h_job_check_batch(ctx, a, j):
+    return ops.job_check_batch(ctx.conn, j), 0
+
+
+def h_job_prefetch(ctx, a, j):
+    return prefetch.prefetch(ctx, j)
+
+
 def h_job_start_apply(ctx, a, j):
     return jobflow.start_apply(ctx, _mode(a, j), j), 0
 
@@ -213,7 +222,7 @@ def h_source_release(ctx, a, j):
 
 
 def h_source_update(ctx, a, j):
-    return ops.source_update(ctx.conn, a.id, a.status, a.last_page, a.note, a.run_id), 0
+    return ops.source_update(ctx.conn, a.id, a.status, a.last_page, a.note, a.run_id, a.query, a.exhausted), 0
 
 
 def h_source_get(ctx, a, j):
@@ -479,6 +488,8 @@ def _build():
     s = grp("job")
     cmd("job", "qualify", h_job_qualify, mode_req, json_in=True, parent_group=s)
     cmd("job", "check", h_job_check, json_in=True, parent_group=s)
+    cmd("job", "check-batch", h_job_check_batch, json_in=True, parent_group=s)
+    cmd("job", "prefetch", h_job_prefetch, json_in=True, parent_group=s)
     cmd("job", "start-apply", h_job_start_apply, mode_req, json_in=True, parent_group=s)
     cmd("job", "finish", h_job_finish, mode_req, json_in=True, parent_group=s)
     s = grp("source")
@@ -487,7 +498,8 @@ def _build():
         parent_group=s)
     cmd("source", "release", h_source_release, [("--id", dict(required=True)), ("--owner", dict(required=True))], parent_group=s)
     cmd("source", "update", h_source_update, [("--id", dict(required=True)), ("--status", dict(required=True, choices=ops.SOURCE_STATUS)),
-                                              ("--last-page", dict(type=int, default=None)), ("--note", dict(default=None)), ("--run-id", dict(default=None))], parent_group=s)
+                                              ("--last-page", dict(type=int, default=None)), ("--note", dict(default=None)), ("--run-id", dict(default=None)),
+                                              ("--query", dict(default=None)), ("--exhausted", dict(action="store_true"))], parent_group=s)
     cmd("source", "get", h_source_get, [("--id", dict(required=True))], parent_group=s)
     cmd("source", "list", h_source_list, [("--kind", dict(default=None)), ("--status", dict(default=None))], parent_group=s)
     s = grp("coverage")

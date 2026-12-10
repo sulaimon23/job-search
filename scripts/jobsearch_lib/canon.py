@@ -9,8 +9,11 @@ TRACK_NAMES = {
     "gclid", "fbclid", "msclkid", "dclid", "yclid", "igshid", "_hsenc", "_hsmi", "ref", "referrer",
     "refid", "ref_src", "source", "src", "trk", "trkid", "trackingid", "tracking_id", "gh_src",
     "lever-source", "lever-origin", "sid", "cid", "campaign", "mkt_tok", "_ga", "fromsearch",
-    "origin", "li_fat_id", "trackinginfo", "from",
+    "origin", "li_fat_id", "trackinginfo", "from", "dcr_ci",
 }
+# Bump whenever ats_keys / canonical_url / norm_title / _opp_keys logic changes: db.connect re-runs ops.backfill_keys when the stored
+# meta 'keys_version' differs, so rows written under the old logic gain the new identity keys.
+KEYS_VERSION = 3
 COMPANY_SUFFIX = {
     "inc", "incorporated", "ltd", "limited", "llc", "llp", "plc", "gmbh", "ag", "sa", "sas", "bv", "nv",
     "corp", "corporation", "co", "company", "pty", "srl", "oy", "ab", "lp", "pllc", "kg", "ug",
@@ -42,6 +45,8 @@ def canonical_url(url):
     path = re.sub(r"/{2,}", "/", unquote(p.path))
     path = quote(path, safe="/:@!$&'()*+,;=-._~")
     path = path.rstrip("/")
+    if host == "jobs.smartrecruiters.com" and path.startswith("/oneclick-ui/"):
+        path = re.sub(r"/success$", "", path)  # post-submit confirmation page of the same publication
     q = []
     for k, v in parse_qsl(p.query, keep_blank_values=True):
         lk = k.lower()
@@ -122,10 +127,60 @@ def strip_location_suffix(title):
     return s.strip() or str(title)
 
 
+QUALIFIER_WORDS = {
+    "exp", "experience", "needed", "required", "at", "least", "minimum", "min", "contract", "contractor", "contractual", "temporary", "temp",
+    "permanent", "freelance", "urgent", "urgently", "hiring", "immediate", "immediately", "unpaid", "negotiable", "wfh", "remote", "hybrid",
+    "onsite", "fulltime", "parttime", "fixedterm", "of", "plus",
+}
+DURATION_UNITS = {"year", "years", "yr", "yrs", "month", "months", "mo", "mos"}
+_PHRASES = (("full-time", "fulltime"), ("full time", "fulltime"), ("part-time", "parttime"), ("part time", "parttime"),
+            ("fixed-term", "fixedterm"), ("fixed term", "fixedterm"))
+
+
+def _is_qualifier_group(text):
+    """True when every token of a bracketed group is a posting qualifier word or a duration ("4 years", "3+ yrs", "6 months"). A bare
+    number, a technology, a level or any other word ("Angular 9", "L5", "Level 2", "New Grad", "Intern", "Full Stack") makes it a role name."""
+    t = text.lower()
+    for a, b in _PHRASES:
+        t = t.replace(a, b)
+    toks = [x for x in re.split(r"[^a-z0-9+]+", t) if x]
+    if not toks:
+        return False
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if re.fullmatch(r"\d+\+?(?:-\d+\+?)?", tok):
+            if i + 1 < len(toks) and toks[i + 1] in DURATION_UNITS:
+                i += 2
+                continue
+            return False
+        if tok in QUALIFIER_WORDS:
+            i += 1
+            continue
+        return False
+    return True
+
+
+def strip_trailing_groups(title):
+    """Remove trailing parenthetical/bracket groups that qualify the posting rather than name the role: "(4 Years Exp Needed At least)",
+    "[Contract]", "(Urgent)". A group naming a specialisation or level, e.g. "(Angular)", "(Full Stack)", "(L5)", "(New Grad)", is kept:
+    it separates distinct vacancies."""
+    s = str(title)
+    for _ in range(6):
+        m = re.search(r"\s*[\(\[]([^\(\)\[\]]*)[\)\]]\s*$", s)
+        if not m or not s[:m.start()].strip():
+            break
+        if not _is_qualifier_group(m.group(1)):
+            break
+        s = s[:m.start()]
+    return s.strip() or str(title)
+
+
 def norm_title(title):
     if not title:
         return ""
-    s = _strip_accents(strip_location_suffix(str(title))).lower()
+    s = strip_trailing_groups(strip_location_suffix(str(title)))
+    s = _strip_accents(strip_location_suffix(s)).lower()
     s = re.sub(r"[\(\[]?\b[mfwdx]\s*/\s*[mfwdx](\s*/\s*[mfwdx])?\b[\)\]]?", " ", s)
     s = s.replace("&", " and ")
     s = re.sub(r"[^a-z0-9+#/ -]+", " ", s)
@@ -229,4 +284,17 @@ def ats_keys(url):
         m = re.match(r"^/[^/]+/(\d{10,})(?:-[^/]*)?/?$", path)
         if m:
             add("sr:" + m.group(1))
+        # One-click apply flow: /oneclick-ui/company/<co>/publication/<uuid>(/success|/apply)? names the posting by publication uuid
+        # (the job page uses the numeric id, so the two link only through the stored apply chain).
+        m = re.match(r"^/oneclick-ui/company/[^/]+/publication/(%s)(?:/(?:success|apply))?/?$" % _UUID, path, re.I)
+        if m:
+            add("srpub:" + m.group(1).lower())
+    if host == "wellfound.com" or host.endswith(".wellfound.com"):
+        m = re.match(r"^/jobs/(\d+)(?:-[^/]*)?/?$", path)
+        if m:
+            add("wf:" + m.group(1))
+    if host == "speedrun-talent-network.com" or host.endswith(".speedrun-talent-network.com"):
+        m = re.match(r"^/jobs/(?:[^/]*-)?([0-9a-fA-F]{8})/?$", path)
+        if m:
+            add("srn:" + m.group(1).lower())
     return out

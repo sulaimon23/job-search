@@ -109,7 +109,7 @@ class FormMappingTests(BaseCase):
         self.assertAnswer("Are you open to working remotely?", "radio", ["Yes", "No"], "Yes")
         self.assertAnswer("Do you currently reside in Nigeria?", "radio", ["Yes", "No"], "Yes")
         for label in ("Are you willing to relocate to New York at your own expense?", "Do you have a valid passport?",
-                      "Are you currently employed?", "Do you have experience with React?"):
+                      "Are you currently on a notice period?", "Do you have experience with Kubernetes?"):
             self.assertUnknown(label, "radio", ["Yes", "No"])
         # a profile value that is not a yes/no answer can never fill a yes/no field
         self.assertUnknown("Email", "radio", ["Yes", "No"])
@@ -735,8 +735,8 @@ class DerivedAnswersTests(unittest.TestCase):
         for label in ("Will you now or in the future require H-1B sponsorship?", "Do you require H-1B visa sponsorship?",
                       "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?"):
             self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=done), "Yes")
-        # no country, other-person or negated phrasing stays unknown
-        for label in ("Do you now or in the future require sponsorship?", "Would you require sponsorship for anyone else to work in the United States?",
+        # no country: the role's country decides (see SponsorshipAndFactsTests); other-person or negated phrasing stays unknown
+        for label in ("Would you require sponsorship for anyone else to work in the United States?",
                       "Have you never required sponsorship to work in the United States?"):
             self.unknown(label, "visa_sponsorship", "radio", ["Yes", "No"], profile=done)
         # complete=false/absent never answers
@@ -1025,6 +1025,236 @@ class AuditFixTests(unittest.TestCase):
             self.assertEqual(self.answer(label, "radio", yn), "Yes", label)
         self.assertEqual(self.answer("Are you open to a remote role?", "radio", yn), "Yes")
         self.assertEqual(self.answer("Are you open to a remote role?", "radio", yn), "Yes")
+
+
+class EasyAnswerCoverageTests(unittest.TestCase):
+    """Deterministic coverage of common easy questions (synthetic fixture profile, never the real one)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(FIXTURE_CONFIG, "candidate-profile.json"), encoding="utf-8") as fh:
+            base = json.load(fh)
+        base["answers_policy"] = {"generate_narratives": True}
+        base["years_experience"] = 7
+        base["experience"] = [
+            {"name": "Example Corp", "kind": "employment", "cvs": ["generalist"], "title": "Frontend Developer", "start": "2021-03", "end": "present",
+             "technologies": ["React", "Node.js"]},
+            {"name": "Acme Labs", "kind": "employment", "cvs": ["generalist"], "title": "Frontend Developer, later Full Stack Developer",
+             "start": "2018-03", "end": "2021-03", "technologies": ["TypeScript", "AWS"]},
+        ]
+        base["facts"] = {
+            "expected_compensation": {"amount": 4000, "currency": "USD", "period": "month"},
+            "work_authorization": {"countries": ["NG"], "complete": True},
+            "over_18": True, "willing_to_travel": True, "standard_hours_ok": True,
+            "skills": [{"name": "Full-stack", "years": 1}, {"name": "Backend", "years": 1}, {"name": "React"}, {"name": "TypeScript"},
+                       {"name": "Jest"}, {"name": "Playwright"}],
+        }
+        cls.base = base
+        cls._env = unittest.mock.patch.dict(os.environ, {"JOBSEARCH_TODAY": "2026-12"})
+        cls._env.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._env.stop()
+
+    def run_form(self, label, kind="text", options=None, profile=None, **form):
+        f = {"label": label, "required": True, "kind": kind}
+        if options is not None:
+            f["options"] = options
+        return rules.check_form(dict(form, fields=[f]), profile or self.base)
+
+    def answer(self, label, kind="text", options=None, **kw):
+        code, _, d = self.run_form(label, kind, options, **kw)
+        self.assertIsNone(code, (label, d["unknown_fields"]))
+        self.assertEqual(len(d["answers"]), 1, (label, d))
+        return list(d["answers"].values())[0]
+
+    def assertUnknown(self, label, kind="text", options=None, profile=None, **kw):
+        code, _, d = self.run_form(label, kind, options, profile=profile, **kw)
+        self.assertEqual(d["answers"], {}, (label, d["answers"]))
+        self.assertTrue(d["unknown_fields"], label)
+        return d
+
+    YN = ["Yes", "No"]
+
+    def test_link_and_name_phrasings(self):
+        self.assertEqual(self.answer("Please provide a link to your LinkedIn profile, if available:"), "https://www.linkedin.com/in/jane-doe-example/")
+        self.assertEqual(self.answer("Please leave your GitHub or portfolio link if you have one:"), "https://janedoe.example.com/")
+        self.assertEqual(self.answer("First Name & Surname"), "Jane Doe")
+
+    def test_location_and_country_phrasings(self):
+        self.assertEqual(self.answer("Where are you located? (city and country)"), "Lagos, Nigeria")
+        self.assertEqual(self.answer("From which country will you work?"), "Nigeria")
+        self.assertEqual(self.answer("Considering this is a remote role, from which country will you be working?"), "Nigeria")
+        self.assertEqual(self.answer("Location", "select", ["Berlin, Germany", "Lagos, Nigeria"]), "Lagos, Nigeria")
+        self.assertEqual(self.answer("Location", "select", ["Berlin, Germany", "Lagos, Lagos State, Nigeria"]), "Lagos, Lagos State, Nigeria")
+        self.assertEqual(self.answer("From which country will you work?", "select", ["Berlin, Germany", "Lagos, Lagos, Nigeria"]), "Lagos, Lagos, Nigeria")
+        self.assertUnknown("Location", "select", ["Berlin, Germany", "Paris, France"])
+
+    def test_expected_salary_variants(self):
+        self.assertEqual(self.answer("Expected Gross monthly salary in USD"), "4000")
+        self.assertEqual(self.answer("What is your expected annual salary for this role? (in USD)"), "48000")
+        self.assertEqual(self.answer("Expected gross annual salary in USD"), "48000")
+        self.assertUnknown("Expected Gross monthly salary in EUR")
+
+    def test_narrative_and_headline(self):
+        for label in ("Your message", "Cover note", "Additional information"):
+            code, _, d = self.run_form(label, "textarea")
+            self.assertIsNone(code, label)
+            self.assertEqual([g["label"] for g in d["generate"]], [label], label)
+        self.assertEqual(self.answer("Headline"), "Frontend Developer")
+        off = dict(self.base, answers_policy={"generate_narratives": False})
+        self.assertUnknown("Your message", "textarea", profile=off)
+
+    def test_simple_yes_no_facts(self):
+        self.assertEqual(self.answer("Are you over the age of 18?", "radio", self.YN), "Yes")
+        self.assertEqual(self.answer("Are you at least 18 years old?", "radio", self.YN), "Yes")
+        self.assertEqual(self.answer("Are you currently employed?", "radio", self.YN), "Yes")
+        self.assertEqual(self.answer("If hired, are you willing to travel?", "radio", self.YN), "Yes")
+        self.assertEqual(self.answer("Are you comfortable working a Monday to Friday schedule (with Saturday and Sunday off), from 9:00 AM to 5:00 PM?",
+                                     "radio", ["YES", "NO"]), "YES")
+        # without the stated facts the same questions stay unknown
+        bare = copy.deepcopy(self.base)
+        for k in ("over_18", "willing_to_travel", "standard_hours_ok"):
+            bare["facts"].pop(k)
+        for label in ("Are you over the age of 18?", "If hired, are you willing to travel?",
+                      "Are you comfortable working a Monday to Friday schedule, from 9:00 AM to 5:00 PM?"):
+            self.assertUnknown(label, "radio", self.YN, profile=bare)
+        # timezone-overlap questions keep the timezone rules
+        self.assertUnknown("Are you comfortable working a Monday to Friday schedule, 9 AM to 5 PM EST?", "radio", self.YN)
+        # no dated role ending "present": not employed-answerable
+        past = copy.deepcopy(self.base)
+        for e in past["experience"]:
+            e["end"] = "2024-01"
+        self.assertUnknown("Are you currently employed?", "radio", self.YN, profile=past)
+
+    def test_years_of_experience_questions(self):
+        for label, want in (("How many years of professional experience with full-stack development do you have?", "1"),
+                            ("How many years of professional experience with frontend-focused development do you have?", "7"),
+                            ("How many years of professional experience with backend-focused development do you have?", "1"),
+                            ("How many years of professional experience with AWS products do you have?", "3"),
+                            ("How many years of active experience do you have?", "7")):
+            self.assertEqual(self.answer(label), want, label)
+        self.assertEqual(self.answer("How many years of active experience do you have?", "select", ["Less than 1 year", "3 years", "5+ years"]), "5+ years")
+        # no recorded years for the technology -> unknown, never a guess
+        self.assertUnknown("How many years of professional experience with Kubernetes do you have?")
+
+    def test_range_options(self):
+        for opts, want in ((["0 - 3 years", "4 - 6 years", "7 - 10 years", "> 10 years"], "7 - 10 years"),
+                           (["1 to 3 years", "3-5 years", "5 or more years"], "5 or more years"),
+                           (["Under 2 years", "2-5 yrs", "More than 5 years"], "More than 5 years")):
+            self.assertEqual(self.answer("Years of relevant experience", "radio", opts), want, opts)
+        self.assertUnknown("Years of relevant experience", "radio", ["1 to 3 years", "3 to 7 years", "7 to 10 years"])  # 7 is in two ranges
+
+    def test_threshold_questions(self):
+        for label in ("Do you have at least 3 years of professional experience in frontend or full-stack software engineering?",
+                      "Do you have 5+ years of professional experience in frontend engineering?",
+                      "Do you have 5+ years of professional experience?"):
+            self.assertEqual(self.answer(label, "radio", ["YES", "NO"]), "YES", label)
+        # below the threshold or no recorded years: unknown, never No
+        for label in ("Do you have at least 5 years of professional experience in full-stack engineering?",
+                      "Do you have 3+ years of professional experience with Kubernetes?",
+                      "Do you have 3+ years of professional experience with AWS and Kubernetes?",
+                      "Do you have 3+ years of experience managing engineering teams?"):
+            self.assertUnknown(label, "radio", self.YN)
+
+    def test_capability_questions(self):
+        for label in ("Do you have experience with Playwright or Selenium?",
+                      "Do you have experience with React and TypeScript?",
+                      "Have you used React, TypeScript and Jest?",
+                      "Are you familiar with react?",
+                      "Do you have professional experience with React and TypeScript applications?"):
+            self.assertEqual(self.answer(label, "radio", ["YES", "NO"]), "YES", label)
+        # a technology the profile does not list, joined with "and", or no listed technology: unknown, never No
+        for label in ("Have you architected or managed complex application state at scale using Redux Toolkit, Zustand, or a similar state management library?",
+                      "Do you have experience building React and Vue applications?",
+                      "Do you have experience with Jest and Mocha?",
+                      "Are you familiar with TOGAF?",
+                      "Do you have architect experience with mobile development?",
+                      "Have you actively optimized frontend rendering performance for large lists and data-heavy screens?",
+                      # previously answered Yes by the loose matcher; no longer fits the whole-label shape, so it must stay unknown
+                      "Do you have professional experience building React and TypeScript applications, including interactive forms or multi-step user workflows?",
+                      "Do you write automated unit and end-to-end tests using Jest alongside Playwright or Cypress?"):
+            self.assertUnknown(label, "radio", self.YN)
+
+    def test_capability_whole_label_only(self):
+        for label in ("Do you have no experience with React?", "Have you never used React?", "Do you lack experience with React?",
+                      "Do you have experience with React without TypeScript?",
+                      "Have you previously worked for MongoDB?", "Have you worked at Docker?", "Have you worked for React?",
+                      "Do you have experience with React and vue?", "Do you have experience with react and kubernetes?",
+                      "Do you have experience with Playwright and selenium?", "Do you have experience with React and machine learning?",
+                      "Do you have experience with React in production on Kubernetes clusters?", "Do you have experience with React (EKS)?",
+                      "Do you have experience with TypeScript as a DBA?", "Did you use React to submit this application?",
+                      "Have you used React? If yes, are you willing to be on call?",
+                      "Do you have experience with React or TypeScript and Jest?"):
+            self.assertUnknown(label, "radio", self.YN)
+
+    def test_sponsorship_and_citizenship(self):
+        label = "Will you now or in the future require visa sponsorship?"
+        self.assertUnknown(label, "radio", self.YN)                                          # no job country: the user decides
+        self.assertEqual(self.answer(label, "radio", self.YN, country="US"), "Yes")
+        self.assertEqual(self.answer(label, "radio", self.YN, country="Germany"), "Yes")
+        self.assertEqual(self.answer(label, "radio", self.YN, country="NG"), "No")
+        self.assertEqual(self.answer(label, "radio", self.YN, country="Nigeria"), "No")
+        for bad in ("Remote", "Worldwide", "EU", "Europe", "Anywhere"):
+            self.assertUnknown(label, "radio", self.YN, country=bad)
+        for phrase in ("your country of residence", "your current country", "the country where you live", "where you live", "your location"):
+            q = "Do you require sponsorship to work in %s?" % phrase if phrase != "where you live" else "Do you require sponsorship to work where you live?"
+            self.assertEqual(self.answer(q, "radio", self.YN), "No", q)                      # profile country (NG), no job country needed
+            self.assertEqual(self.answer(q, "radio", self.YN, country="US"), "No", q)
+        self.assertEqual(self.answer("Will you now or in the future need sponsorship to work in your location?", "radio", self.YN, country="NG"), "No")
+        self.assertEqual(self.answer("Do you require sponsorship to work in Nigeria?", "radio", self.YN, country="US"), "No")   # named country wins
+        # via rules.evaluate the top-level payload country is used
+        out = rules.evaluate({"checks": ["form"], "country": "NG", "form": {"fields": [{"label": label, "required": True, "kind": "radio", "options": self.YN}]}},
+                             self.base, [], lambda *a, **k: None)
+        self.assertEqual(list(out["answers"].values()), ["No"])
+        citizen = "Are you a Citizen of Nigeria, or are you otherwise authorized to work in Nigeria without any restriction?"
+        self.assertEqual(self.answer(citizen, "radio", self.YN), "Yes")
+        self.assertUnknown("Are you a Citizen of Germany, or are you otherwise authorized to work in Germany without any restriction?", "radio", self.YN)
+        self.assertUnknown("Are you a citizen of Nigeria, or are you otherwise authorized to work in Ghana?", "radio", self.YN)
+        self.assertUnknown("Are you a US citizen?", "radio", self.YN)
+
+    def test_privacy_notice_is_consent_not_third_party(self):
+        for label in ("I acknowledge the Employee and Candidate Privacy Notice", "Privacy notice for applicants referred by employees: I consent"):
+            self.assertEqual(self.answer(label, "checkbox", ["I agree"]), "I agree", label)
+        d = self.assertUnknown("Referrer's email")
+        self.assertEqual(d["unknown_fields"][0]["category"], "third_party")
+
+    def test_privacy_notice_text_fields_keep_their_category(self):
+        for label, kind, options in (("Name of your referee (see our privacy notice)", "text", None),
+                                     ("Reference contact (privacy notice applies)", "text", None),
+                                     ("Has your referee read our privacy policy?", "radio", self.YN)):
+            self.assertUnknown(label, kind, options)
+            _, _, d = self.run_form(label, kind, options)
+            self.assertEqual(d["unknown_fields"][0]["category"], "third_party", label)
+        self.assertEqual(self.answer("I have read and accept the privacy policy", "checkbox", ["I agree"]), "I agree")
+
+    def test_location_option_bare_city_is_ambiguous_when_countries_are_listed(self):
+        self.assertEqual(rules._pick_location_option(self.base, ["Lagos", "Abuja"]), "Lagos")
+        self.assertEqual(rules._pick_location_option(self.base, ["Lagos, Nigeria", "Lagos, Portugal"]), "Lagos, Nigeria")
+        self.assertIsNone(rules._pick_location_option(self.base, ["Lagos", "Lagos, Portugal"]))
+        self.assertIsNone(rules._pick_location_option(self.base, ["Lagos", "Porto, Portugal"]))
+
+    def test_standard_hours_only_plain_schedule(self):
+        for label in ("Are you comfortable working a Monday to Friday schedule (with Saturday and Sunday off), from 9:00 AM to 5:00 PM?",
+                      "Are you comfortable working Monday to Friday, 9-5?",
+                      "Are you comfortable working a Monday to Friday schedule, 9am-5pm?",
+                      "Are you comfortable working a Monday to Friday work week with weekends off?"):
+            self.assertEqual(self.answer(label, "radio", self.YN), "Yes", label)
+        for label in ("Are you comfortable working a Monday to Friday schedule in Austin, Texas?",
+                      "Are you comfortable working Monday to Friday 9am-5pm onsite in our office?",
+                      "Are you comfortable working a Monday to Friday schedule, 9 to 5 Berlin time?",
+                      "Are you comfortable working Monday to Friday, 9 to 5 London hours?"):
+            self.assertUnknown(label, "radio", self.YN)
+
+    def test_conservative_questions_stay_unknown(self):
+        no_local = copy.deepcopy(self.base)
+        no_local["facts"].pop("local_eligibility", None)
+        for label, kind, options in (("Current Salary", "text", None), ("Government ID", "text", None),
+                                     ("Have you ever been involuntarily terminated or asked to resign from any position of employment?", "radio", self.YN),
+                                     ("What is your NYSC status?", "text", None), ("What is your date of birth?", "text", None),
+                                     ("Please provide two professional references", "text", None)):
+            self.assertUnknown(label, kind, options, profile=no_local)
 
 
 if __name__ == "__main__":

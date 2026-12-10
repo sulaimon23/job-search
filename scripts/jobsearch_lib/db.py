@@ -4,6 +4,8 @@ import datetime
 import json
 import sqlite3
 
+from .canon import KEYS_VERSION
+
 try:
     from zoneinfo import ZoneInfo
 except Exception:  # pragma: no cover - zoneinfo missing
@@ -25,7 +27,7 @@ def set_local_tz(name):
     LOCAL_TZ = tz
     return tz
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -114,6 +116,11 @@ CREATE TABLE IF NOT EXISTS run_source_stats(
   run_id TEXT NOT NULL, source_id TEXT NOT NULL, consecutive_without_qualified INTEGER NOT NULL DEFAULT 0, parked INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT, no_progress INTEGER NOT NULL DEFAULT 0, park_reason TEXT, platform_excluded_seen INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(run_id, source_id));
+CREATE TABLE IF NOT EXISTS source_progress(
+  source_id TEXT NOT NULL, query TEXT NOT NULL, last_page INTEGER NOT NULL DEFAULT 0, exhausted_at TEXT, updated_at TEXT,
+  PRIMARY KEY(source_id, query));
+CREATE TABLE IF NOT EXISTS seen_urls(
+  canonical_url TEXT PRIMARY KEY, source_id TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'seen', run_id TEXT);
 """
 
 # Columns added after schema v1. An existing DB gets them through ALTER TABLE ADD COLUMN (idempotent, no data loss).
@@ -161,10 +168,15 @@ def connect(path):
         pass
     row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     old = int(row[0]) if row and str(row[0]).isdigit() else 0
+    krow = conn.execute("SELECT value FROM meta WHERE key='keys_version'").fetchone()
+    kold = int(krow[0]) if krow and str(krow[0]).isdigit() else 0
+    if (old and old < SCHEMA_VERSION) or (old and kold != KEYS_VERSION):
+        # upgrading an existing DB, or the key-derivation logic changed: back-fill derived identity keys (idempotent)
+        from . import ops
+        ops.backfill_keys(conn)
+    if old and kold != KEYS_VERSION or not old:
+        conn.execute("INSERT INTO meta(key,value) VALUES('keys_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(KEYS_VERSION),))
     if old < SCHEMA_VERSION:
-        if old:  # upgrading an existing DB: back-fill derived identity keys for rows written by the old version
-            from . import ops
-            ops.backfill_keys(conn)
         if old < 5:  # v5: neutral column name; the legacy column is kept, never dropped
             conn.execute("UPDATE opportunities SET home_eligibility=nigeria_eligibility WHERE home_eligibility IS NULL AND nigeria_eligibility IS NOT NULL")
         conn.execute("INSERT INTO meta(key,value) VALUES('schema_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(SCHEMA_VERSION),))

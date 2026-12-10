@@ -169,7 +169,7 @@ class SourceClaimTests(BaseCase):
 
     def test_no_claim_path_unchanged_and_takes_no_lock(self):
         r = self.run_cli("source", "next", "--kind", "job_board")
-        self.assertEqual(set(r), {"found", "source", "last_page", "resumed", "search_terms", "country_scope", "remaining"})
+        self.assertEqual(set(r), {"found", "source", "last_page", "resumed", "search_terms", "queries", "resume", "country_scope", "remaining"})
         self.claim("R-1:a")
         self.assertEqual(self.run_cli("source", "next", "--kind", "job_board"), r)  # ignores locks, same payload
         self.assertEqual(len(self.env.sql("SELECT 1 FROM locks")), 1)

@@ -133,7 +133,16 @@
         "KE"
       ]
     },
-    "nationality": "Kenyan"
+    "nationality": "Kenyan",
+    "over_18": true,
+    "willing_to_travel": true,
+    "standard_hours_ok": true,
+    "skills": [
+      { "name": "React" },
+      { "name": "TypeScript" },
+      { "name": "Jest" },
+      { "name": "Backend", "years": 2 }
+    ]
   },
   "answers_policy": {
     "generate_narratives": false

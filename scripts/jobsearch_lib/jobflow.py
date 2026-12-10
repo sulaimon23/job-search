@@ -235,6 +235,13 @@ def start_apply(ctx, mode, j):
     dd = ops.dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": opp["application_url"],
                                        "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
                                        "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]})
+    chain = rules.norm_urls(j.get("urls"))
+    for cu in chain:  # every URL of the apply chain (redirects, ATS form, confirmation page) may identify an already-applied vacancy
+        if dd["duplicate"]:
+            break
+        dd = ops.dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": cu,
+                                           "original_employer_url": opp["original_employer_url"], "employer": opp["employer"], "title": opp["title"],
+                                           "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]})
     if dd["duplicate"]:
         first = dd["matches"][0]
         reason = "vacancy already has a %s application (job %s)" % (first.get("result") or "SUBMITTED", first["job_id"])
@@ -252,6 +259,7 @@ def start_apply(ctx, mode, j):
             why = _apply_block(conn, jid)
             if not why:
                 ops.opp_set(conn, jid, {"status": "APPLYING"}, run_id)
+                ops.persist_chain_keys(conn, jid, chain)
                 conn.execute("INSERT INTO dispatches(run_id,kind,ref,dispatched_at) VALUES(?,?,?,?)", (run_id, "applying", jid, db.now_iso()))
         if why:
             ops.lock_release(conn, key, owner)
@@ -359,9 +367,9 @@ def _backlog(conn, run_id):
 
 
 def _source_unit(conn, row, default_terms, remaining, lock_key):
-    out = ops._next_payload(row, default_terms, remaining)
+    out = ops._next_payload(conn, row, default_terms, remaining)
     return {"action": "source", "source": out["source"], "kind": row["kind"], "last_page": out["last_page"], "resumed": out["resumed"],
-            "search_terms": out["search_terms"], "country_scope": out["country_scope"], "remaining": remaining, "lock_key": lock_key}
+            "search_terms": out["search_terms"], "queries": out["queries"], "resume": out["resume"], "country_scope": out["country_scope"], "remaining": remaining, "lock_key": lock_key}
 
 
 def _excluded_sources(conn, run_id):
@@ -443,7 +451,8 @@ def next_unit(ctx, mode, run_id):
             r = ops.source_claim_next(conn, kind, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
             if r.get("found"):
                 unit = {"action": "source", "source": r["source"], "kind": kind, "last_page": r["last_page"], "resumed": r["resumed"],
-                        "search_terms": r["search_terms"], "country_scope": r["country_scope"], "remaining": r["remaining"], "lock_key": r["lock_key"]}
+                        "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
+                        "remaining": r["remaining"], "lock_key": r["lock_key"]}
                 break
             locked += r.get("in_flight", 0)
     if unit is not None:
@@ -566,6 +575,7 @@ def _manage_source(conn, run_id, sid, summary, unit):
     elif count >= DRY_SOURCE_LIMIT or no_progress >= NO_PROGRESS_LIMIT:
         out["park"] = ops.lock_claim(conn, ops.source_lock_key(sid), DRY_PARK_TTL, owner)
         parked, park_reason = True, ("dry" if count >= DRY_SOURCE_LIMIT else "no_progress")
+        out["parked_until"] = ops.source_park(conn, sid, park_reason)  # cross-run: not served again until it passes
     else:
         out["reclaim"] = ops.lock_claim(conn, ops.source_lock_key(sid), ops.SOURCE_LOCK_TTL, owner)
     out["parked"] = parked

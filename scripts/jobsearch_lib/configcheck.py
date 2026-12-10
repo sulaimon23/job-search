@@ -186,7 +186,9 @@ def emails_as_drafts(prof):
     return DEFAULT_EMAILS_AS_DRAFTS, None
 
 
-FACT_KEYS = ("expected_compensation", "current_role", "skill_years", "availability", "work_authorization", "nationality", "local_eligibility")
+FACT_KEYS = ("expected_compensation", "current_role", "skill_years", "availability", "work_authorization", "nationality", "local_eligibility",
+             "over_18", "willing_to_travel", "standard_hours_ok", "skills")
+FACT_BOOL_KEYS = ("over_18", "willing_to_travel", "standard_hours_ok")
 FACT_PERIODS = ("month", "year", "hour")
 NYSC_STATUSES = ("completed", "exempted", "not_completed")
 
@@ -257,6 +259,21 @@ def _check_facts(errors, warnings, facts):
             errors.append("facts.work_authorization.countries: expected an array of upper-case ISO 3166 alpha-2 codes, got %r" % (cs,))
         if "complete" in wa and not isinstance(wa["complete"], bool):
             errors.append("facts.work_authorization.complete: expected true or false, got %r" % (wa["complete"],))
+    for k in FACT_BOOL_KEYS:
+        if k in facts and not isinstance(facts[k], bool):
+            errors.append("facts.%s: expected true or false, got %r" % (k, facts[k]))
+    if "skills" in facts:
+        sk = facts["skills"]
+        if not isinstance(sk, list):
+            errors.append("facts.skills: expected an array of {name, years?}, got %s" % _kind(sk))
+        else:
+            for i, e in enumerate(sk):
+                if not isinstance(e, dict) or not isinstance(e.get("name"), str) or not e["name"].strip():
+                    errors.append("facts.skills[%d].name: expected a non-empty string" % i)
+                    continue
+                y = e.get("years")
+                if "years" in e and (isinstance(y, bool) or not isinstance(y, NUM) or not 0 <= y < float("inf")):
+                    errors.append("facts.skills[%d].years: expected a number >= 0, got %r" % (i, y))
     if "nationality" in facts and (not isinstance(facts["nationality"], str) or not facts["nationality"].strip()):
         errors.append("facts.nationality: expected a non-empty string, got %r" % (facts["nationality"],))
     le = obj("local_eligibility")

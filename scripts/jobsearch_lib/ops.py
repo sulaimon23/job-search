@@ -27,7 +27,10 @@ APP_STATUS = ["", "PENDING", "SUBMITTED", "FAILED", "SKIPPED", "NEEDS_INPUT", "U
 # never touch it again; only a human (`app record`, after finishing it by hand) or an explicit `skip record` moves it on.
 MANUAL_VERIFICATION_CODE = "SKIPPED_CAPTCHA_OR_VERIFICATION"
 OUT_STATUS = ["", "PENDING", "SENT", "DRAFTED", "SKIPPED", "FAILED", "REPLIED"]
-SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked"]
+SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked", "parked"]
+QUERY_EXHAUSTED_DAYS = 7  # a query that ran out of pages is not re-served for this long
+SOURCE_PARK_DAYS = 7  # a source parked as dry / no-progress is not served again for this long (across runs)
+SEEN_URL_DAYS = 14  # a cached applied/skipped outcome is trusted for this long
 COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
 FORBIDDEN = {
     "job-board": {"send_email", "followup_email"},
@@ -94,10 +97,61 @@ def _in_locality(row, locality):
     return locality is None or localitymod.source_allowed(locality, row["region"], row["country"])
 
 
-def _eligible_sources(conn, kind, include_blocked, locality):
-    """(rows in serving order, remaining) where remaining counts the in_progress/pending rows (blocked ones are extra)."""
+def _unpark_due(conn):
+    """Parked sources whose ``extra.parked_until`` has passed go back to pending (the runtime keys are dropped)."""
+    now = db.now_iso()
+    due = []
+    for r in conn.execute("SELECT id, extra_json FROM sources WHERE status='parked'"):
+        extra = db.jload(r["extra_json"], {}) or {}
+        if _s(extra.get("parked_until")) <= now:
+            due.append((r["id"], extra))
+    if due:
+        with db.tx(conn):
+            for sid, extra in due:
+                extra.pop("parked_until", None)
+                extra.pop("parked_reason", None)
+                conn.execute("UPDATE sources SET status='pending', extra_json=?, updated_at=? WHERE id=? AND status='parked'", (db.jdump(extra), now, sid))
+
+
+def source_park(conn, sid, reason=None, days=SOURCE_PARK_DAYS):
+    """Cross-run park: status 'parked' and ``extra.parked_until`` (now+days), merged into extra_json. Never touches a done/skipped/blocked source."""
+    now = db.utcnow()
+    with db.tx(conn):
+        row = conn.execute("SELECT status, extra_json FROM sources WHERE id=?", (sid,)).fetchone()
+        if not row or row["status"] in ("done", "skipped", "blocked"):
+            return None
+        extra = db.jload(row["extra_json"], {}) or {}
+        extra["parked_until"] = db.iso(now + datetime.timedelta(days=days))
+        if reason:
+            extra["parked_reason"] = reason
+        conn.execute("UPDATE sources SET status='parked', extra_json=?, updated_at=? WHERE id=?", (db.jdump(extra), db.iso(now), sid))
+    return extra["parked_until"]
+
+
+def source_queries(conn, row, default_terms):
+    """The source's search terms with their resume page, minus queries that ran out of pages within QUERY_EXHAUSTED_DAYS.
+    Returns (queries, all_exhausted); ``all_exhausted`` is only True when the source has terms and every one is exhausted."""
+    terms = db.jload(row["search_terms_json"], []) or list(default_terms or [])
+    prog = {r["query"]: r for r in conn.execute("SELECT * FROM source_progress WHERE source_id=?", (row["id"],))}
+    cutoff = db.iso(db.utcnow() - datetime.timedelta(days=QUERY_EXHAUSTED_DAYS))
+    out = []
+    for t in terms:
+        p = prog.get(t)
+        if p is None:
+            out.append({"query": t, "last_page": 0})
+        elif p["exhausted_at"] and p["exhausted_at"] > cutoff:
+            continue
+        else:
+            out.append({"query": t, "last_page": 0 if p["exhausted_at"] else p["last_page"]})  # a stale exhaustion restarts the query
+    return out, bool(terms) and not out
+
+
+def _eligible_sources(conn, kind, include_blocked, locality, default_terms=None):
+    """(rows in serving order, remaining) where remaining counts the in_progress/pending rows (blocked ones are extra).
+    Parked sources return once their parked_until passes; a source whose every query is exhausted is not re-served."""
+    _unpark_due(conn)
     rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status IN ('in_progress','pending') ORDER BY seq, id", (kind,))
-            if _in_locality(r, locality)]
+            if _in_locality(r, locality) and not source_queries(conn, r, default_terms)[1]]
     remaining = len(rows)
     if include_blocked:
         rows += [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status='blocked' ORDER BY seq, id", (kind,))
@@ -105,20 +159,22 @@ def _eligible_sources(conn, kind, include_blocked, locality):
     return rows, remaining
 
 
-def _next_payload(row, default_terms, remaining):
+def _next_payload(conn, row, default_terms, remaining):
     s = _src(row)
     terms = s["search_terms"] or list(default_terms or [])
+    queries = source_queries(conn, row, default_terms)[0]
     return {"found": True, "source": s, "last_page": s["last_page"], "resumed": s["status"] == "in_progress", "search_terms": terms,
+            "queries": queries, "resume": queries[0] if queries else None,
             "country_scope": s["country"] or s["region"], "remaining": remaining}
 
 
 def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
     """Registry order (seq, id) wins among in_progress/pending sources; an in_progress source keeps its
     last_page and is resumed (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
-    rows, remaining = _eligible_sources(conn, kind, include_blocked, locality)
+    rows, remaining = _eligible_sources(conn, kind, include_blocked, locality, default_terms)
     if not rows:
         return {"found": False, "kind": kind, "source": None, "remaining": 0}
-    return _next_payload(rows[0], default_terms, remaining)
+    return _next_payload(conn, rows[0], default_terms, remaining)
 
 
 SOURCE_LOCK_TTL = 900  # short so a dead agent's claim frees quickly; live agents heartbeat via source_update
@@ -143,7 +199,7 @@ def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None
     exp = db.iso(now + datetime.timedelta(seconds=int(ttl)))
     with db.tx(conn):
         conn.execute("DELETE FROM locks WHERE expires_at<=?", (nowi,))
-        rows, remaining = _eligible_sources(conn, kind, include_blocked, locality)
+        rows, remaining = _eligible_sources(conn, kind, include_blocked, locality, default_terms)
         held = {r["key"] for r in conn.execute("SELECT key FROM locks WHERE key LIKE 'source:%' AND expires_at>?", (nowi,))}
         in_flight = sum(1 for r in rows if source_lock_key(r["id"]) in held)
         excluded = set(exclude or ())
@@ -152,7 +208,7 @@ def source_claim_next(conn, kind, owner, ttl=SOURCE_LOCK_TTL, default_terms=None
             return {"found": False, "kind": kind, "source": None, "remaining": remaining, "claimed": False, "in_flight": in_flight}
         key = source_lock_key(pick["id"])
         conn.execute("INSERT INTO locks(key,owner,claimed_at,expires_at) VALUES(?,?,?,?)", (key, owner, nowi, exp))
-    out = _next_payload(pick, default_terms, remaining)
+    out = _next_payload(conn, pick, default_terms, remaining)
     out.update({"claimed": True, "lock_key": key, "owner": owner, "expires_at": exp, "in_flight": in_flight})
     return out
 
@@ -166,9 +222,12 @@ def source_release(conn, sid, owner):
     return out
 
 
-def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
+def source_update(conn, sid, status, last_page=None, note=None, run_id=None, query=None, exhausted=False):
     if status not in SOURCE_STATUS:
         raise UsageError("invalid source status %r" % status)
+    query = _s(query)
+    if exhausted and not query:
+        raise UsageError("--exhausted requires --query")
     nowdt = db.utcnow()
     now = db.iso(nowdt)
     with db.tx(conn):
@@ -184,7 +243,16 @@ def source_update(conn, sid, status, last_page=None, note=None, run_id=None):
                      (status, lp, note, run_id, now, sid))
         conn.execute("INSERT INTO source_events(source_id,run_id,status,last_page,note,at) VALUES(?,?,?,?,?,?)",
                      (sid, run_id or "", status, lp, note, now))
-    return {"updated": True, "id": sid, "status": status, "last_page": lp}
+        if query:  # per-query resume page; a plain page report clears an earlier exhaustion
+            old = conn.execute("SELECT last_page FROM source_progress WHERE source_id=? AND query=?", (sid, query)).fetchone()
+            qp = int(last_page) if last_page is not None else (old["last_page"] if old else 0)
+            conn.execute("INSERT INTO source_progress(source_id,query,last_page,exhausted_at,updated_at) VALUES(?,?,?,?,?) "
+                         "ON CONFLICT(source_id,query) DO UPDATE SET last_page=excluded.last_page, exhausted_at=excluded.exhausted_at, updated_at=excluded.updated_at",
+                         (sid, query, qp, now if exhausted else None, now))
+    out = {"updated": True, "id": sid, "status": status, "last_page": lp}
+    if query:
+        out.update(query=query, query_last_page=qp, query_exhausted=bool(exhausted))
+    return out
 
 
 def source_get(conn, sid):
@@ -502,6 +570,36 @@ def _store_keys(conn, keys, jid):
         conn.execute("INSERT OR IGNORE INTO opp_keys(key,job_id) VALUES(?,?)", (k, jid))
 
 
+def chain_keys(urls):
+    """Identity keys for every URL of an apply chain (listing -> redirects -> ATS form -> confirmation): ATS ids, plus ``apply:`` for
+    vacancy-specific URLs only (a shared careers page never identifies a vacancy)."""
+    keys = []
+    for u in urls or []:
+        if not _s(u):
+            continue
+        for k in ats_keys(u):
+            if "ats:" + k not in keys:
+                keys.append("ats:" + k)
+        ac = canonical_url(u)
+        if ac and vacancy_specific_url(ac):
+            k = "apply:" + ac.replace(" ", "%20")
+            if k not in keys:
+                keys.append(k)
+    return keys
+
+
+def persist_chain_keys(conn, jid, urls):
+    """Store apply-chain keys on ``jid`` so a later listing of the same vacancy under another URL dedups. Never steals: a key already
+    pointing at a different job is left alone. Returns the keys stored."""
+    stored = []
+    for k in chain_keys(urls):
+        if any(h[0] != jid for h in _key_hits(conn, k)):
+            continue
+        _store_keys(conn, [k], jid)
+        stored.append(k)
+    return stored
+
+
 def _key_hits(conn, k):
     """[(job_id, matched stored key without the job suffix)] an opportunity probe key points at.
 
@@ -672,6 +770,7 @@ def opp_upsert(conn, raw):
             conn.execute("UPDATE opportunities SET %s WHERE job_id=?" % ", ".join(sets), args + [jid])
             _store_keys(conn, keys, jid)
             _event(conn, run_id, "duplicate_prevented", "opportunity:" + jid, "merged on %s" % ",".join(mkeys))
+            _seen_sync(conn, jid)
             out = {"job_id": jid, "created": False, "merged_into": jid, "duplicate_keys": mkeys, "canonical_url": canon, "filled": filled}
             if len(matched) > 1:
                 out["also_matched"] = [j for j, _k in matched[1:]]
@@ -695,13 +794,15 @@ def opp_upsert(conn, raw):
                run_id if status == "QUALIFIED" else None, now if status == "QUALIFIED" else None, now, now] + [vals[f] for f in OPP_TEXT_FIELDS]
         conn.execute("INSERT INTO opportunities(%s) VALUES(%s)" % (",".join(cols), ",".join("?" * len(cols))), row)
         _store_keys(conn, keys, jid)
+        _seen_sync(conn, jid)
     out = {"job_id": jid, "created": True, "merged_into": None, "duplicate_keys": [], "canonical_url": canon}
     out.update(extra)
     return out
 
 
 def backfill_keys(conn):
-    """Schema upgrade: add ATS identity, location-stripped title and ``apply:`` keys for rows written by an older version.
+    """Schema upgrade: add ATS identity, location-stripped title and ``apply:`` keys for rows written by an older version, recompute
+    ``title_norm`` and drop stale ``et:`` keys that the current normalisation no longer derives for the row.
 
     Older versions stored every application URL as a ``url:`` key; such a key for a shared (not vacancy-specific) careers page
     that is not the row's own job URL is removed, since it would merge distinct vacancies (the ``apply:`` key replaces it).
@@ -715,7 +816,14 @@ def backfill_keys(conn):
         ac = canonical_url(d.get("application_url"))
         if ac and ac != canonical_url(d.get("job_url")) and not vacancy_specific_url(ac):
             conn.execute("DELETE FROM opp_keys WHERE key=? AND job_id=?", ("url:" + ac, d["job_id"]))
-        _store_keys(conn, _opp_keys(d), d["job_id"])
+        keys = _opp_keys(d)
+        # employer|title keys written under an older title normalisation (e.g. v2 stripped "(Full Stack)") no longer match any current
+        # derivation for this row: drop them (only the et: namespace) so they cannot merge distinct vacancies.
+        keep = {k for k in keys if k.startswith("et:")}
+        for r in conn.execute("SELECT key FROM opp_keys WHERE job_id=? AND key LIKE 'et:%'", (d["job_id"],)).fetchall():
+            if r["key"] not in keep:
+                conn.execute("DELETE FROM opp_keys WHERE key=? AND job_id=?", (r["key"], d["job_id"]))
+        _store_keys(conn, keys, d["job_id"])
     return len(rows)
 
 
@@ -815,6 +923,66 @@ def job_check(conn, p):
     return out
 
 
+def _seen_outcome(status):
+    if status in ("APPLIED", "APPLYING", "UNCONFIRMED"):
+        return "applied"
+    if status in ("SKIPPED", "CLOSED", "FAILED", "BLOCKED_MANUAL_VERIFICATION"):
+        return "skipped"
+    return "qualified" if status in ("QUALIFIED", "NEEDS_INPUT") else "seen"
+
+
+def _seen_sync(conn, jid):
+    """Keep the cross-run seen-URL cache in step with an opportunity: update the outcome of any cached URL of this job."""
+    opp = conn.execute("SELECT status, canonical_url, job_url, application_url FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+    if not opp:
+        return
+    out, now = _seen_outcome(opp["status"]), db.now_iso()
+    for u in {opp["canonical_url"] or "", canonical_url(opp["job_url"]), canonical_url(opp["application_url"])} - {""}:
+        conn.execute("UPDATE seen_urls SET outcome=?, last_seen=? WHERE canonical_url=?", (out, now, u))
+
+
+def job_check_batch(conn, p):
+    """`job check` for many card URLs in one call. Per URL: ``action`` proceed|skip plus ``reason``. A URL with no opportunity or
+    skip row is cached in seen_urls (outcome 'seen'). A merely-seen card is NOT skipped later: a dispatch stops after a few listings, so
+    unopened cards on the same page must stay eligible. Only cached applied/skipped outcomes skip. Listing/search pages are never cached."""
+    urls = p.get("urls")
+    if not isinstance(urls, (list, tuple)) or any(not isinstance(u, str) for u in urls):
+        raise UsageError("urls must be a list of strings")
+    run_id, source_id = _s(p.get("run_id")), _s(p.get("source_id"))
+    if not run_id:
+        raise UsageError("run_id is required")
+    now = db.now_iso()
+    stale = db.iso(db.utcnow() - datetime.timedelta(days=SEEN_URL_DAYS))
+    results, seen_urls = [], set()
+    with db.tx(conn):
+        for u in [x.strip() for x in urls if x.strip()]:
+            c = canonical_url(u)
+            if not c or listing_url(u):
+                results.append({"url": u, "action": "proceed", "reason": "listing/search page: not cached"})
+                continue
+            if c in seen_urls:
+                results.append({"url": u, "action": "skip", "reason": "duplicate URL in this batch"})
+                continue
+            seen_urls.add(c)
+            chk = job_check(conn, {"urls": [u]})
+            item = {"url": u, "action": chk["action"], "reason": chk["reason"], "known": chk["known"], "job_id": chk["job_id"], "status": chk["status"]}
+            if chk["known"]:
+                outcome = _seen_outcome(chk["status"]) if chk["status"] else ("skipped" if chk["action"] == "skip" else "seen")
+            else:
+                row = conn.execute("SELECT * FROM seen_urls WHERE canonical_url=?", (c,)).fetchone()
+                if row and row["last_seen"] > stale and row["outcome"] in ("applied", "skipped"):
+                    item.update(action="skip", reason="seen in earlier run (%s)" % row["outcome"])
+                    results.append(item)
+                    continue  # a skip never refreshes the cache entry, so it still expires
+                outcome = "seen"
+            conn.execute("INSERT INTO seen_urls(canonical_url,source_id,first_seen,last_seen,outcome,run_id) VALUES(?,?,?,?,?,?) "
+                         "ON CONFLICT(canonical_url) DO UPDATE SET last_seen=excluded.last_seen, outcome=excluded.outcome, run_id=excluded.run_id, "
+                         "source_id=COALESCE(excluded.source_id, source_id)", (c, source_id or None, now, now, outcome, run_id))
+            results.append(item)
+    return {"count": len(results), "proceed": sum(1 for r in results if r["action"] == "proceed"),
+            "skip": sum(1 for r in results if r["action"] == "skip"), "results": results}
+
+
 def _check_enum(name, v, allowed):
     if v not in allowed:
         raise UsageError("invalid %s %r (allowed: %s)" % (name, v, ", ".join(repr(x) for x in allowed)))
@@ -883,6 +1051,7 @@ def opp_set(conn, job_id, fields, run_id=None, force=False):
     args.append(now)
     with db.tx(conn):
         cur = conn.execute("UPDATE opportunities SET %s WHERE job_id=?" % ", ".join(sets), args + [job_id])
+        _seen_sync(conn, job_id)
     return {"updated": cur.rowcount > 0, "job_id": job_id, "fields": sorted(clean)}
 
 
@@ -1126,6 +1295,8 @@ def app_record(conn, p):
         else:
             conn.execute("UPDATE opportunities SET application_status=CASE WHEN application_status='SUBMITTED' THEN application_status ELSE 'SKIPPED' END, "
                          "status=CASE WHEN status='APPLIED' THEN status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
+        persist_chain_keys(conn, jid, [p.get("application_url")])
+        _seen_sync(conn, jid)
     return {"recorded": True, "application_id": cur.lastrowid, "job_id": jid, "result": result}
 
 
@@ -1600,6 +1771,8 @@ def skip_record(conn, p):
                              "application_status=CASE WHEN application_status IN ('SUBMITTED','UNCONFIRMED') THEN application_status ELSE 'SKIPPED' END, updated_at=? WHERE job_id=?", (now, jid))
         if code in DUP_CODES:
             _event(conn, run_id, "duplicate_prevented", "%s:%s" % ("application" if "APPLICATION" in code else "outreach", jid or url or _s(p.get("employer"))), code)
+        if jid:
+            _seen_sync(conn, jid)
         released = lock_release_keys(conn, job_lock_keys(jid) + [url, canonical_url(url) if url else "", _s(p.get("lock_key"))], owner=_s(p.get("owner")) or None)
     sid = conn.execute("SELECT id FROM skipped_items WHERE skip_key=?", (key,)).fetchone()["id"]
     return {"recorded": True, "next": "continue", "skip_id": sid, "created": cur.rowcount > 0, "job_id": jid or None, "locks_released": released,
@@ -1878,7 +2051,7 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
     requeued, unchanged, blocked, no_facts = [], [], [], []
     with db.tx(conn):
         rows = conn.execute(
-            "SELECT o.job_id, o.geo_facts, o.comp_facts, o.country, o.technical_fit, "
+            "SELECT o.*, "
             "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id AND si.phase='qualification' "
             " ORDER BY si.id DESC LIMIT 1) AS last_code "
             "FROM opportunities o WHERE o.status='SKIPPED' ORDER BY o.job_id").fetchall()
@@ -1890,7 +2063,7 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
             if geo is None and comp is None:
                 no_facts.append(jid)
                 continue
-            live = _live_application(conn, jid)
+            live = _live_application(conn, jid, r)
             if live:
                 blocked.append({"job_id": jid, "application": live})
                 continue

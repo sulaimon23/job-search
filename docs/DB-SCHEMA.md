@@ -1,6 +1,6 @@
 # Database schema (`<workspace>/.job-search-state/jobsearch.db`)
 
-SQLite, WAL journal, `busy_timeout=5000`, schema version 5. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
+SQLite, WAL journal, `busy_timeout=5000`, schema version 6. Created/upgraded idempotently by every command: `CREATE TABLE IF NOT EXISTS`, then `ALTER TABLE ... ADD COLUMN` for every column a DB written by an older version is missing (no data is rewritten or lost). On the first open of a v1 DB the opportunity identity keys are back-filled (ATS identity keys, location-stripped title keys) and `meta.schema_version` becomes `3`. Opening a v2 DB back-fills `apply:` keys and removes a legacy `url:` key that held a shared (not vacancy-specific) application URL other than the row's own job URL. Timestamps are stored as UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`; input timestamps without an offset are read as Africa/Lagos local time. `sent_day` is the Africa/Lagos calendar date (`YYYY-MM-DD`). All SQL is parameterised; write commands run under `BEGIN IMMEDIATE`.
 
 Generated from the live schema; regenerate by opening a fresh DB and reading `PRAGMA table_info`.
 
@@ -391,6 +391,16 @@ Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run
 ## `run_source_stats`
 
 Per-run dry-source bookkeeping for `run verify` (v5). PRIMARY KEY `(run_id, source_id)`; `consecutive_without_qualified` INTEGER, `parked` INTEGER (1 = parked by this run; never served again in it), `updated_at` TEXT, `no_progress` INTEGER (consecutive source dispatches with no listing handled and no page advanced), `park_reason` TEXT (`dry` \| `no_progress`).
+
+## `source_progress`
+
+Per-source, per-query crawl position (v6), written by `source update --query`. PRIMARY KEY `(source_id, query)`; `last_page` INTEGER NOT NULL default 0 (resume page), `exhausted_at` TEXT (set by `--exhausted`; the query is not served for 7 days, then restarts at page 0), `updated_at` TEXT.
+
+## `seen_urls`
+
+Cross-run cache of card URLs checked by `job check-batch` (v6). `canonical_url` TEXT PRIMARY KEY, `source_id` TEXT, `first_seen` TEXT, `last_seen` TEXT, `outcome` TEXT (`seen` \| `qualified` \| `skipped` \| `applied`; kept in step with the opportunity by `opp upsert`/`opp set`/`skip record`/`app record`), `run_id` TEXT (run that last proceeded with it). A `seen`/`skipped`/`applied` entry from an earlier run, last seen within 14 days, makes the URL `skip`. Listing/search pages are never stored.
+
+Cross-run source parking (v6) lives in `sources`: `status='parked'` with `extra_json.parked_until` (now + 7 days) and `parked_reason`. These runtime keys survive registry re-sync; the next `source next`/`run next` after `parked_until` sets the source back to `pending`. Registry fields beyond `id,name,kind,region,country,urls,search_terms,actions,notes` are merged into `extra_json`.
 
 ## Status enums and conventions
 
