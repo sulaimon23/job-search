@@ -61,8 +61,8 @@ class HomeCountryTests(BaseCase):
         self.assertIn("Kenya", " ".join(r["reasons"]))
         self.assertEqual(self.ev({"work_mode": "remote", "explicit_worldwide": True, "excluded_countries": "Kenya"})["code"], "SKIPPED_GEO_RESTRICTED")
         self.assertEqual(self.ev({"work_mode": "remote", "accepted_regions": ["africa"]})["decision"], "proceed")
-        self.assertEqual(self.ev({"work_mode": "remote", "requires_residence_in": "KE", "accepted_countries": "KE"})["decision"], "proceed")
-        self.assertEqual(self.ev({"work_mode": "remote", "requires_residence_in": "NG", "accepted_countries": "KE"})["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.ev({"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": "KE", "accepted_countries": "KE"})["decision"], "proceed")
+        self.assertEqual(self.ev({"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": "NG", "accepted_countries": "KE"})["code"], "SKIPPED_GEO_RESTRICTED")
 
     def test_timezone_window_uses_profile_offset(self):
         write_profile(self.env, location={"country": "Germany", "country_iso2": "DE", "region": "europe"},

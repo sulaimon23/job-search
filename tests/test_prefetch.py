@@ -140,18 +140,26 @@ class FetchHelperTests(unittest.TestCase):
 
 
 class PrefetchTests(PrefetchBase):
-    def test_us_only_posting_rejected_as_geo_with_records(self):
+    def test_us_only_posting_is_candidate_not_geo_rejected(self):
+        # A country in applicantLocationRequirements is not the post saying applicants must be there: the agent reads the
+        # post itself when applying, so prefetch never rejects on it.
         self.set_card("jeeves1", applicantLocationRequirements=req("United States"), title="Application Security Engineer", apply_url=ASHBY)
         res = self.prefetch(max=3)
+        self.assertEqual(self.reject_for(res, "jeeves1"), [], res)
+        self.assertIn(CARD["jeeves1"], [c["url"] for c in res["candidates"]])
+        self.assertEqual(self.env.sql("SELECT COUNT(*) n FROM skipped_items WHERE code='SKIPPED_GEO_RESTRICTED'")[0]["n"], 0)
+
+    def test_rejection_is_recorded_and_not_refetched(self):
+        wd = "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Remote/Engineer_R123"
+        self.set_card("jeeves1", title="Application Security Engineer", apply_url=wd)
+        res = self.prefetch(max=3)
         r = self.reject_for(res, "jeeves1")
-        self.assertEqual(len(r), 1, res)
-        self.assertEqual(r[0]["code"], "SKIPPED_GEO_RESTRICTED")
-        self.assertIn("United States", r[0]["reason"])
-        sk = self.env.sql("SELECT * FROM skipped_items WHERE code='SKIPPED_GEO_RESTRICTED'")
+        self.assertEqual([x["code"] for x in r], ["SKIPPED_EXCLUDED_PLATFORM"], res)
+        sk = self.env.sql("SELECT * FROM skipped_items WHERE code='SKIPPED_EXCLUDED_PLATFORM'")
         self.assertEqual(len(sk), 1)
         self.assertEqual(sk[0]["url"], CARD["jeeves1"])
         opp = self.env.sql("SELECT * FROM opportunities WHERE job_id=?", (r[0]["job_id"],))[0]
-        self.assertEqual((opp["status"], opp["job_url"], opp["application_url"], opp["home_eligibility"]), ("SKIPPED", CARD["jeeves1"], ASHBY, "No"))
+        self.assertEqual((opp["status"], opp["job_url"]), ("SKIPPED", CARD["jeeves1"]))
         seen = self.env.sql("SELECT outcome FROM seen_urls WHERE canonical_url=?", (canonical_url(CARD["jeeves1"]),))
         self.assertEqual(seen[0]["outcome"], "skipped")
         # the next crawl skips it without a request

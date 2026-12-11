@@ -77,7 +77,7 @@ class RulesStrictTypingTests(BaseCase):
             self.assertCode(self.ev(geo={"work_mode": "remote", "explicit_worldwide": val}), "SKIPPED_GEO_UNVERIFIED")
             self.assertCode(self.ev(geo={"work_mode": "remote", "accepted_regions": ["emea"], "region_includes_nigeria_explicitly": val}),
                             "SKIPPED_GEO_UNVERIFIED")
-            self.assertCode(self.ev(geo={"work_mode": "hybrid", "requires_residence_in": ["DE"], "relocation_support": val}), "SKIPPED_GEO_RESTRICTED")
+            self.assertCode(self.ev(geo={"work_mode": "hybrid", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"], "relocation_support": val}), "SKIPPED_GEO_RESTRICTED")
         self.assertEqual(self.ev(geo={"work_mode": "remote", "explicit_worldwide": True})["decision"], "proceed")
 
     def test_work_authorization_flag(self):
@@ -93,8 +93,8 @@ class RulesStrictTypingTests(BaseCase):
             self.assertEqual(self.ev(geo={"work_mode": "remote", "accepted_countries": acc})["decision"], "proceed", acc)
         self.assertCode(self.ev(geo={"work_mode": "remote", "accepted_countries": "Niger"}), "SKIPPED_GEO_UNVERIFIED")
         for req in ("United States", "USA", ["us"], "Germany"):
-            self.assertCode(self.ev(geo={"work_mode": "remote", "explicit_worldwide": True, "requires_residence_in": req}), "SKIPPED_GEO_RESTRICTED")
-        self.assertEqual(self.ev(geo={"work_mode": "remote", "requires_residence_in": "Nigeria", "accepted_countries": "NGA"})["decision"], "proceed")
+            self.assertCode(self.ev(geo={"work_mode": "remote", "explicit_worldwide": True, "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": req}), "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.ev(geo={"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": "Nigeria", "accepted_countries": "NGA"})["decision"], "proceed")
 
     def test_timezone_non_numeric_is_unverified_not_a_crash(self):
         for bad in ("PST", "inf", float("nan"), float("inf"), "", [1], True, 99):

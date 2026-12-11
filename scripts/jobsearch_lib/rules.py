@@ -365,17 +365,35 @@ LENIENT_GEO_REASON = "eligibility not explicitly confirmed; allowed by work_pref
 def geo_lenient(profile):
     """``work_preferences.apply_if_geo_unverified`` (default true): a remote role that neither confirms nor excludes the
     candidate's country is applied to instead of skipped as SKIPPED_GEO_UNVERIFIED. Explicit exclusions, residence
-    requirements, work-authorization requirements and timezone windows still skip; hybrid/onsite roles abroad still need
-    relocation or visa support. Only exactly ``false`` turns it off."""
+    requirements, work-authorization requirements and timezone windows still skip; hybrid/onsite roles abroad proceed only
+    when the candidate relocates (``work_preferences.relocation``) or the listing offers relocation/visa support. Only
+    exactly ``false`` turns it off."""
     wp = (profile or {}).get("work_preferences")
     return not (isinstance(wp, dict) and wp.get("apply_if_geo_unverified") is False)
 
 
-def check_geography(geo, home=None, locality_res=None, role_country=None, lenient=False):
+def residence_quote(g):
+    """``geo.residence_requirement_quote``: the post's own sentence saying applicants must be located in, or the work must
+    be performed in, the countries of ``requires_residence_in``. Without it ``requires_residence_in`` never blocks."""
+    q = g.get("residence_requirement_quote") if isinstance(g, dict) else None
+    return q.strip()[:300] if isinstance(q, str) and q.strip() else ""
+
+
+def accepts_relocation(profile):
+    """``work_preferences.relocation`` is exactly true: the candidate will move for a hybrid/onsite role abroad."""
+    wp = (profile or {}).get("work_preferences")
+    return isinstance(wp, dict) and wp.get("relocation") is True
+
+
+def check_geography(geo, home=None, locality_res=None, role_country=None, lenient=False, relocate=False):
+    """``lenient`` lets an unverified role proceed: remote always, hybrid/onsite only when ``relocate`` (the candidate
+    relocates). A listing's location alone never blocks; only an explicit residence/work-authorization requirement,
+    exclusion, timezone window or the candidate's own locality setting does (those return other codes first)."""
     code, rs = _check_geography(geo, home, locality_res, role_country)
     if code == "SKIPPED_GEO_UNVERIFIED" and lenient:
         g = geo if isinstance(geo, dict) else {}
-        if g and norm_work_mode(g.get("work_mode")) not in ("hybrid", "onsite"):
+        # A post that states no location at all restricts nobody: it proceeds like plain remote.
+        if relocate or norm_work_mode(g.get("work_mode")) not in ("hybrid", "onsite"):
             return None, rs + [LENIENT_GEO_REASON]
     return code, rs
 
@@ -396,8 +414,14 @@ def _check_geography(geo, home=None, locality_res=None, role_country=None):
             return None, ["%s role located in the candidate's own country (%s)" % (mode, home["iso2"])]
     relocation = is_true(g, "relocation_support") or is_true(g, "visa_sponsorship")
     req = as_list(g.get("requires_residence_in"))
+    quote = residence_quote(g)
+    if req and not quote:
+        # A country shown on the listing ("Remote - US", "Cairo, Egypt") is not a restriction: without the post's own words
+        # requiring applicants to be in (or the work to be performed in) that country, it only names where the role is.
+        req = []
     if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")):
-        return "SKIPPED_GEO_RESTRICTED", ["residence in %s required; candidate resides in %s" % (",".join(str(x) for x in req), home["iso2"] or name)]
+        return "SKIPPED_GEO_RESTRICTED", ["residence in %s required (post says: %s); candidate resides in %s"
+                                          % (",".join(str(x) for x in req), quote, home["iso2"] or name)]
     if is_restrictive(g, "requires_existing_work_authorization"):
         return "SKIPPED_WORK_AUTH_REQUIRED", ["existing work authorization in the hiring country is required"]
     if _mentions_home(g.get("excluded_countries"), home, "exclusion_regions"):
@@ -796,6 +820,10 @@ def _pick_location_option(profile, options, key="location"):
             return hits[0]
     if key == "country" and country:
         hits = [o for o in options if _loc_norm(o).endswith(" " + _loc_norm(country))]
+        if len(hits) == 1:
+            return hits[0]
+        # phone-country pickers: "Nigeria +234", "+234 Nigeria", "🇳🇬 Nigeria (+234)"
+        hits = [o for o in options if re.sub(r"\s+", " ", re.sub(r"\b\d+\b", " ", _loc_norm(o))).strip() == _loc_norm(country)]
         if len(hits) == 1:
             return hits[0]
     if key == "location" and city and country:  # "Lagos, Lagos State, Nigeria", "Lagos (Nigeria)"
@@ -1900,6 +1928,56 @@ def merged_unknown_patterns(profile):
     return first + user + [e for e in built if e["category"] != "applied_role"]
 
 
+_OFFICE_RXS = tuple(re.compile(p) for p in (
+    r"\b(come|commute|report|travel)\s+(in\s*)?to\s+(the|our|an?)\s+office\b",
+    r"\b(work|working|be|based)\s+(on[\s-]?site|in[\s-]?office|in[\s-]?person|from\s+(the|our)\s+office|at\s+(the|our)\s+office)\b",
+    r"\b(attend|be\s+(in|at)|present\s+(in|at))\s+(the|our)\s+office\b",
+    r"\b(on[\s-]?site|in[\s-]?office|in[\s-]?person)\s+(role|position|work|requirement|days?|attendance)\b",
+    r"\bdays?\s+(a|per)\s+week\s+(in|at)\s+(the|our)\s+office\b",
+) + tuple(re.compile(p) for p in _P_RELOCATE + _P_HYBRID))
+_AUTH_CATS = ("work_authorization", "visa_sponsorship")
+
+
+def _about_home_country(nl, profile):
+    """True when an authorization/sponsorship question is about where the candidate already lives ("your current location",
+    "your country of residence", or the home country by name): unanswered, it stays a question for the user, not a block."""
+    if re.search(r"\b(your|my)\s+(current\s+|home\s+)?(location|country|region)\b|country\s+of\s+(current\s+|legal\s+)?residence"
+                 r"|where\s+you\s+(currently\s+)?(live|reside|are\s+(based|located))", nl):
+        return True
+    home = _home_iso(profile)
+    return bool(home) and any(country_iso2(w) == home for w in re.findall(r"[a-z][a-z .'-]+?(?=\?|$|,|\s+(?:without|or|and)\b)", nl)
+                              if len(w.strip()) > 3 and country_by_name(w.strip()))
+
+
+def _location_bound_form(detail, form, profile):
+    """The user's rule (2026-12-11): a country on a post is information; the APPLICATION tying the job to a place is not.
+    Skip when the form (a) asks about work authorization / visa sponsorship anywhere other than the candidate's own country
+    (answered "not authorised" / "needs sponsorship", or not answerable as being about the home country), or (b) asks whether
+    the candidate will come to / work from an office, work hybrid or on site, or relocate. Questions about the candidate's own
+    location ("sponsorship to work in your country of residence") do not count."""
+    for e in detail:
+        nl = norm_label(e.get("label") or "")
+        cat, val = e.get("category"), str(e.get("value") or "").strip().lower()
+        if cat in _AUTH_CATS:
+            home_ok = e.get("status") == "answered" and ((cat == "work_authorization" and val.startswith("yes"))
+                                                         or (cat == "visa_sponsorship" and val.startswith("no")))
+            foreign = True
+            if e.get("status") != "answered":
+                # unanswerable: location-bound only when it names a foreign country, or the role itself sits in one
+                # ("Will you require visa sponsorship?" on a global remote role ties the job to no country)
+                home = _home_iso(profile)
+                named = _countries_in_label(str(e.get("label") or ""))
+                jc = _job_country_iso(form)
+                foreign = (not _about_home_country(nl, profile)) and (bool(named - {home}) or (not named and bool(jc) and jc != home))
+            if not home_ok and foreign:
+                return "SKIPPED_WORK_AUTH_REQUIRED", ["the application asks about work authorization/visa status outside %s: %r"
+                                                      % (_home_iso(profile) or "the candidate's country", e.get("label"))]
+        office_q = any(rx.search(nl) for rx in _OFFICE_RXS) or e.get("key") in ("willing_to_relocate", "open_to_hybrid")
+        if office_q and _job_country_iso(form) != _home_iso(profile):  # an office in the candidate's own country binds nothing
+            return "SKIPPED_GEO_RESTRICTED", ["the application asks about office attendance / on-site, hybrid or relocation: %r" % e.get("label")]
+    return None, []
+
+
 def check_form(form, profile):
     if form is None:
         form = {}
@@ -2122,7 +2200,7 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
         region_of = country_regions if country_regions is not None else localitymod.country_regions()
         sub_of = country_subregions if country_subregions is not None else localitymod.country_subregions()
         code, rs = check_geography(p.get("geo"), home_from_profile(profile, sub_of, region_of), localitymod.resolve(profile, region_of), p.get("country"),
-                                   lenient=geo_lenient(profile))
+                                   lenient=geo_lenient(profile), relocate=accepts_relocation(profile))
         checks["geography"] = {"status": "fail" if code else "pass", "code": code, "reasons": rs,
                                "unverified_allowed": bool(code is None and LENIENT_GEO_REASON in rs)}
     else:
@@ -2145,7 +2223,12 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
         if isinstance(form_in, dict) and not (form_in.get("country") or form_in.get("job_country")) and p.get("country"):
             form_in = dict(form_in, country=p.get("country"))  # the vacancy's country decides country-less sponsorship questions
         code, rs, finfo = check_form(form_in, profile)
-        checks["form"] = {"status": "fail" if code else ("pass" if p.get("form") else "na"), "code": code, "reasons": rs}
+        lb_code, lb_rs = _location_bound_form(finfo["fields"], form_in, profile)
+        if lb_code:  # the application itself ties the job to a place: a skip, never parked for the user to answer
+            code, rs = lb_code, lb_rs
+            finfo = dict(finfo, all_resolvable=False)
+        checks["form"] = {"status": "fail" if code else ("pass" if p.get("form") else "na"), "code": code, "reasons": rs,
+                          "location_bound": bool(lb_code)}
     else:
         checks["form"] = dict(skipped)
 

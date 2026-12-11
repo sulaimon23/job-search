@@ -102,9 +102,39 @@ class RuleTests(BaseCase):
 
     def test_unknown_mandatory_legal_declaration(self):
         f = {"fields": [{"label": "Are you legally authorized to work in the country of this role?", "required": True, "kind": "radio", "options": ["Yes", "No"]}]}
-        self.assertSkip(self.ev(form=f), "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
+        self.assertSkip(self.ev(form=f), "SKIPPED_UNKNOWN_LEGAL_DECLARATION")  # no role country known: not location-bound, parked
         f = {"fields": [{"label": "Sign below to proceed", "required": True, "kind": "declaration"}]}
         self.assertSkip(self.ev(form=f), "SKIPPED_UNKNOWN_LEGAL_DECLARATION")
+
+    def test_application_tying_the_job_to_a_place_is_a_skip(self):
+        # The user's rule: only the application itself asking about visa/work authorization elsewhere, or office/on-site/
+        # relocation, blocks a job; never parked for the user.
+        def one(label, **kw):
+            return self.ev(form={"fields": [dict({"label": label, "required": True, "kind": "radio", "options": ["Yes", "No"]}, **kw)]})
+        for label in ("Are you authorized to work in the United States?", "Will you now or in the future require visa sponsorship to work in the US?",
+                      "What is your visa status in the UAE?"):
+            self.assertSkip(one(label), "SKIPPED_WORK_AUTH_REQUIRED")
+        # no country named: blocks only when the role itself is in a foreign country
+        generic = {"label": "Will you now or in the future require visa sponsorship?", "required": True, "kind": "radio", "options": ["Yes", "No"]}
+        self.assertSkip(self.ev(form={"fields": [generic], "country": "US"}), "SKIPPED_WORK_AUTH_REQUIRED")
+        for country in (None, "Remote", "Worldwide"):
+            f = {"fields": [generic]}
+            if country:
+                f["country"] = country
+            self.assertFalse(self.ev(form=f)["checks"]["form"]["location_bound"], country)
+        for label in ("Are you willing to come to the office 3 days a week?", "Are you able to work on-site in Cairo?",
+                      "Are you willing to relocate?", "Are you open to working in a hybrid model?", "Can you commute to our office in Dubai?"):
+            self.assertSkip(one(label), "SKIPPED_GEO_RESTRICTED")
+        # an office/hybrid question for a role in the candidate's own country binds nothing
+        for label in ("Are you open to a hybrid role?", "Are you willing to come to the office 3 days a week?"):
+            f = {"fields": [{"label": label, "required": True, "kind": "radio", "options": ["Yes", "No"]}], "country": "NG"}
+            self.assertFalse(self.ev(form=f)["checks"]["form"]["location_bound"], label)
+        # questions about the candidate's own country or about remote work do not block
+        for label in ("Are you legally authorized to work in your country of residence?", "Will you require sponsorship to work in your current location?",
+                      "Are you open to working remotely?", "Are you authorized to work in Nigeria?"):
+            r = one(label)
+            self.assertNotIn(r["code"], ("SKIPPED_WORK_AUTH_REQUIRED", "SKIPPED_GEO_RESTRICTED"), (label, r))
+            self.assertFalse(r["checks"]["form"]["location_bound"], label)
 
     def test_consent_declaration_is_auto_accepted(self):
         # certifications of truthfulness and privacy/terms acknowledgements are auto-answered, not skipped
@@ -137,13 +167,13 @@ class RuleTests(BaseCase):
         self.assertSkip(self.ev(geo=g), "SKIPPED_WORK_AUTH_REQUIRED")
 
     def test_us_residents_only_remote(self):
-        g = {"work_mode": "remote", "requires_residence_in": ["US"]}
+        g = {"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["US"]}
         self.assertSkip(self.ev(geo=g), "SKIPPED_GEO_RESTRICTED")
         g["relocation_support"] = True
         self.assertSkip(self.ev(geo=g), "SKIPPED_GEO_RESTRICTED")  # remote role: relocation does not help
 
     def test_hybrid_with_relocation_support_proceeds(self):
-        g = {"work_mode": "hybrid", "requires_residence_in": ["DE"], "relocation_support": True}
+        g = {"work_mode": "hybrid", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"], "relocation_support": True}
         self.assertEqual(self.ev(geo=g)["decision"], "proceed")
 
     def test_onsite_role_in_candidate_home_country_proceeds(self):
@@ -387,12 +417,12 @@ class WorkModeNormalisationTests(BaseCase):
     """Review item 7."""
     def test_spelling_variants(self):
         for mode in ("on-site", "On Site", "ONSITE", "in-office", "in office", "on_site"):
-            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "requires_residence_in": ["DE"], "relocation_support": True}})
+            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"], "relocation_support": True}})
             self.assertEqual(r["decision"], "proceed", mode)
         for mode in ("Hybrid ", "HYBRID"):
-            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "requires_residence_in": ["DE"], "relocation_support": True}})
+            r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": mode, "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"], "relocation_support": True}})
             self.assertEqual(r["decision"], "proceed", mode)
-        r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": "remote", "requires_residence_in": ["DE"], "relocation_support": True}})
+        r = self.run_cli("rules", "evaluate", json={"checks": ["geography"], "geo": {"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"], "relocation_support": True}})
         self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED")
 
     def test_locality_applies_to_variant_spellings(self):
@@ -488,12 +518,13 @@ class GeographyBlocTests(BaseCase):
 
 class GeoLeniencyTests(BaseCase):
     """work_preferences.apply_if_geo_unverified: plain remote that neither confirms nor excludes the candidate proceeds."""
-    def geo(self, flag, geo=None, **extra):
+    def geo(self, flag, geo=None, relocation=False, **extra):
         def edit(p):
             if flag is None:
                 p["work_preferences"].pop("apply_if_geo_unverified", None)
             else:
                 p["work_preferences"]["apply_if_geo_unverified"] = flag
+            p["work_preferences"]["relocation"] = relocation
         edit_profile(self.env, edit)
         payload = {"checks": ["geography"]}
         if geo is not None:
@@ -505,10 +536,12 @@ class GeoLeniencyTests(BaseCase):
         self.assertEqual(r["decision"], "proceed", r)
         self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
 
-    def test_missing_or_empty_geo_is_not_lenient(self):
+    def test_post_stating_no_location_proceeds_when_lenient(self):
+        # No location stated means no explicit restriction: it is applied to, flagged as unverified.
         for geo in (None, {}):
             r = self.geo(True, geo)
-            self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", (geo, r))
+            self.assertEqual(r["decision"], "proceed", (geo, r))
+            self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
 
     def test_free_text_onsite_and_hybrid_modes_are_not_lenient(self):
         for mode in ("Office-based", "Onsite - Berlin", "Hybrid (3 days/week)", "In-office", "On-site", "On site"):
@@ -524,7 +557,7 @@ class GeoLeniencyTests(BaseCase):
     def test_explicit_exclusion_and_residence_requirements_still_skip(self):
         self.assertEqual(self.geo(True, {"work_mode": "remote", "excluded_countries": ["NG"]})["code"], "SKIPPED_GEO_RESTRICTED")
         self.assertEqual(self.geo(True, {"work_mode": "remote", "excluded_countries": ["Africa"]})["code"], "SKIPPED_GEO_RESTRICTED")
-        self.assertEqual(self.geo(True, {"work_mode": "remote", "requires_residence_in": ["DE"]})["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo(True, {"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["DE"]})["code"], "SKIPPED_GEO_RESTRICTED")
 
     def test_work_authorization_requirement_still_skips(self):
         r = self.geo(True, {"work_mode": "remote", "requires_existing_work_authorization": True})
@@ -539,6 +572,39 @@ class GeoLeniencyTests(BaseCase):
             r = self.geo(True, {"work_mode": mode, "role_country": "DE"})
             self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED", (mode, r))
             self.assertFalse(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_onsite_or_hybrid_abroad_proceeds_when_candidate_relocates(self):
+        # A listing's country alone never blocks: only an explicit requirement does.
+        for mode in ("onsite", "hybrid", "On-site", "Hybrid (3 days/week)"):
+            r = self.geo(True, {"work_mode": mode, "role_country": "EG"}, relocation=True)
+            self.assertEqual(r["decision"], "proceed", (mode, r))
+            self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_relocating_candidate_still_skips_explicit_requirements(self):
+        base = {"work_mode": "onsite", "role_country": "DE"}
+        self.assertEqual(self.geo(True, dict(base, requires_residence_in=["DE"], residence_requirement_quote="Must be based in Germany"), relocation=True)["code"], "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(self.geo(True, dict(base, requires_existing_work_authorization=True), relocation=True)["code"],
+                         "SKIPPED_WORK_AUTH_REQUIRED")
+        self.assertEqual(self.geo(True, dict(base, excluded_countries=["NG"]), relocation=True)["code"], "SKIPPED_GEO_RESTRICTED")
+
+    def test_listed_country_without_the_posts_words_is_not_a_restriction(self):
+        # "Remote - United States" or "Cairo, Egypt" on a listing names where the role is; it does not disqualify.
+        for geo, reloc in (({"work_mode": "remote", "requires_residence_in": ["US"], "accepted_countries": ["US"]}, False),
+                           ({"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": "  "}, False),
+                           ({"work_mode": "onsite", "requires_residence_in": ["EG"], "role_country": "EG"}, True)):
+            r = self.geo(True, geo, relocation=reloc)
+            self.assertEqual(r["decision"], "proceed", (geo, r))
+            self.assertTrue(r["checks"]["geography"]["unverified_allowed"])
+
+    def test_posts_own_words_requiring_the_country_still_skip(self):
+        for quote in ("Applicants must be located in the United States", "This role must be performed within the US"):
+            r = self.geo(True, {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": quote})
+            self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED", quote)
+            self.assertIn(quote, " ".join(r["reasons"]))
+
+    def test_relocation_without_leniency_stays_strict(self):
+        r = self.geo(False, {"work_mode": "onsite", "role_country": "EG"}, relocation=True)
+        self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED")
 
     def test_false_keeps_the_strict_behaviour(self):
         for geo in ({"work_mode": "remote"}, {}):

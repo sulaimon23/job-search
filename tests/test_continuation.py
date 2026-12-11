@@ -28,9 +28,9 @@ class JobSimulation(BaseCase):
             job(8, access={"account_creation_required": True}, expect="SKIPPED_ACCOUNT_CREATION_REQUIRED"),
             job(9, access={"captcha": True}, expect="SKIPPED_CAPTCHA_OR_VERIFICATION"),
             job(10, form={"fields": [{"label": "Years of experience with Kubernetes", "required": True}]}, expect="SKIPPED_UNKNOWN_MANDATORY_FIELD"),
-            job(11, form={"fields": [{"label": "Are you authorized to work in the US?", "required": True}]}, expect="SKIPPED_UNKNOWN_LEGAL_DECLARATION"),
+            job(11, form={"fields": [{"label": "Are you authorized to work in the US?", "required": True}]}, expect="SKIPPED_WORK_AUTH_REQUIRED"),
             job(12, geo={"work_mode": "remote"}, expect="SKIPPED_GEO_UNVERIFIED"),
-            job(13, geo={"work_mode": "remote", "requires_residence_in": ["US"]}, expect="SKIPPED_GEO_RESTRICTED"),
+            job(13, geo={"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["US"]}, expect="SKIPPED_GEO_RESTRICTED"),
             job(14, compensation={"min_amount": 1500, "currency": "USD", "period": "month", "guaranteed": True}, expect="SKIPPED_BELOW_MIN_COMPENSATION"),
             # same listing as #1 through a different URL form -> duplicate application
             dict(job(1, title="Senior Frontend Engineer (Angular)"), n=15, url="https://www.jobs.emp1.example/apply/1/?utm_source=x#top", expect="SKIPPED_DUPLICATE_APPLICATION"),

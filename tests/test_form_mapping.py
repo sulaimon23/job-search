@@ -60,7 +60,6 @@ POSITIVE_LABELS = [
     ("Current location", "text", None, "Lagos, Nigeria"),
     ("How many years of experience do you have?", "text", None, "7"),
     ("Total years of professional experience", "text", None, "7"),
-    ("Are you willing to relocate?", "radio", ["Yes", "No"], "Yes"),
     ("Resume/CV", "file", None, "<CV>"),
     ("Phone (mobile) - do not include the country code", "text", None, "7700 900123"),
     ("Country", "select", ["Ghana", "Nigeria", "Kenya"], "Nigeria"),
@@ -105,11 +104,9 @@ class FormMappingTests(BaseCase):
         self.assertAnswer("Email", "select", ["JANE@example.com"], "JANE@example.com")  # the option's own text is returned
 
     def test_yes_no_only_from_profile_booleans(self):
-        self.assertAnswer("Are you willing to relocate?", "text", None, "Yes")
         self.assertAnswer("Are you open to working remotely?", "radio", ["Yes", "No"], "Yes")
         self.assertAnswer("Do you currently reside in Nigeria?", "radio", ["Yes", "No"], "Yes")
-        for label in ("Are you willing to relocate to New York at your own expense?", "Do you have a valid passport?",
-                      "Are you currently on a notice period?", "Do you have experience with Kubernetes?"):
+        for label in ("Do you have a valid passport?", "Are you currently on a notice period?", "Do you have experience with Kubernetes?"):
             self.assertUnknown(label, "radio", ["Yes", "No"])
         # a profile value that is not a yes/no answer can never fill a yes/no field
         self.assertUnknown("Email", "radio", ["Yes", "No"])
@@ -1090,6 +1087,10 @@ class EasyAnswerCoverageTests(unittest.TestCase):
         self.assertEqual(self.answer("Location", "select", ["Berlin, Germany", "Lagos, Lagos State, Nigeria"]), "Lagos, Lagos State, Nigeria")
         self.assertEqual(self.answer("From which country will you work?", "select", ["Berlin, Germany", "Lagos, Lagos, Nigeria"]), "Lagos, Lagos, Nigeria")
         self.assertUnknown("Location", "select", ["Berlin, Germany", "Paris, France"])
+
+    def test_phone_country_picker_options(self):
+        for opts in (["Niger +227", "Nigeria +234", "Norway +47"], ["+227 Niger", "+234 Nigeria"], ["Niger (+227)", "\U0001F1F3\U0001F1EC Nigeria (+234)"]):
+            self.assertIn("Nigeria", self.answer("Country", "select", opts), opts)
 
     def test_expected_salary_variants(self):
         self.assertEqual(self.answer("Expected Gross monthly salary in USD"), "4000")

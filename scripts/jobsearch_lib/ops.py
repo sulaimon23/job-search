@@ -2048,16 +2048,20 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
     status cleared) for the next run to pick up; nothing else (CV selection, technical fit, form answers) is
     re-derived here, since job qualify/start-apply redoes that fresh anyway."""
     now = db.now_iso()
-    requeued, unchanged, blocked, no_facts = [], [], [], []
+    requeued, unchanged, blocked, no_facts, recheck_geo = [], [], [], [], []
     with db.tx(conn):
         rows = conn.execute(
             "SELECT o.*, "
             "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id AND si.phase='qualification' "
-            " ORDER BY si.id DESC LIMIT 1) AS last_code "
+            " ORDER BY si.id DESC LIMIT 1) AS last_code, "
+            # a later skip of any phase (vacancy closed, login wall, unanswerable form) is the job's real state: never undo it
+            "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_code "
             "FROM opportunities o WHERE o.status='SKIPPED' ORDER BY o.job_id").fetchall()
         for r in rows:
             jid, code = r["job_id"], r["last_code"]
             if code not in RECONSIDERABLE_CODES:
+                code = r["latest_code"]  # an application-time location skip (the form tied the job to a place) is reconsiderable too
+            if code not in RECONSIDERABLE_CODES or r["latest_code"] not in RECONSIDERABLE_CODES:
                 continue
             geo, comp = db.jload(r["geo_facts"]), db.jload(r["comp_facts"])
             if geo is None and comp is None:
@@ -2078,12 +2082,19 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
             ev = rules.evaluate(rq, profile, [], fx_fn, country_regions, country_subregions)
             if ev["decision"] == "proceed":
                 requeued.append(jid)
+                # A stored residence list without the post's own words may have been either a location label or a real
+                # requirement recorded before the quote existed: requeue as NEW so job qualify re-reads the post first.
+                recheck = isinstance(geo, dict) and bool(rules.as_list(geo.get("requires_residence_in"))) and not rules.residence_quote(geo)
+                if recheck:
+                    recheck_geo.append(jid)
                 if not dry_run:
-                    conn.execute("UPDATE opportunities SET status='QUALIFIED', application_status='', updated_at=? WHERE job_id=?", (now, jid))
+                    conn.execute("UPDATE opportunities SET status=?, application_status='', updated_at=? WHERE job_id=?",
+                                 ("NEW" if recheck else "QUALIFIED", now, jid))
                     _event(conn, "", "requalify_resolved", "%s@%s" % (jid, now), "was %s, now passes under the current profile" % code)
             else:
                 unchanged.append({"job_id": jid, "code": code, "still_failing": ev["code"]})
-    return {"requeued": requeued, "unchanged": unchanged, "blocked_by_application": blocked, "no_facts": no_facts, "dry_run": bool(dry_run)}
+    return {"requeued": requeued, "requeued_for_geo_recheck": recheck_geo, "unchanged": unchanged, "blocked_by_application": blocked,
+            "no_facts": no_facts, "dry_run": bool(dry_run)}
 
 
 def input_dismiss(conn, key, reason=None, run_id=None):

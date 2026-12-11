@@ -102,7 +102,9 @@ def geo_from_posting(posting):
         if areas:
             geo["accepted_regions"] = areas
         if countries and not areas and not worldwide and geo.get("work_mode") == "remote":
-            geo["requires_residence_in"] = countries  # remote, but only for people in exactly these countries
+            # Listed applicant countries only: structured metadata is not the post saying applicants must be there, so
+            # no residence_requirement_quote and the rules never reject on it (the agent reads the post when applying).
+            geo["requires_residence_in"] = countries
     return geo, names
 
 

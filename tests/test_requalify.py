@@ -76,6 +76,42 @@ class RequalifyTests(BaseCase):
         self.assertEqual(out["requeued"], [jid])
         self.assertEqual(self.status(jid), ("QUALIFIED", ""))
 
+    def test_legacy_country_label_skip_is_requeued_as_new_for_a_fresh_read(self):
+        # Before residence_requirement_quote existed, "Remote - US" labels and real "must reside in the US" sentences were
+        # both stored as a bare requires_residence_in. Such a job must be re-read by job qualify, never applied to blind.
+        quoted = {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": "Must live in the US"}
+        legacy, explicit = self.job(5), self.job(6)
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True))
+        for jid in (legacy, explicit):
+            self.assertEqual(self.qualify(jid, geo=quoted)["code"], "SKIPPED_GEO_RESTRICTED")
+        self.env.sql("UPDATE opportunities SET geo_facts=? WHERE job_id=?",
+                     (json.dumps({"work_mode": "remote", "requires_residence_in": ["US"]}), legacy))
+        out = self.sweep()
+        self.assertEqual(out["requeued"], [legacy], out)
+        self.assertEqual(out["requeued_for_geo_recheck"], [legacy])
+        self.assertEqual(self.status(legacy), ("NEW", ""))
+        self.assertEqual(self.status(explicit), ("SKIPPED", "SKIPPED"))
+
+    def test_later_application_skip_is_never_undone(self):
+        # Skipped on geo at qualify time, later requeued and then found closed at apply time: requalify must leave it.
+        jid = self.job(7)
+        self.assertEqual(self.qualify(jid, geo={"work_mode": "onsite", "role_country": "EG"})["code"], "SKIPPED_GEO_UNVERIFIED")
+        self.run_cli("skip", "record", json={"job_id": jid, "url": "https://emp7.example/jobs/1007", "code": "SKIPPED_VACANCY_CLOSED",
+                                             "reason": "closed", "phase": "application", "run_id": "R1"})
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True, relocation=True))
+        out = self.sweep()
+        self.assertNotIn(jid, out["requeued"])
+        self.assertEqual(self.status(jid)[0], "SKIPPED")
+
+    def test_application_time_location_skip_is_reconsidered(self):
+        jid = self.job(8)
+        self.assertEqual(self.qualify(jid)["decision"], "proceed")
+        self.run_cli("skip", "record", json={"job_id": jid, "url": "https://emp8.example/jobs/1008", "code": "SKIPPED_GEO_RESTRICTED",
+                                             "reason": "form asked about hybrid", "phase": "application", "run_id": "R1"})
+        out = self.sweep()
+        self.assertIn(jid, out["requeued"])
+        self.assertEqual(self.status(jid), ("QUALIFIED", ""))
+
     def test_non_reconsiderable_code_is_never_touched(self):
         jid = self.job(4)
         r = self.qualify(jid, technical_fit={"score": 0.1, "notes": "weak match"})

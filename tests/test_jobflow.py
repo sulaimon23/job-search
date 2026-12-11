@@ -86,7 +86,7 @@ class QualifyTests(FlowBase):
 
     def test_geo_restricted_is_no(self):
         jid = self.job(4)
-        r = self.qualify(jid, geo={"work_mode": "remote", "requires_residence_in": ["US"]})
+        r = self.qualify(jid, geo={"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["US"]})
         self.assertEqual((r["code"], r["stored"]["home_eligibility"]), ("SKIPPED_GEO_RESTRICTED", "No"))
 
     def test_cv_unavailable_is_transient_skip(self):
