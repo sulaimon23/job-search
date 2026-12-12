@@ -4,6 +4,7 @@ Read this file once at the start. The skill you are running adds only what is sp
 
 ## CLI and machine rules
 
+- Paths such as `references/..`, `scripts/..` and `docs/..` are relative to the repo root, not to the skill folder.
 - `JS` below is shorthand for `python3 scripts/jobsearch.py`, run from the repo root (the current directory; check `ls scripts/jobsearch.py`, else STOP and tell the user to start Claude Code in the cloned repo). Always spell the command out, ONE command per Bash call: no variables, chaining, pipes or inline scripts (zsh does not expand a `JS` variable). Pass JSON with `--json '<obj>'`. Every command prints one JSON object. Contract: `docs/CLI.md`.
 - All state goes through the CLI: no SQL, no hand edits of the database or xlsx.
 - Foreground only, with a timeout; no background or detached processes. One browser agent at a time, at most 2 subagents alive. Check `uptime` before heavy work; wait if load is above ~70% of cores.
@@ -16,7 +17,7 @@ Read this file once at the start. The skill you are running adds only what is sp
 
 ## Preflight
 
-`JS preflight --mode <mode>`. Keep `run_id`, `route` (ordered phases and forbidden actions), `resume_checkpoint`, `email_quota_remaining`, `cv_status`, `cv_warnings`, `emails_as_drafts` (missing means true) and `profile_path` (absolute path of `candidate-profile.json` from `config`). `setup_required: true`: STOP, tell the user to put their CV PDF(s) in `<workspace>/cvs/` and run `/job-search-setup`.
+`JS preflight --mode <mode>`. Keep `run_id`, `route` (ordered phases and forbidden actions), `resume_checkpoint`, `email_quota_remaining`, `cv_status`, `cv_warnings`, `emails_as_drafts` (missing means true). `setup_required: true`: STOP, tell the user to put their CV PDF(s) in `<workspace>/cvs/` and run `/job-search-setup`.
 
 - Run only the route's phases, in order; never a forbidden action.
 - `resume_checkpoint.found`: resume at `resume_from` (`phase`, `source_id`, `page`, `next_action`; also `JS checkpoint load --mode <mode>`); never restart done/skipped sources.
@@ -28,27 +29,40 @@ Load the browser tools with ONE ToolSearch call: `select:mcp__claude-in-chrome__
 
 If Chrome cannot connect at all: do not retry. Checkpoint `chrome_unavailable`, continue with WebSearch/WebFetch for read-only discovery, browser-only items become `SKIPPED_BROWSER_UNAVAILABLE` (via the agents), never claim a visit that did not happen.
 
-**Tab recovery.** A closed tab is recoverable; unreachable Chrome is not. When an agent returns `TAB_LOST` (first line) or your own browser call fails with a missing/invalid/closed tab: `tabs_context_mcp`, then `tabs_create_mcp` for ONE new tab and remember the NEW id; reopen the page the phase needs (redo the Gmail check for outreach), checkpoint `tab_recovered`, and re-dispatch the SAME unit/batch from the agent's reported next action with the new id. Before anything that sends or submits is repeated, check the in-progress item in the database and the real world: application record in `JS opp get` and the employer confirmation; for an email, Gmail Sent (recipient + subject), Gmail Drafts in draft mode, and the `outreach` records in `opp get`. Never send or submit twice (nor two drafts for one recipient and subject); if unsure, record a transient skip for that item and continue. At most 3 recoveries per run, then fall back to the `chrome_unavailable` path.
+**Tab recovery.** A closed tab is recoverable; unreachable Chrome is not. When `run step` answers `new_tab`, an agent returns `TAB_LOST`, or your own browser call fails with a missing/invalid/closed tab: `tabs_context_mcp`, then `tabs_create_mcp` for ONE new tab and remember the NEW id; reopen the page the phase needs (redo the Gmail check for outreach), then continue with the new id (pipeline: `run step`; other agents: re-dispatch the same batch from the reported next action). Before anything that sends or submits is repeated, check the in-progress item in the database and the real world: application record in `JS opp get` and the employer confirmation; for an email, Gmail Sent (recipient + subject), Gmail Drafts in draft mode, and the `outreach` records in `opp get`. Never send or submit twice (nor two drafts for one recipient and subject); if unsure, record a transient skip for that item and continue. At most 3 recoveries per run, then fall back to the `chrome_unavailable` path.
 
 ## Gmail check (run, emails)
 
-In the dedicated tab open https://mail.google.com/. Inbox loads for the profile email (`identity.email`): `gmail_ok`. Else if a Gmail connector is loaded (try `search_threads` `in:sent`) for the profile email: `gmail_connector_only` (read fallback; sender only when Chrome Gmail is unavailable). Neither: `gmail_unavailable` (sends become `SKIPPED_GMAIL_UNAVAILABLE`, other work continues). Checkpoint the status and pass it to every outreach dispatch. Never log in or ask the user.
+In the dedicated tab open https://mail.google.com/. Inbox loads for the profile email (`identity.email`): `gmail_ok`. Else if a Gmail connector is loaded (try `search_threads` `in:sent`) for the profile email: `gmail_connector_only` (read only; never drafts or sends, it rewrites links into `google.com/url` redirects, so sends become `SKIPPED_GMAIL_UNAVAILABLE`). Neither: `gmail_unavailable` (sends become `SKIPPED_GMAIL_UNAVAILABLE`, other work continues). Checkpoint the status and pass it to every outreach dispatch. Never log in or ask the user.
 
-## Dispatching agents
+## Job pipeline loop (run, board)
 
-- Agent tool with `subagent_type: "<name>"` and `model: "sonnet"`, ONE at a time (parallel applications or emails risk duplicate submits and sends). Work is small: at most 3 backlog job ids or one source per `job-pipeline` call; one source per `hiring-signal-discovery` call; at most 5 candidates per `outreach` send call.
-- Every dispatch prompt contains: run `python3 scripts/jobsearch.py ...` from the repo root (never a `$JS` variable); `run_id`; `unit_id`; `mode`; `profile_path` (agents read the profile only from it, never `config/*.example.json`); the Chrome `tabId`; the phase; the exact batch (the FULL source object from the CLI, or job ids); for outreach also the Gmail status and `emails_as_drafts`; and: "The user cannot be asked anything. Foreground commands only. Return the JSON summary described in your instructions."
-- Source dispatches carry `queries` (search terms with per-query resume page, exhausted ones omitted) and `resume`; pass the whole `run next` unit through unchanged. The agent reports progress with `source update --query Q --last-page N` / `--exhausted`, and checks a page's cards with one `job check-batch`. For a source whose `extra.fetch` is `http_jsonld` (speedrun) the agent calls `job prefetch` once per listing page instead (one query per listing URL; `--last-page N` is the `?page=N` index just processed, `--exhausted` when `next_page_url` is null) and opens the browser only for the returned candidates, at apply time. Dry or no-progress sources are parked for 7 days across runs (`status:parked`); never reset them by hand.
-- **Watch every dispatch; never wait blind.** Agents run in the background, so a stalled one says nothing and a healthy one looks the same. Each dispatch has a unit id: a `job-pipeline` unit carries `unit_id` from `run next`; for every other agent run `JS run dispatch --run-id RUN --agent <name>` first and use its `unit_id`. Put `unit_id` in the dispatch prompt. Right after the Agent call, instead of ending your turn, run `JS run watch --unit <unit_id>` (it blocks for up to 100 s and costs nothing while it waits; default Bash timeout). Print its `line` and each of its `events` to the user, then act on `state`:
-  - `running` / `progress`: watch again. The agent is alive (it ran a CLI command recently); never stop it, however long the unit takes.
-  - `returned`: the agent ran its hand-back command, so its report is the next message. If it is already in the conversation, continue; otherwise end your turn with one short line and continue when it arrives.
-  - `stalled`: no CLI command for 10 minutes. Stop that agent (ToolSearch `select:TaskStop`, then TaskStop with the task id of that dispatch) and handle it as a failed agent call (below). `abort_phase: true` (second stalled unit in a row: the browser extension, network or model API is not responding): dispatch nothing else, go to End of run and finish `partial`, and tell the user to check Chrome and the connection before resuming.
-  - If the agent's report arrives while you are watching, stop watching and continue.
-  The user asking "is it stuck?" is never a reason to stop an agent: run `JS run watch --unit <unit_id> --timeout 0` and answer with its `line`; stop only on `stalled`.
-- Tell the user what happened, in words, after every unit: print `run verify`'s `outcomes` (one line per job: applied, skipped and why, waiting on an answer) and its `progress` (run totals), and, when present on a `run next` unit, the `line` of `triaged` (stored jobs skipped without a browser because the title is outside every CV), `backfilled` (stored jobs given a description or closed over HTTP before the dispatch) and `interleaved` (a fresh source served because the last backlog units produced no application).
-- Verify against the database after every dispatch (`opp get`, `source get|list`, `opp list`, `email quota`), then `JS checkpoint save --json '{"mode":M,"run_id":RUN,"phase":"..","source_id":"..","country":"..","page":N,"next_action":"..","pending":[..]}'` after every source and every application/outreach batch (job-pipeline units are checkpointed by `run verify`).
-- Failed, stalled (stopped after `run watch` said `stalled`) or empty agent call: source work (not a `country` unit, whose board is shared): `JS source update --id ID --status blocked --note "<why>" --run-id RUN`; item work: first `JS opp get --job-id <id>`: status APPLYING (submit state unknown) → `JS app record --json '{"job_id":"<id>","result":"UNCONFIRMED","reason":"agent call failed while APPLYING; submission state unknown, check the employer portal/mailbox","run_id":RUN}'`; APPLIED, UNCONFIRMED or NEEDS_INPUT → leave it; otherwise `JS skip record --json '{"url":..,"job_id":"<id>","code":"<best code>","reason":..,"phase":"<discovery|qualification|application|signal|outreach|followup>","run_id":RUN}'`; then move on. A failed `job-pipeline` call still gets `run verify` (summary `{}`); handle its `STILL_APPLYING` jobs as above. Never redispatch an unchanged task more than once.
-- Budget: when context or session time is nearly used, start no new unit, checkpoint the exact `next_action`, finish the current one, go to End of run and finish `partial` (the next invocation resumes).
+Every unit costs you three calls. Do not add any: no `opp get`, no `run verify`, no checkpoint, no reading of results. `run step` does all of that and writes every outcome to `.job-search-state/run-log.md`, which the user can open at any time (tell them so once, at the start).
+
+1. First unit: `JS run step --mode <mode> --run-id RUN --tab-id <tab>` (Bash `timeout: 300000`; it first reads stored vacancies over HTTP, which can take a minute).
+2. Act on `next.action`:
+   - `job`, `triage`, `read`, `source`, `country`: Agent tool with `subagent_type: <next.agent>`, `model: "sonnet"`, and `next.prompt` copied unchanged as the whole prompt.
+   - `new_tab`: the tab was closed. Tab recovery (above), then `run step` again without `--unit` and with the new tab id.
+   - `stop`: two agents in a row stalled. Dispatch nothing else, go to End of run, finish `partial`, and tell the user to check Chrome and the connection.
+   - `done`: the phase is finished.
+3. Directly after the Agent call: `JS run watch --unit <unit_id> --timeout 540` with Bash `timeout: 600000`. It returns only when there is something to do:
+   - `returned`: go to 4. The agent's own message says nothing more; never wait for it or repeat it.
+   - `running`: the agent is alive; run the same watch again. Never stop it.
+   - `stalled`: no command for 6 minutes. Stop that agent (ToolSearch `select:TaskStop`, TaskStop with its task id), then 4.
+   - The Agent call itself failed, or its message arrived without a hand-back (it ran out of turns): 4 with `--agent-ended`.
+4. `JS run step --mode <mode> --run-id RUN --tab-id <tab> --unit <unit_id>` records the unit and returns the next one. Print ONE line to the user: `finished.outcome` and `totals`, plus `next.notes` when present. `finished.still_working`: go back to 3. Keep `finished.discrepancies` for the report (the database is right). Then 2.
+
+Never open a job yourself, never re-dispatch a job, never edit a prompt. An application an agent left open becomes UNCONFIRMED automatically and is never sent again.
+
+Budget: when context or session time is nearly used, start no new unit and go to End of run (`partial`). Nothing is lost: the next run continues from the database.
+
+## Other agents (`hiring-signal-discovery`, `outreach`, `database-auditor`)
+
+One at a time, `model: "sonnet"`. First `JS run dispatch --run-id RUN --agent <name>` for a `unit_id`. The prompt contains only: `run_id`, `unit_id`, `mode`, `tabId` (not for the auditor), the batch (full source object or job ids), and for outreach `submode`, the Gmail status and `emails_as_drafts`. Watch as in step 3; the agent's result is in the `summary` of `run watch`. Batch sizes: one source per signal call, at most 5 candidates per outreach send call.
+
+Check the database after each (`opp list`, `source list`, `email quota`), then `JS checkpoint save --json '{"mode":M,"run_id":RUN,"phase":"..","source_id":"..","next_action":"..","pending":[..]}'`.
+
+Failed or stalled: a source: `JS source update --id ID --status blocked --note "<why>" --run-id RUN`. An outreach candidate: check Gmail Sent/Drafts and the `outreach` records first (it may have been sent), else `JS skip record` with a transient code and phase `outreach`. Never re-dispatch the same task more than once.
 
 ## Outreach and followups phases (run, emails)
 

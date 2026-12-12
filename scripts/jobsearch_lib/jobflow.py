@@ -1,18 +1,21 @@
 """Compound commands built on the existing ops/rules/cv functions: `job qualify|start-apply|finish` (one job) and
 `run next|verify` (orchestrator scheduling). They perform the same sequences the agent prompts describe, deterministically."""
 import math
+import re
 
 from . import audit as auditmod
 from . import cv as cvmod
+from . import screen, triage
 from . import db, fx as fxmod, locality as localitymod, ops, registry, rules
 from . import watch as watchmod
 from .paths import UsageError
 
+BACKLOG_UNITS_PER_SOURCE = 2  # stored jobs sent to the browser between two source searches: unsearched sites always get a turn
+SCREEN_BUDGET_S = 60  # seconds one `run next` may spend reading stored vacancies over HTTP
 DRY_SOURCE_LIMIT = 30
 DRY_PARK_TTL = 14400
 NO_PROGRESS_LIMIT = 2  # consecutive source dispatches with no listing handled and no page advanced -> parked for the run
 MAX_SOURCE_DISPATCHES = 20  # hard cap per (run, source): `run next` always terminates
-MAX_BACKLOG_BATCH = 3
 QUALIFIABLE_STATUSES = ("NEW", "QUALIFIED")
 STUCK_REASON = ("run ended while APPLYING (no live job lock); submission state unknown: check the employer portal/mailbox, then record "
                 "SUBMITTED (with confirmation_evidence) or FAILED (with verified_not_submitted)")
@@ -149,6 +152,27 @@ def _qualify_block(conn, jid, opp):
     return None
 
 
+def _evidence_text(conn, opp, post_text=""):
+    """What a location restriction may be quoted from: the stored post (or, only when none is stored, the post text the agent
+    read on the page), the stored location line, and the labels of the application form captured for this job."""
+    parts = [opp["title"], _s(opp["description"]) or _s(post_text), opp["location"]]
+    snap = conn.execute("SELECT form_json FROM form_snapshots WHERE job_id=?", (opp["job_id"],)).fetchone()
+    form = db.jload(snap["form_json"], {}) if snap else {}
+    for f in (form.get("fields") or []) if isinstance(form, dict) else []:
+        if isinstance(f, dict):
+            parts += [f.get("label")] + [str(o) for o in (f.get("options") or [])]
+    return "\n".join(_s(x) for x in parts if _s(x))
+
+
+def evidence_for(conn, opp):
+    """_evidence_text, or "" when no post is stored: then no quote can be checked and none counts."""
+    return _evidence_text(conn, opp) if _has_post(opp) else ""
+
+
+def _has_post(opp, post_text=""):
+    return bool(_s(opp["description"]) or _s(post_text))
+
+
 def qualify(ctx, mode, j):
     if ops.mode_forbids(mode, "formal_application"):
         return ops.forbidden_result(mode, "formal_application")
@@ -168,9 +192,18 @@ def qualify(ctx, mode, j):
     ev_in = {k: j[k] for k in ("urls", "access", "geo", "compensation", "technical_fit", "country") if k in j}
     if not rules.norm_urls(ev_in.get("urls")):
         ev_in["urls"] = [u for u in (opp["application_url"], opp["job_url"]) if u]
+    post_text = _s(j.get("post_text"))
+    if isinstance(ev_in.get("geo"), dict):
+        # checked by code, not trusted: a restriction the post does not state never rejects the job
+        ev_in["geo"], notes = rules.verify_geo_evidence(ev_in["geo"], _evidence_text(conn, opp, post_text) if _has_post(opp, post_text) else "")
+        j = dict(j, geo=ev_in["geo"])
+    else:
+        notes = []
     ev = rules.evaluate(ev_in, prof, registry.load_excluded(ctx.registry_dir), _fx_fn(ctx),
                         localitymod.country_regions(ctx.registry_dir), localitymod.country_subregions(ctx.registry_dir))
     facts = derive_facts(j, ev)
+    if post_text and not _s(opp["description"]):
+        facts["description"] = post_text  # kept, so the same check can be repeated later without opening the page again
     if ev["decision"] == "skip":
         decision, code, reasons = "skip", ev["code"], list(ev["reasons"])
     elif cvres["decision"] != "proceed":
@@ -195,7 +228,9 @@ def qualify(ctx, mode, j):
         if _s(j.get("notes")):
             ops.opp_set(conn, jid, {"notes": j["notes"]}, run_id)
     out["status"], out["application_status"] = _stored_status(conn, jid)
-    out["stored"] = facts
+    out["stored"] = {k: v for k, v in facts.items() if k != "description"}
+    if notes:
+        out["ignored_restrictions"] = notes
     return out
 
 
@@ -224,6 +259,11 @@ def start_apply(ctx, mode, j):
     if why:
         return {"proceed": False, "code": "NOT_APPLYABLE", "reason": why, "lock_key": key, "status": opp["status"],
                 "application_status": opp["application_status"], "job": ops.opp_get(conn, jid)}
+    barred = ops.excluded_opp(conn, opp, *rules.norm_urls(j.get("urls")))
+    if barred:
+        p = _skip_base(opp, jid, run_id)
+        p.update({"code": "SKIPPED_DO_NOT_CONTACT", "phase": "application", "owner": owner, "lock_key": key, "reason": barred})
+        return {"proceed": False, "code": p["code"], "reason": barred, "lock_key": key, "skip": ops.skip_record(conn, p), "job": ops.opp_get(conn, jid)}
     urls = rules.norm_urls(j.get("urls")) + [u for u in (opp["application_url"], opp["job_url"]) if u]
     matches = rules.check_platform(urls, registry.load_excluded(ctx.registry_dir))
     if matches:
@@ -258,6 +298,9 @@ def start_apply(ctx, mode, j):
     try:
         with db.tx(conn):  # re-check under the lock and in one transaction with the status change
             why = _apply_block(conn, jid)
+            other = None if why else ops.applying_elsewhere(conn, jid, opp, chain)
+            if other:
+                why = "the same vacancy is being applied to right now as job %s" % other
             if not why:
                 ops.opp_set(conn, jid, {"status": "APPLYING"}, run_id)
                 ops.persist_chain_keys(conn, jid, chain)
@@ -271,7 +314,151 @@ def start_apply(ctx, mode, j):
     except Exception:
         ops.lock_release(conn, key, owner)
         raise
-    return {"proceed": True, "code": None, "reason": None, "lock_key": key, "job": ops.opp_get(conn, jid)}
+    return dict({"proceed": True, "code": None, "reason": None, "lock_key": key, "job": triage.job_brief(conn, jid)}, **_prepared(ctx, jid))
+
+
+def _cv_of(ctx, opp, prof):
+    name = _s(opp["cv_selected"])
+    if not name:
+        r = cvmod.select({"title": opp["title"] or "", "description": opp["description"] or ""}, ctx.workspace, profile=prof)
+        return {"filename": r["filename"], "path": r["path"], "available": r["available"]}
+    info = cvmod.check_cv_file(ctx.workspace, name)
+    return {"filename": name, "path": info["path"], "available": bool(info["exists"] and info["valid_pdf"])}
+
+
+def _sheet(ev, cv):
+    """The evaluated form as a fill sheet: what to type or pick, what to write from the CV, what to leave empty."""
+    fill, write, blank = [], [], []
+    for f in ev["form_fields"]:
+        if f.get("status") == "answered":
+            item = {"label": f["label"], "kind": f["kind"], "value": cv["path"] if f.get("value") == "<CV>" else f.get("value")}
+            if f.get("typeahead"):
+                item["typeahead"] = True
+            fill.append(item)
+        elif f.get("status") == "generate":
+            write.append({"label": f["label"], "kind": f["kind"], "required": f["required"], "max_words": (f.get("grounding") or {}).get("max_words", 150)})
+        elif f.get("status") == "blank_optional":
+            blank.append(f["label"])
+    return {"fill": fill, "write": write, "leave_blank": blank}
+
+
+def _prepared(ctx, jid):
+    """Answers worked out from the stored copy of the form (read over HTTP), so the agent can fill in one go. The live form is
+    still sent to `job form`, which has the last word."""
+    conn = ctx.conn
+    prof = _profile(ctx)
+    opp = _opp_row(conn, jid)
+    cv = _cv_of(ctx, opp, prof)
+    out = {"cv": cv, "prepared": None}
+    form = screen.stored_form(conn, jid)
+    if form:
+        ev = screen.evaluate_form(screen.form_context(conn, opp, form), prof)
+        if ev["decision"] == "proceed":
+            out["prepared"] = _sheet(ev, cv)
+    return out
+
+
+# ------------------------------------------------------------------ job form
+def _wrong_page(ctx, jid, run_id, owner, opp, url):
+    """The last check before anything is typed, on the address the form is REALLY at: a board post often leads somewhere else, to
+    an excluded platform, an excluded employer, or a vacancy already applied to under another link. Records the skip, or None."""
+    conn = ctx.conn
+    if not re.match(r"^https?://", url, re.I):
+        raise UsageError("url (the address of the page the form is on, as the browser shows it) is required")
+    hit = rules.check_platform([url], registry.load_excluded(ctx.registry_dir))
+    with db.tx(conn):
+        dup = ops.dedupe_application(conn, {"job_id": jid, "job_url": opp["job_url"], "application_url": url, "original_employer_url": opp["original_employer_url"],
+                                            "employer": opp["employer"], "title": opp["title"], "ats_req_id": opp["ats_req_id"], "country": opp["country"],
+                                            "location": opp["location"]})
+        other = ops.applying_elsewhere(conn, jid, opp, [url])
+        if not (hit or dup["duplicate"] or other):
+            ops.persist_chain_keys(conn, jid, [url])  # from here on every other link to this vacancy finds this application
+    barred = ops.excluded_opp(conn, opp, url)
+    if hit:
+        code, why = "SKIPPED_EXCLUDED_PLATFORM", "excluded platform host %s (%s)" % (hit[0]["host"], hit[0]["platform"])
+    elif barred:
+        code, why = "SKIPPED_DO_NOT_CONTACT", barred
+    elif dup["duplicate"]:
+        code, why = "SKIPPED_DUPLICATE_APPLICATION", "this vacancy already has an application (job %s)" % dup["matches"][0]["job_id"]
+    elif other:
+        code, why = "SKIPPED_DUPLICATE_APPLICATION", "the same vacancy is being applied to right now as job %s" % other
+    else:
+        return None
+    p = _skip_base(opp, jid, run_id, url)
+    p.update({"code": code, "phase": "application", "owner": owner, "lock_key": _lock_key(jid), "reason": why})
+    ops.skip_record(conn, p)
+    return {"decision": "stop", "result": "skipped", "code": code, "reason": why, "lock_released": _release_job_lock(conn, jid, owner),
+            "next": "this job is finished and recorded: do not submit, hand back"}
+
+
+def live_form(ctx, mode, j):
+    """`job form`: judge the form the agent reads on the live page. Answers with a fill sheet, or records the outcome itself
+    (parked for the user's answer, or skipped), releases the lock and says stop. ``uncovered``: labels from ``write`` that the
+    CV does not answer truthfully; a required one parks the job."""
+    if ops.mode_forbids(mode, "formal_application"):
+        return ops.forbidden_result(mode, "formal_application")
+    conn = ctx.conn
+    _need(j, "job_id", "run_id", "owner")
+    jid, run_id, owner = _s(j["job_id"]), _s(j["run_id"]), _s(j["owner"])
+    opp = _opp_row(conn, jid)
+    lk = conn.execute("SELECT owner FROM locks WHERE key=? AND expires_at>?", (_lock_key(jid), db.now_iso())).fetchone()
+    if opp["status"] != "APPLYING" or not lk or lk["owner"] != owner:
+        return {"decision": "stop", "result": "not_yours", "reason": "job is %s and its lock is %s: run `job start-apply` first"
+                % (opp["status"], "held by %s" % lk["owner"] if lk else "free")}
+    ended = _wrong_page(ctx, jid, run_id, owner, opp, _s(j.get("url")))
+    if ended:
+        return ended
+    form = _dict(j, "form")
+    if not isinstance(form.get("fields"), list) or not form["fields"]:
+        raise UsageError("form.fields (the fields read on the live page) is required")
+    prof = _profile(ctx)
+    form = {"fields": form["fields"]}
+    if isinstance(j.get("uncovered"), list) and j["uncovered"]:
+        form["uncovered"] = [_s(x) for x in j["uncovered"] if _s(x)]
+    r = screen.settle(conn, prof, run_id, opp, form, owner, _lock_key(jid), live=True)
+    ev = r["evaluation"]
+    if r["form"] != "ready":
+        out = {"decision": "stop", "result": r["form"], "code": r.get("code"), "reason": _s("; ".join(r.get("reasons") or []))[:400]}
+        if r.get("question_keys"):
+            out["question_keys"] = r["question_keys"]
+        out["lock_released"] = _release_job_lock(conn, jid, owner)
+        out["next"] = "this job is finished and recorded: do not submit, hand back"
+        return out
+    sheet = _sheet(ev, _cv_of(ctx, opp, prof))
+    form["answers"] = [{"label": f["label"], "value": f.get("value"), "source": f.get("source")} for f in ev["form_fields"] if f.get("status") == "answered"]
+    screen.save_form(conn, jid, form, run_id, "live")
+    return dict({"decision": "fill"}, **sheet)
+
+
+def _with_form_answers(conn, jid, app):
+    """The application record lists every answer sent: those of the last `job form`, plus what the agent adds (its own texts)."""
+    given = [a for a in app.get("answers") or [] if isinstance(a, dict)] if isinstance(app.get("answers"), list) else None
+    form = screen.stored_form(conn, jid)
+    if app.get("answers") is not None and given is None or not form or form.get("via") != "live":
+        return app
+    have = {rules.norm_label(a.get("label") or "") for a in given or []}
+    return dict(app, answers=[a for a in form.get("answers") or [] if rules.norm_label(a["label"]) not in have] + (given or []))
+
+
+PLACE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_WORK_AUTH_REQUIRED")
+
+
+def unproven_place_skip(conn, jid, code, phase, quote):
+    """A stored job is never rejected for its location on an agent's word: the skip needs ``quote``, a sentence that is in the
+    stored post or on the captured form. Returns the refusal, or None when the skip may be recorded."""
+    if code not in PLACE_CODES or _s(phase or "application").lower() not in ("qualification", "application"):
+        return None
+    row = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+    if not row:
+        return None
+    opp = db.rd(row)
+    if _s(quote) and rules.quote_in_text(quote, _evidence_text(conn, opp)):
+        return None
+    if not _has_post(opp) and screen.stored_form(conn, jid) is None:
+        return None  # nothing stored to check against
+    return {"recorded": False, "code": "PLACE_NOT_PROVEN", "job_id": jid,
+            "reason": "%s needs `quote`: the sentence of the post or the form question that says so, word for word; it was not found there" % code,
+            "next": "a country on a listing is not a restriction: continue with this job (its form is judged by `job form`)"}
 
 
 # ------------------------------------------------------------------ job finish
@@ -284,6 +471,7 @@ def finish(ctx, mode, j):
     jid, run_id, owner = _s(j["job_id"]), _s(j["run_id"]), _s(j["owner"])
     key = _lock_key(jid)
     if outcome == "app":
+        j = dict(j, app=_with_form_answers(conn, jid, _dict(j, "app")))
         if ops.mode_forbids(mode, "formal_application"):
             out = ops.forbidden_result(mode, "formal_application")
             out["lock_released"] = False
@@ -301,6 +489,9 @@ def finish(ctx, mode, j):
         sk = _dict(j, "skip")
         if not _s(sk.get("code")):
             raise UsageError("skip.code is required")
+        refused = unproven_place_skip(conn, jid, _s(sk["code"]), sk.get("phase"), sk.get("quote"))
+        if refused:
+            return dict(refused, lock_released=False)
         opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()
         opp = db.rd(opp) if opp else {k: "" for k in ("application_url", "job_url", "employer", "title", "source_id", "country")}
         p = _skip_base(opp, jid, run_id, _s(sk.get("url")) or None)
@@ -413,13 +604,26 @@ def requalify_titles(ctx, dry_run=False):
         for r in rows:
             if r["latest_code"] != "SKIPPED_TECHNICAL_MISMATCH" or "matches no CV category or keyword" not in (r["latest_reason"] or ""):
                 continue
-            if cvmod.title_off_discipline(r["title"], sel) or ops._live_application(conn, r["job_id"], r):
+            if cvmod.title_off_discipline(r["title"], sel) or ops._live_application(conn, r["job_id"], r) or ops.excluded_opp(conn, r):
                 continue
             out.append(r["job_id"])
             if not dry_run:
                 conn.execute("UPDATE opportunities SET status='NEW', application_status='', updated_at=? WHERE job_id=?", (db.now_iso(), r["job_id"]))
                 ops._event(conn, "", "requalify_resolved", "%s@%s" % (r["job_id"], db.now_iso()), "title now matches a CV in cv-selection.json")
     return out
+
+
+def _drop_excluded_employers(conn, run_id):
+    """Stored jobs of an employer the user excluded are skipped before anyone looks at them. Returns how many."""
+    n = 0
+    for r in conn.execute("SELECT * FROM opportunities WHERE status IN ('NEW','QUALIFIED') AND COALESCE(application_status,'')=''").fetchall():
+        why = ops.excluded_opp(conn, r)
+        if why and not screen.busy(conn, r["job_id"]):
+            p = _skip_base(db.rd(r), r["job_id"], run_id)
+            p.update({"code": "SKIPPED_DO_NOT_CONTACT", "phase": "qualification", "reason": why})
+            ops.skip_record(conn, p)
+            n += 1
+    return n
 
 
 def _backlog(conn, run_id, sel=None):
@@ -435,63 +639,14 @@ def _backlog(conn, run_id, sel=None):
     return ids + [jid for jid, _t in new]
 
 
-BACKFILL_MAX_FETCHES = 6  # HTTP requests one `run next` may spend on descriptions (1 s apart, 8 s timeout each)
-
-
-def _fill_batch(ctx, run_id, ids):
-    """(batch, jobs consumed, report): the next MAX_BACKLOG_BATCH backlog jobs. A stored NEW job of an HTTP board that has no
-    description gets it here (prefetch.backfill), so the agent qualifies it without opening a browser; one the board no
-    longer serves is closed here and the next job takes its place. Never fails `run next`: an unreadable page just leaves
-    the job as it was. Skipped entirely with --offline."""
-    batch, used, fetches = [], 0, 0
-    report = {"described": 0, "closed": [], "unreadable": 0}
-    from . import prefetch  # imported here: prefetch imports this module
-    for jid in ids:
-        if len(batch) >= MAX_BACKLOG_BATCH:
-            break
-        used += 1
-        res = None
-        if not ctx.offline and fetches < BACKFILL_MAX_FETCHES:
-            try:
-                res = prefetch.backfill(ctx, run_id, jid)
-            except Exception as exc:  # a malformed page must not stop the run from getting its next unit
-                res = {"job_id": jid, "result": "unreadable", "reason": str(exc)}
-            fetches += 1 if res else 0
-        if res and res["result"] == "closed":
-            report["closed"].append({"job_id": jid, "reason": res.get("reason")})
-            continue
-        if res:
-            report["described" if res["result"] == "described" else "unreadable"] += 1
-        batch.append(jid)
-    if not (report["described"] or report["closed"] or report["unreadable"]):
-        return batch, used, None
-    parts = []
-    if report["described"]:
-        parts.append("%d stored job%s got a description over HTTP (qualified without a browser)" % (report["described"], "" if report["described"] == 1 else "s"))
-    if report["closed"]:
-        parts.append("%d closed vacanc%s removed from the backlog" % (len(report["closed"]), "y" if len(report["closed"]) == 1 else "ies"))
-    if report["unreadable"]:
-        parts.append("%d could not be read over HTTP (the agent opens %s)" % (report["unreadable"], "it" if report["unreadable"] == 1 else "them"))
-    report["line"] = "; ".join(parts)
-    return batch, used, report
-
-
-DRY_BACKLOG_UNITS = 3  # backlog units in a row without an application or a parked job before a fresh source gets a turn
-_PRODUCTIVE = ("APPLIED", "UNCONFIRMED", "NEEDS_INPUT", "APPLYING", "BLOCKED_MANUAL_VERIFICATION")
-
-
-def _dry_backlog_units(conn, run_id):
-    """How many of this run's most recent units were backlog units in which no job reached an application (or was parked
-    for the user's answer). Counted from the database, not from what an agent reported."""
+def _backlog_units_since_source(conn, run_id):
+    """Jobs sent to the browser since this run last searched a source or country (triage units open no browser: not counted)."""
     n = 0
     for r in conn.execute("SELECT ref FROM dispatches WHERE run_id=? AND kind='unit' ORDER BY id DESC", (run_id,)).fetchall():
-        kind, _sep, rest = r["ref"].partition(":")
-        if kind != "job":
-            break
-        ids = [x for x in rest.split(",") if x]
-        hit = ids and conn.execute("SELECT 1 FROM opportunities WHERE job_id IN (%s) AND status IN (%s) LIMIT 1"
-                                   % (",".join("?" * len(ids)), ",".join("?" * len(_PRODUCTIVE))), ids + list(_PRODUCTIVE)).fetchone()
-        if hit:
+        kind = r["ref"].partition(":")[0]
+        if kind == "triage":
+            continue
+        if kind not in ("job", "read"):
             break
         n += 1
     return n
@@ -565,6 +720,7 @@ def next_unit(ctx, mode, run_id):
         extra["unconfirmed_stuck"] = done
         if failed:
             extra["unconfirmed_failed"] = failed
+    _drop_excluded_employers(conn, run_id)
     sel = _selection(ctx)
     triaged = _triage_backlog(ctx, run_id, sel)
     if triaged:
@@ -596,26 +752,59 @@ def next_unit(ctx, mode, run_id):
         return unit
 
     ids = _backlog(conn, run_id, sel)
-    dry = _dry_backlog_units(conn, run_id) if ids else 0
-    if dry >= DRY_BACKLOG_UNITS:
-        # the stored jobs keep failing: give a fresh source one turn, then come back to them (the source unit resets the count)
+    retired = screen.retire_hopeless(ctx, run_id, ids)
+    if retired:
+        extra["apply_manually"] = {"job_ids": retired, "line": "%d stored job%s moved to \"Apply manually\": the browser cannot finish %s"
+                                   % (len(retired), "" if len(retired) == 1 else "s", "it" if len(retired) == 1 else "them")}
+    try:
+        prof = _profile(ctx)
+    except (OSError, ValueError):
+        prof = None
+    read = screen.screen(ctx, run_id, [j for j in ids if j not in set(retired)], SCREEN_BUDGET_S, prof)
+    line = screen.screen_line(read)
+    if line:
+        extra["screened"] = {"described": read["described"], "closed": len(read["closed"]), "skipped": len(read["skipped"]), "parked": len(read["parked"]),
+                             "unreadable": read["unreadable"], "not_read_yet": read["remaining"], "line": line}
+    ids = _backlog(conn, run_id, sel)
+
+    def job_unit(jid):
+        _record(conn, run_id, "job", [jid])
+        _record(conn, run_id, "browser", [jid])
+        _record(conn, run_id, "unit", ["job:%s" % jid])
+        o = _opp_row(conn, jid)
+        out = {"action": "job", "job_ids": [jid], "name": watchmod._name(o["employer"], o["title"]), "status": o["status"], "backlog_remaining": len(ids) - 1}
+        out.update(extra)
+        out["unit_id"] = watchmod.start_unit(conn, run_id, "job-apply", "backlog", [jid])["unit_id"]
+        return out
+
+    if ids and _backlog_units_since_source(conn, run_id) >= BACKLOG_UNITS_PER_SOURCE:
         unit = source_unit()
         if unit is not None:
-            unit["interleaved"] = {"dry_backlog_units": dry, "backlog_remaining": len(ids),
-                                   "line": "the last %d backlog units produced no application: searching a fresh source (%s) before "
-                                           "returning to the %d stored jobs" % (dry, unit["source"]["id"], len(ids))}
+            unit["interleaved"] = {"backlog_remaining": len(ids), "line": "searching a fresh source (%s) before returning to the %d stored jobs"
+                                                                          % (unit["source"]["id"], len(ids))}
             return unit
-    if ids:
-        batch, used, filled = _fill_batch(ctx, run_id, ids)
-        if filled:
-            extra["backfilled"] = filled
-        if batch:
-            _record(conn, run_id, "job", batch)
-            _record(conn, run_id, "unit", ["job:%s" % ",".join(batch)])
-            out = {"action": "job", "job_ids": batch, "backlog_remaining": len(ids) - used}
-            out.update(extra)
-            out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "backlog", batch)["unit_id"]
-            return out
+    state = {r["job_id"]: r for r in conn.execute("SELECT job_id, status, COALESCE(description,'')<>'' AS has_text FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
+    ready = [j for j in ids if state[j]["status"] == "QUALIFIED"]
+    if ready:
+        return job_unit(ready[0])
+    judged = _dispatched(conn, run_id, "triage")
+    todo = [j for j in ids if state[j]["has_text"] and j not in judged][:triage.UNIT_JOBS]
+    if todo:
+        _record(conn, run_id, "triage", todo)
+        _record(conn, run_id, "unit", ["triage:%d" % len(todo)])
+        out = {"action": "triage", "job_ids": todo, "backlog_remaining": len(ids) - len(todo)}
+        out.update(extra)
+        out["unit_id"] = watchmod.start_unit(conn, run_id, "job-triage", "triage", todo)["unit_id"]
+        return out
+    opened = _dispatched(conn, run_id, "read")
+    textless = [j for j in ids if not state[j]["has_text"] and j not in opened][:triage.READ_JOBS]
+    if textless:  # pages only a browser can read: read and judged several at a time, applied to later one by one
+        _record(conn, run_id, "read", textless)
+        _record(conn, run_id, "unit", ["read:%d" % len(textless)])
+        out = {"action": "read", "job_ids": textless, "jobs": [triage.card(conn, j) for j in textless], "backlog_remaining": len(ids) - len(textless)}
+        out.update(extra)
+        out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "read", textless)["unit_id"]
+        return out
     unit = source_unit()
     if unit is not None:
         return unit

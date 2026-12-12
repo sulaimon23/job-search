@@ -99,7 +99,7 @@ class FormMappingTests(BaseCase):
         self.assertAnswer("How many years of experience do you have?", "select", ["0-2", "3-5", "5+"], "5+")
         self.assertUnknown("How many years of experience do you have?", "select", ["0-10", "5-15"])  # ambiguous overlap
         self.assertUnknown("Phone country code", "select", ["United Kingdom (+44)", "Ireland (+353)"])
-        self.assertUnknown("Location", "select", [])  # a choice field without options cannot be answered
+        self.assertUnknown("Favourite colour", "select", [])  # a choice field without options cannot be answered
         self.assertAnswer("Phone country code", "select", ["+353", "+44"], "+44")
         self.assertAnswer("Email", "select", ["JANE@example.com"], "JANE@example.com")  # the option's own text is returned
 
@@ -770,7 +770,7 @@ class OptionsUnverifiedTests(FactsFormTests):
     after the agent's bounded hydration retry (`options_unverified: true`) is a technical extraction
     failure, never a question the user can answer, and never a permanent rejection."""
 
-    def field_unverified(self, label="Country of legal residence", kind="select", required=True, options_unverified=True):
+    def field_unverified(self, label="Preferred office mascot", kind="select", required=True, options_unverified=True):
         f = {"label": label, "required": required, "kind": kind, "options": [], "options_unverified": options_unverified}
         return rules.check_form({"fields": [f]}, self.profile())
 
@@ -784,14 +784,14 @@ class OptionsUnverifiedTests(FactsFormTests):
 
     def test_unverified_options_next_to_answerable_unknowns_is_a_retry_not_a_rejection(self):
         # PayPay case: unread dropdowns plus a question the user could answer used to be a permanent skip
-        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+        fields = [{"label": "Preferred office mascot", "required": True, "kind": "select", "options": [], "options_unverified": True},
                   {"label": "Favourite colour", "required": True, "kind": "text"}]
         code, _, d = rules.check_form({"fields": fields}, self.profile())
         self.assertEqual(code, "SKIPPED_FORM_EXTRACTION_UNVERIFIED")
         self.assertFalse(d["all_resolvable"])  # a half-read form is never parked
 
     def test_unverified_options_next_to_a_truly_unanswerable_field_stays_a_permanent_skip(self):
-        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+        fields = [{"label": "Preferred office mascot", "required": True, "kind": "select", "options": [], "options_unverified": True},
                   {"label": "Emergency contact phone", "required": True, "kind": "text"}]
         code, _, d = rules.check_form({"fields": fields}, self.profile())
         self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")
@@ -813,7 +813,7 @@ class OptionsUnverifiedTests(FactsFormTests):
 
     def test_unverified_mixed_with_a_real_unknown_keeps_the_mandatory_field_code(self):
         # a genuinely resolvable unknown alongside a technical one must not be masked by the technical code
-        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+        fields = [{"label": "Preferred office mascot", "required": True, "kind": "select", "options": [], "options_unverified": True},
                   {"label": "Referrer's email", "required": True}]
         code, _, d = rules.check_form({"fields": fields}, self.profile())
         self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")

@@ -85,7 +85,7 @@ class QualifyTests(FlowBase):
         self.assertFalse(o["technical_fit"])
 
     def test_geo_restricted_is_no(self):
-        jid = self.job(4)
+        jid = self.job(4, description="Build UIs. Applicants must be located in this country.")
         r = self.qualify(jid, geo={"work_mode": "remote", "residence_requirement_quote": "Applicants must be located in this country", "requires_residence_in": ["US"]})
         self.assertEqual((r["code"], r["stored"]["home_eligibility"]), ("SKIPPED_GEO_RESTRICTED", "No"))
 
@@ -118,7 +118,7 @@ class StartApplyTests(FlowBase):
         self.qualify(jid)
         r = self.start(jid)
         self.assertEqual((r["proceed"], r["lock_key"]), (True, "job:" + jid))
-        self.assertEqual(r["job"]["opportunity"]["status"], "APPLYING")
+        self.assertEqual(r["job"]["status"], "APPLYING")
         self.assertTrue(self.lock_live("job:" + jid))
 
     def test_excluded_platform_skips(self):
@@ -300,14 +300,15 @@ class RunNextTests(NextBase):
         for k, jid in enumerate(q + n):  # created_at is second-resolution: make the order explicit
             self.env.sql("UPDATE opportunities SET created_at=? WHERE job_id=?", ("2026-03-10T10:00:%02dZ" % k, jid))
         self.job(7, status="QUALIFIED", application_status="FAILED")  # not backlog
-        r1 = self.next()
-        self.assertEqual((r1["action"], r1["job_ids"]), ("job", q[:3]))
-        r2 = self.next()
-        self.assertEqual(r2["job_ids"], [q[3]] + n[:2])
-        self.assertEqual(self.next("R2")["job_ids"], q[:3])  # a new run has its own dispatched set
-        self.assertEqual(self.env.sql("SELECT count(*) c FROM dispatches WHERE run_id='R1' AND kind='job'")[0]["c"], 6)
-        r3 = self.next()
-        self.assertEqual(r3["action"], "source")  # backlog exhausted for R1
+        self.env.sql("UPDATE sources SET status='skipped'")
+        for jid in q:
+            r = self.next()
+            self.assertEqual((r["action"], r["job_ids"]), ("job", [jid]))  # one job per browser agent
+        r = self.next()
+        self.assertEqual((r["action"], r["job_ids"]), ("triage", n))  # unjudged jobs go out together, without a browser
+        self.assertEqual(self.next("R2")["job_ids"], q[:1])  # a new run has its own dispatched set
+        self.assertEqual(self.env.sql("SELECT count(*) c FROM dispatches WHERE run_id='R1' AND kind='job'")[0]["c"], 4)
+        self.assertNotIn(self.next()["action"], ("job", "triage"))  # backlog exhausted for R1
 
     def test_sources_by_kind_order_and_resume(self):
         r = self.next()
@@ -676,7 +677,7 @@ class AdversarialRegressionTests(NextBase):
         self.job(11, origin="signal", status="NEW")
         board = self.job(12, status="NEW")
         u = self.next()
-        self.assertEqual((u["action"], u["job_ids"]), ("job", [board]))
+        self.assertEqual((u["action"], u["job_ids"]), ("triage", [board]))
         self.assertEqual(self.next()["action"], "source")
 
     # 7

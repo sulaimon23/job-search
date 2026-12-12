@@ -178,3 +178,13 @@ class ComposeNeedsEmployerTests(unittest.TestCase):
                     return R()
         with self.assertRaises(UsageError):
             h_out_compose(Ctx(), None, {"title": "Engineer"})
+
+
+class ConnectorWriteDeniedTests(unittest.TestCase):
+    """The Gmail connector rewrites links into google.com/url redirects, so it must never write mail."""
+    def test_connector_write_tools_denied(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude", "settings.json")
+        with open(path) as fh:
+            denied = json.load(fh)["permissions"]["deny"]
+        for tool in ("create_draft", "update_draft", "send_message", "reply", "forward"):
+            self.assertIn("mcp__claude_ai_Gmail__" + tool, denied)

@@ -9,20 +9,20 @@ database, so nothing depends on an agent noticing its own problem:
 - every dispatch has a unit token (``start_unit``; `run next` issues one, `run dispatch` for the other agents);
 - the agent's last command is `run handback --unit <token>`;
 - `run watch --unit <token>` blocks for a bounded time and returns one of: ``returned`` (handed back), ``progress`` (new
-  skips/applications/parks/emails to show the user), ``running`` (still alive, nothing new) or ``stalled`` (no CLI call
+  skips/applications/parks/emails; only with ``--progress``), ``running`` (still alive, nothing new) or ``stalled`` (no CLI call
   for ``stall_after`` seconds). ``jobs_settled`` says every job of a backlog unit already has its outcome; the agent is
   still watched until it hands back, so one that hangs while finishing is caught like any other.
 
-State is kept in the ``meta`` table (no schema change): ``last_activity``, ``unit:<id>``, ``stalls:<run_id>``."""
+State is kept in the ``meta`` table (no schema change): ``last_activity``, ``activity:<run_id>``, ``unit:<id>``, ``stalls:<run_id>``."""
 import time
 import uuid
 
 from . import db
 from .paths import UsageError
 
-STALL_AFTER = 600    # seconds without any CLI call. Measured on 3,900 real gaps between agent CLI calls: p99.5 = 342 s.
+STALL_AFTER = 360    # seconds without any CLI call. Measured on 3,900 real gaps between agent CLI calls: p99.5 = 342 s.
 WATCH_TIMEOUT = 100  # one `run watch` call; stays under the default 120 s Bash timeout
-WATCH_MAX = 300
+WATCH_MAX = 560      # a foreground Bash command may run for 600 s
 MIN_INTERVAL = 45    # new events are batched: `progress` is not returned earlier than this into a watch call
 POLL = 2.0
 MAX_STALLS = 2       # consecutive stalled units in a run: stop dispatching (browser, network or API is not responding)
@@ -40,11 +40,25 @@ def _set(conn, key, obj):
         conn.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, db.jdump(obj)))
 
 
-def touch(conn, group, action=None):
-    """Heartbeat: called by the CLI after every command except QUIET_COMMANDS."""
+def touch(conn, group, action=None, run_id=None):
+    """Heartbeat: called by the CLI after every command except QUIET_COMMANDS. It belongs to the run the command names, so that
+    another session's work never hides a stalled agent."""
     if (group, action) in QUIET_COMMANDS:
         return
-    _set(conn, "last_activity", {"at": db.now_iso(), "command": " ".join(x for x in (group, action) if x)})
+    beat = {"at": db.now_iso(), "command": " ".join(x for x in (group, action) if x)}
+    if run_id:
+        beat["run_id"] = run_id
+        _set(conn, "activity:" + run_id, beat)
+    _set(conn, "last_activity", beat)
+
+
+def _last_beat(conn, run_id):
+    """The latest command of this run, or the latest one that names no run (it may be this run's)."""
+    beats = [_get(conn, "activity:" + run_id, {}) or {}, _get(conn, "last_activity", {}) or {}]
+    if beats[1].get("run_id") not in (None, run_id):
+        beats.pop()
+    beats = sorted((b for b in beats if b.get("at")), key=lambda b: db.parse_dt(b["at"]))
+    return beats[-1] if beats else {}
 
 
 def _max_ids(conn):
@@ -73,15 +87,33 @@ def _unit(conn, unit_id):
     return unit
 
 
-def handback(conn, unit_id):
-    """The agent's last command: tells `run watch` the unit is finished (idempotent)."""
+def idle_seconds(conn, unit):
+    """Seconds since the unit started or the last CLI command, whichever is later."""
+    started = db.parse_dt(unit["started_at"])
+    act = _last_beat(conn, unit["run_id"])
+    last = max(started, db.parse_dt(act["at"])) if act.get("at") else started
+    return (db.utcnow() - last).total_seconds()
+
+
+def attach(conn, unit_id, **fields):
+    """Store extra facts with a unit (its dispatch payload, its verification)."""
     unit = _unit(conn, unit_id)
+    unit.update(fields)
+    _set(conn, "unit:" + unit["unit_id"], unit)
+
+
+def handback(conn, unit_id, summary=None):
+    """The agent's last command: tells `run watch` the unit is finished (idempotent) and stores its summary for `run step`."""
+    unit = _unit(conn, unit_id)
+    if summary is not None:
+        unit["summary"] = summary
+        _set(conn, "unit:" + unit["unit_id"], unit)
     if not unit.get("handback_at"):
         unit["handback_at"] = db.now_iso()
         _set(conn, "unit:" + unit["unit_id"], unit)
     _set(conn, "stalls:" + unit["run_id"], 0)
     return {"ok": True, "unit_id": unit["unit_id"], "handback_at": unit["handback_at"],
-            "next": "return your JSON summary now; run no further command"}
+            "next": "your result is saved: return one line, run no further command"}
 
 
 def _short(text, n=110):
@@ -177,8 +209,9 @@ def _jobs_settled(conn, job_ids):
     return True
 
 
-def watch(conn, unit_id, timeout=WATCH_TIMEOUT, stall_after=STALL_AFTER, min_interval=MIN_INTERVAL, sleep=time.sleep):
-    """Block until the unit hands back, makes reportable progress, stalls, or ``timeout`` seconds pass (0 = one look)."""
+def watch(conn, unit_id, timeout=WATCH_TIMEOUT, stall_after=STALL_AFTER, min_interval=MIN_INTERVAL, sleep=time.sleep, progress=False):
+    """Block until the unit hands back, stalls, or ``timeout`` seconds pass (0 = one look). With ``progress`` it also returns
+    on every batch of new outcomes; without it those are only in the run log, so that one unit costs one call, not five."""
     timeout = max(0, min(int(timeout), WATCH_MAX))
     stall_after = max(60, int(stall_after))
     unit = _unit(conn, unit_id)
@@ -188,7 +221,7 @@ def watch(conn, unit_id, timeout=WATCH_TIMEOUT, stall_after=STALL_AFTER, min_int
         unit = _unit(conn, unit_id)
         now = db.utcnow()
         started = db.parse_dt(unit["started_at"])
-        act = _get(conn, "last_activity", {}) or {}
+        act = _last_beat(conn, run_id)
         last = max(started, db.parse_dt(act["at"])) if act.get("at") else started
         idle = (now - last).total_seconds()
         events, top = _events_since(conn, run_id, unit["cursor"])
@@ -197,7 +230,7 @@ def watch(conn, unit_id, timeout=WATCH_TIMEOUT, stall_after=STALL_AFTER, min_int
             state = "returned"
         elif idle >= stall_after:
             state = "stalled"
-        elif events and waited >= min(min_interval, timeout):
+        elif progress and events and waited >= min(min_interval, timeout):
             state = "progress"
         elif waited >= timeout:
             state = "running"
@@ -227,14 +260,18 @@ def watch(conn, unit_id, timeout=WATCH_TIMEOUT, stall_after=STALL_AFTER, min_int
         out["consecutive_stalls"] = stalls
         out["abort_phase"] = stalls >= MAX_STALLS
         out["action"] = ("The agent has run no CLI command for %s: it is stalled, not slow. Stop it (TaskStop with the task id of that "
-                         "dispatch), then handle the unit as a failed agent call (`run verify` with summary {})." % _dur(idle))
+                         "dispatch), then run `run step` with this unit as usual." % _dur(idle))
         if out["abort_phase"]:
             out["action"] += (" This is stalled unit number %d in a row: the browser extension, the network or the model API is not "
                               "responding. Dispatch nothing else; go to End of run and finish `partial`." % stalls)
     elif state == "returned":
-        out["action"] = "The agent has handed back: its report is the next message. Do not stop it; continue when the report arrives."
+        if unit.get("payload"):
+            out["action"] = "The agent has handed back and its result is saved. Do not stop it. Run `run step` with this unit now."
+        else:  # an agent `run next` does not serve (outreach, signals, audit): its result is read here
+            out["summary"] = unit.get("summary")
+            out["action"] = "The agent has handed back. Do not stop it. Its result is in `summary`: verify it against the database and continue."
     else:
-        out["action"] = "The agent is working. Print `line` (and `events`) to the user, then run `run watch` again. Never stop an agent in this state."
+        out["action"] = "The agent is working. Run `run watch` again. Never stop an agent in this state."
     return out
 
 
@@ -247,5 +284,5 @@ def close_run(conn, run_id):
             if isinstance(u, dict) and u.get("run_id") == run_id:
                 conn.execute("DELETE FROM meta WHERE key=?", (r["key"],))
                 n += 1
-        conn.execute("DELETE FROM meta WHERE key=?", ("stalls:" + run_id,))
+        conn.execute("DELETE FROM meta WHERE key IN (?,?)", ("stalls:" + run_id, "activity:" + run_id))
     return n

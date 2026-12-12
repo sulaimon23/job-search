@@ -54,46 +54,46 @@ class BackfillTests(BacklogBase):
     def test_a_stored_job_gets_its_description_before_it_is_dispatched(self):
         jid = self.stored(1)
         u = self.nxt(offline=False)
-        self.assertEqual((u["action"], u["job_ids"]), ("job", [jid]))
-        self.assertEqual(u["backfilled"]["described"], 1)
-        self.assertIn("without a browser", u["backfilled"]["line"])
+        self.assertEqual((u["action"], u["job_ids"]), ("triage", [jid]))  # it has a text now: judged without a browser
+        self.assertEqual(u["screened"]["described"], 1)
         o = self.opp(jid)["opportunity"]
         self.assertEqual(o["status"], "NEW")
         self.assertIn("Build Angular UIs & APIs.", o["description"])
         self.assertNotIn("<", o["description"])
         self.assertEqual(len(self.calls), 1)
 
-    def test_a_vacancy_the_board_no_longer_serves_is_closed_and_replaced(self):
+    def test_a_vacancy_the_board_no_longer_serves_is_closed(self):
         gone = self.stored(1, page=None)
         expired = self.stored(2, page=detail(employer="Emp2", title="Frontend Engineer 2", validThrough="2020-01-01", description="<p>x</p>"))
         live = [self.stored(3), self.stored(4)]
         u = self.nxt(offline=False)
-        self.assertEqual(sorted(u["job_ids"]), sorted(live))  # the two dead ones never reach an agent; the live ones fill the unit
-        self.assertEqual({c["job_id"] for c in u["backfilled"]["closed"]}, {gone, expired})
-        self.assertEqual(u["backlog_remaining"], 0)
+        self.assertEqual(sorted(u["job_ids"]), sorted(live))  # the two dead ones never reach an agent
+        self.assertEqual(u["screened"]["closed"], 2)
         for jid in (gone, expired):
             self.assertEqual(self.status(jid), "SKIPPED")
         rows = self.env.sql("SELECT code, phase, transient FROM skipped_items ORDER BY id")
         self.assertEqual([(r["code"], r["phase"], r["transient"]) for r in rows], [("SKIPPED_VACANCY_CLOSED", "qualification", 0)] * 2)
 
-    def test_an_unreadable_page_leaves_the_job_for_the_agent(self):
+    def test_an_unreadable_page_leaves_the_job_for_the_browser(self):
         a = self.stored(1, page=fetch.FetchError("HTTP 503", 503))
         b = self.stored(2, page="<html>no structured data</html>")
         c = self.stored(3, page=RuntimeError("boom"))
         u = self.nxt(offline=False)
-        self.assertEqual(u["job_ids"], [a, b, c])
-        self.assertEqual((u["backfilled"]["described"], u["backfilled"]["unreadable"], u["backfilled"]["closed"]), (0, 3, []))
+        self.assertEqual((u["action"], u["job_ids"][0], len(u["job_ids"])), ("read", a, 3))  # read in the browser, several pages per agent
+        self.assertEqual((u["screened"]["described"], u["screened"]["unreadable"], u["screened"]["closed"]), (0, 3, 0))
         for jid in (a, b, c):
             o = self.opp(jid)["opportunity"]
             self.assertEqual((o["status"], o["description"] or ""), ("NEW", ""))
+        n = len(self.calls)
+        self.nxt(offline=False)
+        self.assertEqual(len(self.calls), n)  # tried once per run
 
     def test_a_page_about_another_vacancy_neither_describes_nor_closes_the_job(self):
         # review regression: a redirect or "similar jobs" page serves some other JobPosting
         a = self.stored(1, page=detail(employer="TotallyDifferentCo", title="Senior Backend Java Engineer", description="<p>OTHER JOB</p>"))
         b = self.stored(2, page=detail(employer="Emp2", title="Senior Backend Java Engineer", validThrough="2020-01-01", description="<p>OTHER</p>"))
         u = self.nxt(offline=False)
-        self.assertEqual(sorted(u["job_ids"]), sorted([a, b]))
-        self.assertEqual((u["backfilled"]["described"], u["backfilled"]["closed"], u["backfilled"]["unreadable"]), (0, [], 2))
+        self.assertEqual((u["screened"]["described"], u["screened"]["closed"], u["screened"]["unreadable"]), (0, 0, 2))
         for jid in (a, b):
             o = self.opp(jid)["opportunity"]
             self.assertEqual((o["status"], o["description"] or ""), ("NEW", ""))
@@ -118,13 +118,13 @@ class BackfillTests(BacklogBase):
         self.assertIn("description fetched over HTTP", self.opp(crawl)["opportunity"]["notes"])
 
     def test_nothing_is_fetched_when_it_is_not_needed(self):
-        described = self.job(1)                                       # already has a description
-        other_board = self.stored(2, source_id="workafro")            # not an HTTP board: its pages need the browser
+        self.job(1)                                       # already has a description
+        self.stored(2, source_id="workafro")              # not an HTTP board: its pages need the browser
         qualified = self.stored(3)
         self.env.sql("UPDATE opportunities SET status='QUALIFIED' WHERE job_id=?", (qualified,))
         u = self.nxt(offline=False)
-        self.assertEqual(sorted(u["job_ids"]), sorted([described, other_board, qualified]))
-        self.assertNotIn("backfilled", u)
+        self.assertEqual((u["action"], u["job_ids"]), ("job", [qualified]))
+        self.assertNotIn("screened", u)
         self.assertEqual(self.calls, [])
 
     def test_offline_never_touches_the_network(self):
@@ -133,65 +133,43 @@ class BackfillTests(BacklogBase):
         self.assertEqual(u["job_ids"], [jid])
         self.assertEqual(self.calls, [])
 
-    def test_one_call_spends_a_bounded_number_of_requests(self):
-        ids = [self.stored(n, page=None) for n in range(1, 10)]  # nine dead vacancies
-        u = self.nxt(offline=False)
-        self.assertEqual(len(self.calls), jobflow.BACKFILL_MAX_FETCHES)
-        self.assertEqual(len(u["backfilled"]["closed"]), jobflow.BACKFILL_MAX_FETCHES)
-        closed = {c["job_id"] for c in u["backfilled"]["closed"]}
-        self.assertEqual(set(u["job_ids"]), set(ids) - closed)  # the rest go out unchecked, as before
+    def test_reading_stops_when_the_time_budget_is_used(self):
+        for n in range(1, 6):
+            self.stored(n)
+        with mock.patch.object(jobflow, "SCREEN_BUDGET_S", 0):
+            u = self.nxt(offline=False)
+        self.assertEqual(self.calls, [])
+        self.assertNotIn("screened", u)
 
 
 class FreshSourceTests(BacklogBase):
-    def dry_unit(self):
-        u = self.nxt()
-        self.assertEqual(u["action"], "job", u)
-        for jid in u["job_ids"]:
-            self.skip(jid)
-        return u
+    def ready(self, n):
+        jid = self.job(n)
+        self.env.sql("UPDATE opportunities SET status='QUALIFIED' WHERE job_id=?", (jid,))
+        return jid
 
-    def test_a_fresh_source_gets_a_turn_after_three_backlog_units_without_an_application(self):
-        for n in range(1, 16):
-            self.job(n)
-        for _ in range(jobflow.DRY_BACKLOG_UNITS):
-            self.assertNotIn("interleaved", self.dry_unit())
-        u = self.nxt()
-        self.assertEqual(u["action"], "source")
-        self.assertEqual((u["interleaved"]["dry_backlog_units"], u["interleaved"]["backlog_remaining"]), (3, 6))
-        self.assertIn("no application", u["interleaved"]["line"])
-        self.assertTrue(u["unit_id"].startswith("U-"))
-        self.assertEqual(self.dry_unit()["backlog_remaining"], 3)  # then back to the stored jobs
-
-    def test_an_application_or_a_parked_job_resets_the_count(self):
-        for n in range(1, 22):
-            self.job(n)
-        self.dry_unit()
-        self.dry_unit()
-        u = self.nxt()
-        for jid in u["job_ids"][1:]:
-            self.skip(jid)
-        self.env.sql("UPDATE opportunities SET status='APPLIED', application_status='SUBMITTED' WHERE job_id=?", (u["job_ids"][0],))
-        self.assertEqual(self.dry_unit()["action"], "job")  # 2 dry + 1 productive: the backlog keeps its turn
-        u = self.nxt()
-        self.env.sql("UPDATE opportunities SET status='NEEDS_INPUT' WHERE job_id=?", (u["job_ids"][0],))
-        self.assertEqual(self.nxt()["action"], "job")
+    def test_a_fresh_source_gets_a_turn_after_every_two_jobs(self):
+        for n in range(1, 8):
+            self.ready(n)
+        seen = [self.nxt() for _ in range(6)]
+        self.assertEqual([u["action"] for u in seen], ["job", "job", "source", "job", "job", "source"])
+        self.assertTrue(all(len(u["job_ids"]) == 1 for u in seen if u["action"] == "job"))  # one job per browser agent
+        self.assertIn("searching a fresh source", seen[2]["interleaved"]["line"])
 
     def test_the_backlog_keeps_going_when_no_source_is_available(self):
-        for n in range(1, 16):
-            self.job(n)
+        for n in range(1, 6):
+            self.ready(n)
         self.env.sql("UPDATE sources SET status='skipped'")
-        for _ in range(4):
-            u = self.dry_unit()
-            self.assertNotIn("interleaved", u)
+        self.assertEqual([self.nxt()["action"] for _ in range(5)], ["job"] * 5)
 
-    def test_a_transient_failure_counts_as_dry_and_other_runs_do_not_count(self):
-        for n in range(1, 13):
-            self.job(n)
-        for _ in range(3):
-            self.nxt()  # jobs left untouched (agent failed): nothing applied
-        self.assertEqual(self.nxt()["action"], "source")
+    def test_triage_units_do_not_use_up_the_turns_and_the_count_belongs_to_the_run(self):
+        self.ready(1)
+        self.job(2)
+        self.assertEqual([self.nxt()["action"] for _ in range(2)], ["job", "triage"])
+        self.ready(3)
+        self.assertEqual([self.nxt()["action"] for _ in range(2)], ["job", "source"])
         other = self.run_cli("run", "next", "--mode", "run", "--run-id", "R2")
-        self.assertEqual(other["action"], "job")  # the count belongs to the run
+        self.assertEqual(other["action"], "job")
 
 
 class RetryCapTests(BacklogBase):

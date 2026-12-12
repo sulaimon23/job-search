@@ -6,8 +6,8 @@ A = {
 PHASES = {
     "preflight": (None, "Run `preflight --mode M`: init DB, verify CVs and registry, open run, load resume checkpoint, email quota."),
     "chrome_check": (None, "Load Claude in Chrome tools and call tabs_context_mcp; failure means browser unavailable for the whole run."),
-    "gmail_check": (None, "Verify Gmail web UI in Chrome (or the connector fallback with verified account); failure means sends are skipped with SKIPPED_GMAIL_UNAVAILABLE."),
-    "job_pipeline": (A["pipeline"], "One job at a time, backlog first, then `source next`: find, qualify with `rules evaluate` and `cv select`, apply immediately if QUALIFIED (lock, dedupe, record with evidence), then the next."),
+    "gmail_check": (None, "Verify Gmail web UI in Chrome (the connector is read-only); failure means sends are skipped with SKIPPED_GMAIL_UNAVAILABLE."),
+    "job_pipeline": (A["pipeline"], "Loop `run step`: it hands out one unit at a time (apply to one qualified job, judge stored jobs from text, search one source) with its agent and prompt; applying is interleaved with searching."),
     "hiring_signal_discovery": (A["signals"], "Search LinkedIn posts/Google/people for hiring signals and verified contacts; upsert contacts and opportunities."),
     "outreach": (A["outreach"], "Send at most 10 emails/day: DB outreach candidates plus new signals; dedupe, quota, attach CV, record with Gmail evidence."),
     "followups": (A["outreach"], "Send the single +7 day follow-up for due outreach without replies; never for DNC."),

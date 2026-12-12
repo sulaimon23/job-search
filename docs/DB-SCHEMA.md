@@ -388,7 +388,7 @@ Indexes:
 
 ## `dispatches`
 
-Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check, `unit` ref=`job:<id>,<id>,..` \| `source:<id>` \| `country:<ISO2>` one row per unit in the order served, read by `run next` to count backlog units without an application), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
+Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `browser` ref=job id sent to `job-apply`, `triage` / `read` ref=job id judged from text / read in the browser, `screen` ref=job id tried over HTTP, `tab_lost` one row per tab recovery, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check, `unit` ref=`job:<id>,<id>,..` \| `source:<id>` \| `country:<ISO2>` one row per unit in the order served, read by `run next` to count backlog units without an application), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
 
 ## `run_source_stats`
 
