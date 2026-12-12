@@ -80,7 +80,7 @@ class RequalifyTests(BaseCase):
         # Before residence_requirement_quote existed, "Remote - US" labels and real "must reside in the US" sentences were
         # both stored as a bare requires_residence_in. Such a job must be re-read by job qualify, never applied to blind.
         quoted = {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": "Must live in the US"}
-        legacy, explicit = self.job(5), self.job(6)
+        legacy, explicit = (self.job(n, description="Build UIs. Must live in the US.") for n in (5, 6))
         self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True))
         for jid in (legacy, explicit):
             self.assertEqual(self.qualify(jid, geo=quoted)["code"], "SKIPPED_GEO_RESTRICTED")
@@ -103,11 +103,34 @@ class RequalifyTests(BaseCase):
         self.assertNotIn(jid, out["requeued"])
         self.assertEqual(self.status(jid)[0], "SKIPPED")
 
+    def test_a_job_its_own_form_ruled_out_is_never_requeued(self):
+        # the loop behind Dec 11's 428 requeued jobs: geo facts pass, the form asks for a US visa, and every sweep sent it out again
+        jid = self.job(9)
+        self.qualify(jid)
+        reason = "the application asks about work authorization/visa status outside NG: 'Are you authorized to work in the US?'"
+        self.env.sql("INSERT INTO skipped_items(skip_key,url,code,reason,job_id,phase,run_id,created_at) VALUES('k','u','SKIPPED_WORK_AUTH_REQUIRED',?,?,'application','R1','2026-01-01T00:00:00Z')", (reason, jid))
+        self.env.sql("UPDATE opportunities SET status='SKIPPED', application_status='SKIPPED' WHERE job_id=?", (jid,))
+        out = self.sweep()
+        self.assertEqual((out["requeued"], len(out["unchanged"])), ([], 1))
+
+    def test_an_invented_quote_and_a_lower_cutoff_are_reconsidered(self):
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True))
+        a, b = self.job(10), self.job(11)
+        self.assertEqual(self.qualify(b, technical_fit={"score": 0.45})["code"], "SKIPPED_TECHNICAL_MISMATCH")
+        self.qualify(a, geo={"work_mode": "remote"})
+        self.env.sql("UPDATE opportunities SET status='SKIPPED', application_status='SKIPPED', geo_facts=? WHERE job_id=?", (json.dumps(
+            {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": "stored facts indicate US residence is required"}), a))
+        self.env.sql("INSERT INTO skipped_items(skip_key,url,code,reason,job_id,phase,run_id,created_at) VALUES('k','u','SKIPPED_GEO_RESTRICTED','x',?,'qualification','R1','2026-01-01T00:00:00Z')", (a,))
+        self.assertEqual(self.sweep()["requeued"], [a])
+        self.assertEqual(self.status(a), ("NEW", ""))  # judged again from its text
+        self.edit_profile(lambda p: p["work_preferences"].update(min_technical_fit=0.4))
+        self.assertEqual(self.sweep()["requeued"], [b])
+
     def test_application_time_location_skip_is_reconsidered(self):
-        jid = self.job(8)
+        jid = self.job(8, description="Build UIs. Hybrid, two days a week in the office.")
         self.assertEqual(self.qualify(jid)["decision"], "proceed")
         self.run_cli("skip", "record", json={"job_id": jid, "url": "https://emp8.example/jobs/1008", "code": "SKIPPED_GEO_RESTRICTED",
-                                             "reason": "form asked about hybrid", "phase": "application", "run_id": "R1"})
+                                             "reason": "form asked about hybrid", "quote": "two days a week in the office", "phase": "application", "run_id": "R1"})
         out = self.sweep()
         self.assertIn(jid, out["requeued"])
         self.assertEqual(self.status(jid), ("QUALIFIED", ""))
@@ -132,7 +155,7 @@ class RequalifyTests(BaseCase):
         self.assertNotIn(qualified, [u["job_id"] for u in out["unchanged"]])
 
     def test_job_with_no_stored_facts_is_reported_but_not_touched(self):
-        jid = self.job(6)
+        jid = self.job(6, description="")
         self.run_cli("opp", "set", "--job-id", jid, "--status", "SKIPPED", "--application-status", "SKIPPED", "--run-id", "R1")
         self.run_cli("skip", "record", json={"code": "SKIPPED_GEO_RESTRICTED", "phase": "qualification", "url": "https://emp6.example/jobs/1006",
                                               "employer": "Emp6", "title": "Frontend Engineer 6", "source_id": "globalboard", "country": "NG",

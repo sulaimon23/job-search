@@ -1129,6 +1129,51 @@ def dnc_check(conn, p):
     return {"dnc": bool(hits), "code": "SKIPPED_DO_NOT_CONTACT" if hits else None, "matches": hits}
 
 
+def excluded_employer(conn, employer, *urls):
+    """The user put this employer on the do-not-contact list: no application and no email, ever. Returns the reason or None.
+    A card may lack the employer or spell it differently, so the links count too: the site itself, or the employer's name in an
+    applicant-tracking address (jobs.ashbyhq.com/<employer>/..)."""
+    from . import ats
+    squash = lambda x: re.sub(r"[^a-z0-9]", "", str(x or "").lower())  # noqa: E731
+    names, hosts = {squash(norm_employer(employer))}, []
+    for u in urls:
+        h, loc = _host(u), ats.locate(u)
+        if loc:
+            names.add(squash(loc[1]))
+        elif h:
+            hosts.append(h)
+            labels = h.split(".")
+            names.add(squash(labels[-2] if len(labels) > 1 else h))
+    names.discard("")
+    for r in conn.execute("SELECT value FROM dnc WHERE kind='employer'"):
+        if squash(r["value"]) in names:
+            return "%s is on your do-not-contact list" % r["value"]
+    for h in hosts:
+        if _dnc_hits(conn, domain=h):
+            return "%s is on your do-not-contact list" % h
+    return None
+
+
+def excluded_opp(conn, opp, *urls):
+    return excluded_employer(conn, opp["employer"], opp["job_url"], opp["application_url"], opp["original_employer_url"], *urls)
+
+
+def applying_elsewhere(conn, jid, opp, urls=()):
+    """Another job record of the same vacancy whose application is open right now (its id), else None."""
+    for u in list(urls) + [opp["application_url"]]:
+        probe = {"job_url": opp["job_url"], "application_url": u, "original_employer_url": opp["original_employer_url"], "employer": opp["employer"],
+                 "title": opp["title"], "ats_req_id": opp["ats_req_id"], "country": opp["country"], "location": opp["location"]}
+        for other, _keys in _match_opp(conn, probe, _opp_keys(probe), merge=False):
+            if other != jid and conn.execute("SELECT 1 FROM opportunities WHERE job_id=? AND status='APPLYING'", (other,)).fetchone():
+                return other
+        # two records may share an application address that is the key of only one of them
+        canon = canonical_url(u) if u else ""
+        for r in conn.execute("SELECT job_id, application_url FROM opportunities WHERE status='APPLYING' AND job_id<>?", (jid,)).fetchall() if canon else ():
+            if canonical_url(r["application_url"]) == canon:
+                return r["job_id"]
+    return None
+
+
 # ------------------------------------------------------------------ dedupe
 KEY_REASON = {"url": "same_url", "apply": "same_application_url", "ats": "same_ats_identity", "req": "same_ats_req", "et": "same_employer_title"}
 
@@ -2054,29 +2099,57 @@ RECONSIDERABLE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_GEO_UNVERIFIED", "SKI
                         "SKIPPED_LOCALITY_OUT_OF_SCOPE", "SKIPPED_BELOW_MIN_COMPENSATION", "SKIPPED_COMPENSATION_UNVERIFIED")
 
 
-def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregions=None, dry_run=False):
+# what the program or an agent wrote when the live form itself asked for a visa, work authorization or a move
+_FORM_SAID_RX = re.compile(r"the application asks about|^\W*(the )?(application|form)\b.{0,60}\b(asks?|requires?)\b.*(authori[sz]|visa|sponsor|relocat|legally)", re.I | re.S)
+
+
+def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregions=None, dry_run=False, evidence=None, form_block=None):
     """Re-run the geography/compensation (and, when a score is stored, technical-fit) checks of every SKIPPED job whose last qualification skip was one of
     RECONSIDERABLE_CODES against the CURRENT profile, using the geo/compensation facts recorded at qualify time
     (opportunities.geo_facts/comp_facts). A job that now passes both checks is requeued to QUALIFIED (application
     status cleared) for the next run to pick up; nothing else (CV selection, technical fit, form answers) is
-    re-derived here, since job qualify/start-apply redoes that fresh anyway."""
+    re-derived here, since job qualify/start-apply redoes that fresh anyway.
+
+    ``evidence(row)`` is the stored post and form text a residence quote must appear in (an invented quote no longer counts).
+    ``form_block(row)`` is the reason the job's own application form rules it out, if it does: such a job is never requeued, or
+    every sweep would send the same jobs to the browser again. A technical mismatch is reconsidered only when its stored score
+    reaches the profile's current cutoff."""
     now = db.now_iso()
     requeued, unchanged, blocked, no_facts, recheck_geo = [], [], [], [], []
+    cutoff = rules.min_technical_fit(profile)
+
+    def fits_now(r):
+        try:
+            return r["latest_code"] == "SKIPPED_TECHNICAL_MISMATCH" and float(r["technical_fit"]) >= cutoff
+        except (TypeError, ValueError):
+            return False
     with db.tx(conn):
         rows = conn.execute(
             "SELECT o.*, "
             "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id AND si.phase='qualification' "
             " ORDER BY si.id DESC LIMIT 1) AS last_code, "
             # a later skip of any phase (vacancy closed, login wall, unanswerable form) is the job's real state: never undo it
-            "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_code "
+            "(SELECT code FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_code, "
+            "(SELECT reason FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_reason "
             "FROM opportunities o WHERE o.status='SKIPPED' ORDER BY o.job_id").fetchall()
         for r in rows:
             jid, code = r["job_id"], r["last_code"]
             if code not in RECONSIDERABLE_CODES:
                 code = r["latest_code"]  # an application-time location skip (the form tied the job to a place) is reconsiderable too
-            if code not in RECONSIDERABLE_CODES or r["latest_code"] not in RECONSIDERABLE_CODES:
+            if fits_now(r):
+                code = r["latest_code"]
+            elif code not in RECONSIDERABLE_CODES or r["latest_code"] not in RECONSIDERABLE_CODES:
                 continue
             geo, comp = db.jload(r["geo_facts"]), db.jload(r["comp_facts"])
+            barred = excluded_opp(conn, r)
+            if barred:
+                unchanged.append({"job_id": jid, "code": code, "still_failing": barred})
+                continue
+            if _FORM_SAID_RX.search(r["latest_reason"] or "") or (form_block and form_block(r)):
+                unchanged.append({"job_id": jid, "code": code, "still_failing": "the application form ties the job to a place"})
+                continue
+            if evidence is not None:
+                geo = rules.verify_geo_evidence(geo, evidence(r))[0]
             if geo is None and comp is None:
                 no_facts.append(jid)
                 continue
@@ -2100,6 +2173,7 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
                 recheck = isinstance(geo, dict) and bool(rules.as_list(geo.get("requires_residence_in"))) and not rules.residence_quote(geo)
                 if recheck:
                     recheck_geo.append(jid)
+                recheck = recheck or not _s(r["technical_fit"])  # never judged for fit: that comes first
                 if not dry_run:
                     conn.execute("UPDATE opportunities SET status=?, application_status='', updated_at=? WHERE job_id=?",
                                  ("NEW" if recheck else "QUALIFIED", now, jid))

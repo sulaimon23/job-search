@@ -29,7 +29,8 @@ class WatchBase(FlowBase):
         u = self.meta("unit:" + unit)
         u["started_at"] = seconds_ago
         self.set_meta("unit:" + unit, u)
-        self.set_meta("last_activity", {"at": seconds_ago, "command": "job qualify"})
+        for key in ("last_activity", "activity:" + RUN):
+            self.set_meta(key, {"at": seconds_ago, "command": "job qualify"})
 
 
 class HeartbeatTests(WatchBase):
@@ -49,6 +50,12 @@ class HeartbeatTests(WatchBase):
 
 
 class WatchTests(WatchBase):
+    def test_another_sessions_work_does_not_hide_a_stalled_agent(self):
+        unit = self.dispatch()
+        self.age(unit)
+        self.run_cli("run", "dispatch", "--run-id", "OTHER", "--agent", "outreach")
+        self.assertEqual(self.watch(unit)["state"], "stalled")
+
     def test_unknown_unit_is_a_usage_error(self):
         r = self.run_cli("run", "watch", "--unit", "U-nope", "--timeout", "0", expect=2)
         self.assertIn("unknown unit", r["error"])
@@ -115,14 +122,15 @@ class WatchTests(WatchBase):
 
     def test_progress_reports_each_event_once_with_reasons(self):
         unit = self.dispatch("job-pipeline")
-        jid = self.job(1)
+        jid = self.job(1, description="US residents only.")
         self.run_cli("skip", "record", json={"job_id": jid, "run_id": RUN, "code": "SKIPPED_GEO_RESTRICTED", "phase": "qualification",
-                                             "reason": "residence in US required"})
+                                             "reason": "residence in US required", "quote": "US residents only"})
         ok = self.job(2)
         self.qualify(ok)
         self.start(ok)
         self.fin(ok, "app", app=self.submitted(ok))
-        r = self.watch(unit)
+        self.assertEqual(self.run_cli("run", "watch", "--unit", self.dispatch(), "--timeout", "0")["state"], "running")  # quiet by default
+        r = self.watch(unit, "--progress")
         self.assertEqual(r["state"], "progress")
         self.assertEqual(len(r["events"]), 2)
         self.assertIn("geo restricted (residence in US required)", r["events"][0])
@@ -185,7 +193,7 @@ class RunNextUnitTests(WatchBase):
     def test_run_next_issues_a_unit_and_settled_jobs_are_reported_but_still_watched(self):
         a, b = self.job(1), self.job(2)
         u = self.nxt()
-        self.assertEqual(u["action"], "job")
+        self.assertEqual(u["action"], "triage")
         self.assertTrue(u["unit_id"].startswith("U-"))
         r = self.watch(u["unit_id"])
         self.assertEqual((r["state"], r["jobs_settled"]), ("running", False))
@@ -193,7 +201,7 @@ class RunNextUnitTests(WatchBase):
             self.run_cli("skip", "record", json={"job_id": jid, "run_id": RUN, "code": "SKIPPED_VACANCY_CLOSED", "phase": "qualification"})
         r = self.watch(u["unit_id"])
         # every job has its outcome, but the agent has not handed back: it is still watched, so a hang while it finishes is caught
-        self.assertEqual((r["state"], r["jobs_settled"]), ("progress", True))
+        self.assertEqual((r["state"], r["jobs_settled"]), ("running", True))
         self.assertIn("agent finishing", r["line"])
         self.assertIn("Never stop an agent in this state", r["action"])
         self.run_cli("run", "handback", "--unit", u["unit_id"])
@@ -247,13 +255,13 @@ class RunNextUnitTests(WatchBase):
         best = self.job(3, title="Senior Frontend Engineer (React)")
         q = self.job(4, title="Engineer II")
         self.qualify(q)
+        self.assertEqual(self.nxt()["job_ids"], [q])  # QUALIFIED and unapplied always first
         ids = self.nxt()["job_ids"]
-        self.assertEqual(ids[0], q)  # QUALIFIED and unapplied always first
         sel = cvmod.load_selection(self.env.ws)
         score = lambda t: max(cvmod.score_cvs(t, "", None, selection=sel)[0].values())  # noqa: E731
         self.assertGreater(score("Senior Frontend Engineer (React)"), score("Engineer"))
         self.assertLess(ids.index(best), ids.index(vague) if vague in ids else 99)
-        self.assertEqual(ids[1], best)
+        self.assertEqual(ids[0], best)
 
 
 class VerifyOutcomeTests(WatchBase):
@@ -262,7 +270,7 @@ class VerifyOutcomeTests(WatchBase):
         self.qualify(ok)
         self.start(ok)
         self.fin(ok, "app", app=self.submitted(ok))
-        geo = self.job(2)
+        geo = self.job(2, description="Applicants must be located in the United States.")
         self.qualify(geo, geo={"work_mode": "remote", "requires_residence_in": ["US"],
                                "residence_requirement_quote": "Applicants must be located in the United States"})
         retry = self.job(3)

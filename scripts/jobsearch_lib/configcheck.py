@@ -341,7 +341,10 @@ def _check_profile(workspace, prof, errors, warnings):
         for k in ("address", "postal_code", "state"):
             if k in prof["location"] and prof["location"][k] is not None and not isinstance(prof["location"][k], str):
                 errors.append("location.%s: expected a string, got %s" % (k, _kind(prof["location"][k])))
-    _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"], optional=("apply_if_geo_unverified",))
+    _check_shape(errors, "work_preferences", prof.get("work_preferences"), ex["work_preferences"], optional=("apply_if_geo_unverified", "min_technical_fit"))
+    mtf = (prof.get("work_preferences") or {}).get("min_technical_fit") if isinstance(prof.get("work_preferences"), dict) else None
+    if mtf is not None and (isinstance(mtf, bool) or not isinstance(mtf, (int, float)) or not 0 <= mtf <= 1):
+        errors.append("work_preferences.min_technical_fit: expected a number from 0 to 1, got %r" % (mtf,))
     if "outreach" not in prof or isinstance(prof.get("outreach"), dict):
         _check_outreach(errors, warnings, prof.get("outreach"))
     _check_shape(errors, "minimum_compensation", prof.get("minimum_compensation"), ex["minimum_compensation"], optional=("basis", "apply_if_unstated"))

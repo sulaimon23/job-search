@@ -5,7 +5,6 @@ Policy is never re-implemented here: the structured facts are mapped onto the in
 compensation) and ``jobflow.qualify``. A card is rejected only on a clear verdict (see REJECT_CODES); anything unverified,
 ambiguous or unreadable stays a candidate."""
 import datetime
-import html as htmllib
 import json
 import re
 import time
@@ -37,17 +36,7 @@ def _s(v):
     return "" if v is None else str(v).strip()
 
 
-DESCRIPTION_MAX = 6000
-
-
-def plain_text(html, limit=DESCRIPTION_MAX):
-    """A JobPosting description (HTML) as plain text: block tags become line breaks, entities are decoded, trimmed to ``limit``."""
-    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", _s(html))
-    text = re.sub(r"(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>", "\n", text)
-    text = htmllib.unescape(re.sub(r"<[^>]+>", " ", text))
-    text = re.sub(r"[ \t\r\f\v\u00a0]+", " ", text)
-    text = re.sub(r" ?\n[ \n]*", "\n", text).strip()
-    return text[:limit]
+DESCRIPTION_MAX, plain_text = fetch.DESCRIPTION_MAX, fetch.plain_text
 
 
 # ------------------------------------------------------------------ JSON-LD -> rule inputs

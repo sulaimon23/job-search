@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # job-search-emails
 
-Read `references/orchestrator.md` once now and follow it for everything shared (CLI rules, preflight, Chrome and Gmail checks, tab recovery, dispatching, budget, end of run, evidence rules). `JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full.
+Read `references/orchestrator.md` (in the repo root, not in this skill's folder) once now and follow it for everything shared (CLI rules, preflight, Chrome and Gmail checks, tab recovery, dispatching, budget, end of run, evidence rules). `JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full.
 
 Mode: `emails`. Route: preflight, chrome_check, gmail_check, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: `formal_application`. Do NOT dispatch `job-pipeline` and never submit an ATS form; you may read existing opportunities (`opp list`, `opp outreach-candidates`). Preflight: `JS preflight --mode emails`.
 

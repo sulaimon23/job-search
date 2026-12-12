@@ -26,7 +26,7 @@ def _count(conn, table, run_col, ts_col, run_id, win, extra="", params=None, sel
     return conn.execute(sql, ps + list(params or [])).fetchone()[0]
 
 
-HANDOFF_CODES = ("SKIPPED_CAPTCHA_OR_VERIFICATION", "SKIPPED_ACCOUNT_CREATION_REQUIRED", "SKIPPED_LOGIN_REQUIRED")
+HANDOFF_CODES = ("SKIPPED_RETRY_LIMIT", "SKIPPED_CAPTCHA_OR_VERIFICATION", "SKIPPED_ACCOUNT_CREATION_REQUIRED", "SKIPPED_LOGIN_REQUIRED")
 
 
 def _input_sections(conn, run_id):

@@ -12,6 +12,13 @@
       "mcp__claude-in-chrome__computer",
       "mcp__claude-in-chrome__form_input",
       "mcp__claude-in-chrome__file_upload"
+    ],
+    "deny": [
+      "mcp__claude_ai_Gmail__create_draft",
+      "mcp__claude_ai_Gmail__update_draft",
+      "mcp__claude_ai_Gmail__send_message",
+      "mcp__claude_ai_Gmail__reply",
+      "mcp__claude_ai_Gmail__forward"
     ]
   }
 }

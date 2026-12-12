@@ -12,6 +12,8 @@ from . import cv as cvmod
 from . import maintenance
 from . import outreach as outreachmod
 from . import prefetch
+from . import screen, triage
+from . import step as stepmod
 from . import watch as watchmod
 from . import db, fx as fxmod, jobflow, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
@@ -181,11 +183,15 @@ def h_run_dispatch(ctx, a, j):
 
 
 def h_run_handback(ctx, a, j):
-    return watchmod.handback(ctx.conn, a.unit), 0
+    return watchmod.handback(ctx.conn, a.unit, _read_json(a, sys.stdin) if a.json is not None or a.json_file else None), 0
+
+
+def h_run_step(ctx, a, j):
+    return stepmod.step(ctx, a.mode, a.run_id, a.unit, a.tab_id, a.agent_ended), 0
 
 
 def h_run_watch(ctx, a, j):
-    return watchmod.watch(ctx.conn, a.unit, a.timeout, a.stall_after), 0
+    return watchmod.watch(ctx.conn, a.unit, a.timeout, a.stall_after, progress=a.progress), 0
 
 
 def h_run_verify(ctx, a, j):
@@ -210,6 +216,34 @@ def h_job_prefetch(ctx, a, j):
 
 def h_job_start_apply(ctx, a, j):
     return jobflow.start_apply(ctx, _mode(a, j), j), 0
+
+
+def h_job_form(ctx, a, j):
+    return jobflow.live_form(ctx, _mode(a, j), j), 0
+
+
+def h_job_triage_batch(ctx, a, j):
+    return triage.triage_batch(ctx, a.unit), 0
+
+
+def h_job_qualify_batch(ctx, a, j):
+    return triage.qualify_batch(ctx, _mode(a, j), j), 0
+
+
+def h_job_add_batch(ctx, a, j):
+    return triage.add_batch(ctx, j), 0
+
+
+def h_job_screen(ctx, a, j):
+    ids = j.get("job_ids")
+    if not str(j.get("run_id") or "").strip() or not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise UsageError("run_id and job_ids (a list of job ids) are required")
+    out = screen.screen(ctx, j["run_id"], ids, min(300, max(1, int(j.get("budget_s") or screen.DEFAULT_BUDGET_S))), cvmod.load_profile(ctx.workspace))
+    return dict(out, line=screen.screen_line(out)), 0
+
+
+def h_profile_brief(ctx, a, j):
+    return triage.profile_brief(ctx.workspace, ctx.registry_dir), 0
 
 
 def h_job_finish(ctx, a, j):
@@ -267,7 +301,7 @@ def h_opp_upsert(ctx, a, j):
 
 
 def h_opp_get(ctx, a, j):
-    return ops.opp_get(ctx.conn, a.job_id), 0
+    return (triage.job_brief(ctx.conn, a.job_id, 8000) if a.brief else ops.opp_get(ctx.conn, a.job_id)), 0
 
 
 def h_opp_list(ctx, a, j):
@@ -389,6 +423,12 @@ def h_dnc_check(ctx, a, j):
 
 
 def h_skip(ctx, a, j):
+    for k in ("job_id", "code", "phase"):  # wrong types are reported by skip_record
+        if j.get(k) is not None and not isinstance(j[k], str):
+            return ops.skip_record(ctx.conn, j), 0
+    refused = jobflow.unproven_place_skip(ctx.conn, j["job_id"], j.get("code"), j.get("phase"), j.get("quote")) if j.get("job_id") else None
+    if refused:
+        return refused, 0
     return ops.skip_record(ctx.conn, j), 0
 
 
@@ -436,7 +476,8 @@ def h_input_dismiss(ctx, a, j):
 def h_requalify(ctx, a, j):
     prof = cvmod.load_profile(ctx.workspace)
     out = ops.requalify_sweep(ctx.conn, prof, _fx_fn(ctx), localitymod.country_regions(ctx.registry_dir),
-                              localitymod.country_subregions(ctx.registry_dir), a.dry_run)
+                              localitymod.country_subregions(ctx.registry_dir), a.dry_run,
+                              evidence=lambda r: jobflow.evidence_for(ctx.conn, db.rd(r)), form_block=lambda r: screen.place_block(ctx.conn, db.rd(r), prof))
     out["requeued_by_title"] = jobflow.requalify_titles(ctx, a.dry_run)  # title-only skips re-judged against the current cv-selection.json
     return out, 0
 
@@ -505,16 +546,26 @@ def _build():
     cmd("run", "next", h_run_next, mode_req + [("--run-id", dict(required=True))], parent_group=s)
     cmd("run", "verify", h_run_verify, mode_req + [("--run-id", dict(required=True))], json_in=True, parent_group=s)
     cmd("run", "dispatch", h_run_dispatch, [("--run-id", dict(required=True)), ("--agent", dict(required=True)), ("--ref", dict(default=None))], parent_group=s)
-    cmd("run", "handback", h_run_handback, [("--unit", dict(required=True))], parent_group=s)
+    cmd("run", "step", h_run_step, mode_req + [("--run-id", dict(required=True)), ("--unit", dict(default=None)), ("--tab-id", dict(default=None)),
+                                              ("--agent-ended", dict(action="store_true"))], parent_group=s)
+    cmd("run", "handback", h_run_handback, [("--unit", dict(required=True)), ("--json", dict(default=None)), ("--json-file", dict(default=None))], parent_group=s)
     cmd("run", "watch", h_run_watch, [("--unit", dict(required=True)), ("--timeout", dict(type=int, default=watchmod.WATCH_TIMEOUT)),
-                                      ("--stall-after", dict(type=int, default=watchmod.STALL_AFTER))], parent_group=s)
+                                      ("--stall-after", dict(type=int, default=watchmod.STALL_AFTER)),
+                                      ("--progress", dict(action="store_true"))], parent_group=s)
     s = grp("job")
     cmd("job", "qualify", h_job_qualify, mode_req, json_in=True, parent_group=s)
     cmd("job", "check", h_job_check, json_in=True, parent_group=s)
     cmd("job", "check-batch", h_job_check_batch, json_in=True, parent_group=s)
     cmd("job", "prefetch", h_job_prefetch, json_in=True, parent_group=s)
     cmd("job", "start-apply", h_job_start_apply, mode_req, json_in=True, parent_group=s)
+    cmd("job", "form", h_job_form, mode_req, json_in=True, parent_group=s)
     cmd("job", "finish", h_job_finish, mode_req, json_in=True, parent_group=s)
+    cmd("job", "screen", h_job_screen, json_in=True, parent_group=s)
+    cmd("job", "triage-batch", h_job_triage_batch, [("--unit", dict(required=True))], parent_group=s)
+    cmd("job", "qualify-batch", h_job_qualify_batch, mode_req, json_in=True, parent_group=s)
+    cmd("job", "add-batch", h_job_add_batch, json_in=True, parent_group=s)
+    s = grp("profile")
+    cmd("profile", "brief", h_profile_brief, parent_group=s)
     s = grp("source")
     cmd("source", "next", h_source_next, [("--kind", dict(required=True, choices=KINDS)), ("--include-blocked", dict(action="store_true")),
                                           ("--claim", dict(action="store_true")), ("--owner", dict(default=None)), ("--ttl", dict(type=int, default=None))],
@@ -533,7 +584,7 @@ def _build():
     cmd("coverage", "mark", h_cov_mark, [("--country", dict(required=True)), ("--status", dict(required=True, choices=ops.COVERAGE_MARKS))], parent_group=s)
     s = grp("opp")
     cmd("opp", "upsert", h_opp_upsert, json_in=True, parent_group=s)
-    cmd("opp", "get", h_opp_get, [("--job-id", dict(required=True))], parent_group=s)
+    cmd("opp", "get", h_opp_get, [("--job-id", dict(required=True)), ("--brief", dict(action="store_true"))], parent_group=s)
     cmd("opp", "list", h_opp_list, [("--status", dict(default=None)), ("--application-status", dict(default=None)), ("--outreach-status", dict(default=None)),
                                     ("--origin", dict(default=None, choices=list(ops.ORIGINS))), ("--limit", dict(type=int, default=100))], parent_group=s)
     cmd("opp", "outreach-candidates", h_opp_cands, [("--limit", dict(type=int, default=50))], parent_group=s)
@@ -600,11 +651,14 @@ def _build():
     return top, table
 
 
-def _heartbeat(ctx, key):
+def _heartbeat(ctx, key, a, j):
     """Record that a command just ran (the watchdog's sign of life). Never fails a command and never creates a database."""
     try:
         if os.path.isfile(os.path.join(str(ctx.workspace), ".job-search-state", "jobsearch.db")):  # paths.db_path would create the folder
-            watchmod.touch(ctx.conn, key[0], key[1])
+            run_id = getattr(a, "run_id", None) or (j.get("run_id") if isinstance(j, dict) else None)
+            if not run_id and getattr(a, "unit", None):
+                run_id = (watchmod._get(ctx.conn, "unit:" + a.unit, {}) or {}).get("run_id")
+            watchmod.touch(ctx.conn, key[0], key[1], run_id if isinstance(run_id, str) else None)
     except Exception:  # a heartbeat must never turn a successful command into an error
         pass
 
@@ -625,7 +679,7 @@ def main(argv=None, stdout=None, stdin=None):
         j = _read_json(a, inp) if json_in and handler is not h_opp_set else {}
         ctx = Ctx(a.workspace, a.registry_dir, a.offline, _rates(a.rate), getattr(a, "mode", None))
         result, code = handler(ctx, a, j)
-        _heartbeat(ctx, key)
+        _heartbeat(ctx, key, a, j)
         _emit(out, result)
         return code
     except UsageError as exc:

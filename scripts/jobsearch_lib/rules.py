@@ -20,6 +20,7 @@ SKIP_CODES = [
     "SKIPPED_DUPLICATE_APPLICATION", "SKIPPED_DUPLICATE_OUTREACH", "SKIPPED_DO_NOT_CONTACT", "SKIPPED_NO_VERIFIED_EMAIL",
     "SKIPPED_NO_CONTACT_FOUND", "SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
     "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_MODE_FORBIDDEN", "SKIPPED_LOCALITY_OUT_OF_SCOPE", "SKIPPED_FORM_EXTRACTION_UNVERIFIED",
+    "SKIPPED_RETRY_LIMIT",
 ]
 CHECK_ORDER = ["platform", "access", "geography", "compensation", "technical", "form"]
 WORLDWIDE_REGIONS = {"worldwide", "global", "anywhere", "world"}
@@ -392,6 +393,91 @@ _REQUIREMENT_RX = re.compile(
     r"\brestricted\s+to\b|\blimited\s+to\b|\bopen\s+to\b", re.I)
 
 
+def _quote_norm(text):
+    text = re.sub(r"[\u2018\u2019\u02bc']", "", str(text or "").lower())
+    return " ".join(re.findall(r"[^\W_]+", text))
+
+
+def quote_in_text(quote, text):
+    """True when ``quote`` is really in ``text``. Case, punctuation and spacing are ignored; a quote shortened with "..."
+    counts only when its parts are in order inside ONE sentence, so that words of unrelated sentences never make a rule."""
+    parts = [x for x in (_quote_norm(x) for x in re.split(r"\.{3,}|\u2026|\[\s*\]", str(quote or ""))) if x]
+    for hay in [text] if len(parts) < 2 else _sentences(text):
+        hay, pos = " %s " % _quote_norm(hay), 0
+        for part in parts:
+            i = hay.find(" %s " % part, pos)
+            if i < 0:
+                break
+            pos = i + len(part) + 1
+        else:
+            return bool(parts)
+    return False
+
+
+def _sentences(text):
+    return [x for x in re.split(r"(?<=[.!?;])\s+(?=[^a-z\W])|\n+", str(text or "")) if x.strip()]
+
+
+# Wording about the right to work. Without any of it in the post, "existing work authorization required" is an agent's guess.
+_WORK_AUTH_TEXT_RX = re.compile(r"authori[sz]|\bsponsor|\bvisas?\b|right\s+to\s+work|work\s+permit|eligib\w*\s+to\s+(?:\w+\s+){0,2}work|legally|"
+                                r"\bcitizen|\bclearance\b|green\s+card|permanent\s+resident|\bEAD\b", re.I)
+
+
+# a sentence that REQUIRES the right to work or refuses sponsorship; one that offers sponsorship is the opposite
+_NO_SPONSOR_RX = re.compile(r"(\b(not|no|never|unable|cannot|without)\b|n.t\b)[^.?!]{0,50}\b(sponsor|visas?\b)|sponsor\w*[^.?!]{0,30}\b(not|unavailable)\b", re.I)
+_SPONSOR_OFFER_RX = re.compile(r"\bsponsor|\bvisas?\b", re.I)
+_AUTH_REQUIRED_RX = re.compile(r"authori[sz]ed\s+to\s+work|authori[sz]ation|right\s+to\s+work|eligib\w*\s+to\s+(\w+\s+){0,2}work|work\s+permit|legally|\bcitizen|"
+                               r"\bclearance\b|green\s+card|permanent\s+resident|\bEAD\b", re.I)
+_TIMEZONE_TEXT_RX = re.compile(r"time\s?-?zones?|\b(utc|gmt|est|edt|cst|cdt|mst|pst|pdt|cet|cest|bst|ist|et|pt)\b|overlap|(core|business|working|office)\s+hours", re.I)
+_EXCLUDES_RX = re.compile(r"\b(not|except|exclud\w*|unable|cannot|outside|ineligible|prohibited|restricted|sanction\w*)\b|n.t\b", re.I)
+
+
+def _auth_sentence(text):
+    """The sentence of the post that requires existing work authorization, else "". Form questions are judged by the form rules."""
+    for s in _sentences(text):
+        if s.rstrip().endswith("?") or not _WORK_AUTH_TEXT_RX.search(s):
+            continue
+        if _NO_SPONSOR_RX.search(s) or (_AUTH_REQUIRED_RX.search(s) and not _SPONSOR_OFFER_RX.search(s)):
+            return s
+    return ""
+
+
+def _named_exclusion(codes, text):
+    """Those of ``codes`` that a sentence of the post excludes by the country's own name."""
+    out = []
+    for c in as_list(codes):
+        iso = country_iso2(c)
+        if any(_EXCLUDES_RX.search(s) and (iso in _countries_in_label(s) or re.search(r"\b%s\b" % re.escape(str(c)), s)) for s in _sentences(text)):
+            out.append(c)
+    return out
+
+
+def verify_geo_evidence(geo, text):
+    """(geo without the restrictions its post does not support, notes). ``text`` is the stored post plus the application form's
+    own labels. A residence requirement counts only when its quote is in that text: a model's summary ("stored geo_facts
+    indicate US residence") never rejects a job. With no text at all nothing can be checked, so a residence quote never counts."""
+    if not isinstance(geo, dict):
+        return geo, []
+    g, notes = dict(geo), []
+    quote = residence_quote(g)
+    if quote and not quote_in_text(g.get("residence_requirement_quote"), text):
+        g.pop("residence_requirement_quote", None)
+        notes.append("residence requirement ignored: the quote %r is not in the stored post or the application form" % quote[:160])
+    if text and is_restrictive(g, "requires_existing_work_authorization") and not _auth_sentence(text):
+        g["requires_existing_work_authorization"] = False
+        notes.append("work-authorization requirement ignored: no sentence of the post requires it")
+    if text and as_list(g.get("excluded_countries")):
+        named = _named_exclusion(g["excluded_countries"], text)
+        if len(named) < len(as_list(g["excluded_countries"])):
+            notes.append("excluded countries ignored: the post does not exclude them by name")
+            g["excluded_countries"] = named
+    if text and (g.get("timezone_utc_min") is not None or g.get("timezone_utc_max") is not None) and not _TIMEZONE_TEXT_RX.search(text):
+        g.pop("timezone_utc_min", None)
+        g.pop("timezone_utc_max", None)
+        notes.append("time-zone window ignored: the post says nothing about time zones or hours")
+    return g, notes
+
+
 def accepts_relocation(profile):
     """``work_preferences.relocation`` is exactly true: the candidate will move for a hybrid/onsite role abroad."""
     wp = (profile or {}).get("work_preferences")
@@ -605,7 +691,17 @@ def check_compensation(comp, floor, fx_fn):
     return None, ["%s %.2f %s meets the floor of %s" % (word, value(r), unit, fl_txt)], info
 
 
-def check_technical(tf):
+DEFAULT_MIN_TECHNICAL_FIT = 0.5
+
+
+def min_technical_fit(profile):
+    """``work_preferences.min_technical_fit`` (a number from 0 to 1, default 0.5): the lowest fit score that still applies."""
+    wp = (profile or {}).get("work_preferences")
+    v = finite_number(wp.get("min_technical_fit")) if isinstance(wp, dict) else None
+    return v if v is not None and 0.0 <= v <= 1.0 else DEFAULT_MIN_TECHNICAL_FIT
+
+
+def check_technical(tf, minimum=DEFAULT_MIN_TECHNICAL_FIT):
     if tf is None:
         return "na", None, ["no technical fit score supplied"]
     if not isinstance(tf, dict):
@@ -615,8 +711,8 @@ def check_technical(tf):
     sc = finite_number(tf.get("score"))
     if sc is None or not 0.0 <= sc <= 1.0:
         return "fail", "SKIPPED_TECHNICAL_MISMATCH", ["technical fit score %r is not a number in [0, 1]" % (tf.get("score"),)]
-    if sc < 0.5:
-        return "fail", "SKIPPED_TECHNICAL_MISMATCH", ["technical fit score %.2f < 0.5" % sc]
+    if sc < minimum:
+        return "fail", "SKIPPED_TECHNICAL_MISMATCH", ["technical fit score %.2f < %g" % (sc, minimum)]
     return "pass", None, ["technical fit %.2f" % sc]
 
 
@@ -735,7 +831,45 @@ _NARRATIVE_PERSON_RX = re.compile(
 _NARRATIVE_SENSITIVE_RX = re.compile(
     r"disciplin|litigation|lawsuit|legal\s+action|conflicts?\s+of\s+interest|non-?compete|non-?solicit|medical|\bhealth\b|disabilit|accommodat|"
     r"religio|politic|\bfamil(y|ies)\b|marital|pregnan|\baddress\b|criminal|convict|arrest|salary|compensation|\bvisa\b|sponsor|authori[sz]|"
-    r"nationalit|citizenship|gender|ethnic|\brace\b|\bage\b|birth", re.I)
+    r"nationalit|citizen|gender|ethnic|\brace\b|\bage\b|birth|"
+    r"\blegal(ly)?\b|lawful|right\s+to\s+work|work\s+permit|\bpermit\b|immigra|passport|clearance|background\s+check|drug\s+test|\bunion\b|"
+    r"\b(leav(e|ing)|left|quit(ting)?|resign(ed|ing)?|terminated|fired|laid\s+off|redundan\w*)\b|employment\s+gap|gap\s+in\s+your|"
+    r"veteran|militar|sexual|orientation|pronouns?|married|"
+    r"remunerat|\bwages?\b|\bpay\b|\bpaid\b|\b(day|daily|hourly|monthly|annual)\s+rate\b|\brate\s+expect|\bctc\b|\bbudget\b|\bequity\b|"
+    r"notice\s+period|\byour\s+availab|available\s+to\s+(start|join|work)|start\s+date|(when|how\s+soon)\s+(can|could|would)\s+you\s+(start|join)|"
+    r"relocat|\breferences?\b|referee|referr|\bbank\b|\btax\b|social\s+security|\bssn\b|national\s+id|\bnin\b|password|"
+    r"e-?mail|phone\s+number|agree(ments?)?\b|consent|certif(y|ied\s+that)|acknowledge|"
+    r"\bearn|\bote\b|\bpackage\b|\bbonus|currently\s+make|dismiss|\bgaps?\b|obligation|restrict|work\s+status|\baccurate\b|\bbegin\b|"
+    r"new\s+(opportunit|role|job|position|challenge)|next\s+(role|job|position|opportunit)|(move|moving)\s+on\b|last\s+(role|job|position)\s+end|"
+    r"two\s+people|who\s+can\s+(speak|vouch)|(former|previous|current|past)\s+(employer|company|boss)|live\s+with|\bpersonal\s+(life|situation|circumstance)|"
+    r"why\b.*\b(changing|switching|looking|searching|seeking)\b", re.I)
+# Generation is an allowlist: only questions about the candidate's work, or about their interest in this employer, are ever
+# written. Any other wording waits for the user: a list of forbidden subjects always misses one.
+_GENERATE_TOPIC_RX = re.compile(
+    r"\b(experienc\w*|projects?|buil[dt]|building|systems?|architect\w*|technical(ly)?|technolog\w*|challeng\w*|problems?|bugs?|incidents?|features?|products?|"
+    r"code(base)?|coding|programming|engineer(ing|ed)?|design\w*|stack|tools?|tooling|frameworks?|librar(y|ies)|ship(ped|ping)?|proud\w*|achiev\w*|accomplish\w*|"
+    r"approach|process|workflows?|performance|test(s|ing)?|debug\w*|deploy\w*|monitor\w*|optimi[sz]\w*|automat\w*|applications?\s+you|apps?|skills?|strengths?|"
+    r"llms?|ai|agents?|models?|data|apis?|databases?|infrastructure|cloud|front-?\s?end|back-?\s?end|full-?\s?stack|background|yourself|"
+    r"user\s+(experience|interface)s?|learn(ed|ing)?|impact|contribut\w*|collaborat\w*)\b|"
+    r"\bwhy\b.*\b(us|join\w*|interest\w*|appl(y|ied|ying)|(this|the|our)\s+(role|position|company|team|opportunity|job|mission)|good\s+fit|fit\s+for|work\s+(at|with|for)|excite\w*|choose|want)\b|"
+    r"\bwhat\b.*\b(interests?|excites?|attracts?|motivates?|draws?|drew|appeals?|inspires?)\b|\b(interest\w*|excite\w*)\s+(in|about|you)\b|"
+    r"\b(good|great|right|strong)\s+(fit|candidate|match)\b|\breasons?\s+(for|to)\s+(apply\w*|join\w*)\b|\banything\s+(else|you)\b|"
+    r"\babout\s+(you|me)\s*$|\b(message|summary|comments?|additional\s+(information|details|notes)|introduc\w*|bio(graphy)?|cover\s+(note|letter)|pitch|motivation\w*|headline)\b", re.I)
+# a one-line text field is a question only when it reads like one ("Discord handle" and "Employee ID" do not)
+_FREE_TEXT_PROMPT_RX = re.compile(r"\?\s*$|^(what|why|how|which|where|describe|tell|explain|share|discuss|give|list|walk|outline|summari[sz]e|briefly|please|in\s+\w+)\b", re.I)
+_COUNT_QUESTION_RX = re.compile(r"\bhow\s+(many|much|long|often|soon)\b|\bnumber\s+of\b|\byears?\s+of\b|\bscale\s+(of|from)\b|\brate\s+your\b|\b(link|url|username|handle)\b", re.I)
+
+
+def free_text_question(label, nl, kind, options):
+    """True for a required free-text question the agent may answer from the CV and profile (user's rule, 2026-12-12). Salary,
+    legal, visa, reference and personal questions are never generated, nor is a number or a link: those stay for the user."""
+    if kind not in ("text", "textarea") or options or not nl:
+        return False
+    if _NARRATIVE_SENSITIVE_RX.search(nl) or _THIRD_PARTY_PERSON_RX.search(nl) or _COUNT_QUESTION_RX.search(nl):
+        return False
+    if not _GENERATE_TOPIC_RX.search(nl):
+        return False
+    return kind == "textarea" and len(nl.split()) >= 2 or bool(len(nl.split()) >= 4 and _FREE_TEXT_PROMPT_RX.search(label))
 
 
 _REGEX_META_RX = re.compile(r"[.^$*+?{}\[\]\\|()]")
@@ -805,6 +939,66 @@ def _match_known(nlabel, entries, kind, yes_no):
         fuzzy["matched_via"] = "fuzzy"
         fuzzy["match_confidence"] = round(best_score, 2)
         return fuzzy
+    return None
+
+
+# "Applications must reflect your own ideas ... LLM use is strongly discouraged. Please indicate Yes if you agree": agreeing is
+# the user's decision, and an agent must not write that form's answers.
+_AI_TOOL = r"\b(ai|a\.i\.|llms?|chat\s?gpt|generative\s+ai|artificial\s+intelligence|ai[- ](tools?|generated|assisted|assistance))\b"
+_AI_DECLARATION_RX = re.compile(
+    r"\b(without|no|not|never|did\s?n.?t|do\s?n.?t)\b[^.?!]{0,40}(use|using|used|help|assist\w*|generat\w*|writ\w*|rely)?[^.?!]{0,25}%s[^.?!]{0,40}\b(appl|answer|respons|writ|interview|complet)|"
+    r"%s[^.?!]{0,60}\b(discouraged|prohibited|forbidden|not\s+(permitted|allowed|accepted)|disqualif)|"
+    r"\bai\s+(policy|usage\s+policy)\b[^?]{0,40}\b(application|candidate|interview|hiring)|"
+    r"\b(answers?|responses?|application|work)\b[^.?!]{0,40}\b(are|is|were|was|be)\s+(entirely\s+|solely\s+)?(my|your)\s+own\b" % (_AI_TOOL, _AI_TOOL), re.I)
+
+
+def ai_declaration(label):
+    return bool(_AI_DECLARATION_RX.search(label or ""))
+
+
+_LINK_WORDS = (("github", r"\bgit\s?hub\b"), ("linkedin", r"\blinked\s?in\b"), ("portfolio", r"\bportfolio\b|\b(personal\s+)?website\b"))
+_NOT_MY_LINK_RX = re.compile(r"pass\s?word|passcode|\b(employers?|compan(y|ies)|clients?|our|team|business|agency)\b", re.I)
+_LINK_REQUEST_RX = re.compile(r"\b(links?|urls?|address(es)?|profiles?|supply|provide|share)\b", re.I)
+
+
+def _link_answer(nl, kind, options, profile):
+    """Answer to "Link to your GitHub, portfolio, or something you built": the stored links the label names (the first one
+    in a one-line field, all of them in a text box). None for anything else, including yes/no and third-party questions."""
+    links = profile.get("links") if isinstance(profile.get("links"), dict) else {}
+    if kind not in ("text", "textarea", "url") or options or not _LINK_REQUEST_RX.search(nl) or QUESTION_RX.match(nl) or _THIRD_PARTY_PERSON_RX.search(nl) or _NOT_MY_LINK_RX.search(nl):
+        return None
+    named = sorted((m.start(), k) for k, rx in _LINK_WORDS for m in [re.search(rx, nl)] if m)
+    found = [links[k].strip() for _i, k in named if isinstance(links.get(k), str) and links[k].strip()]
+    if not found:
+        return None
+    return "\n".join(dict.fromkeys(found)) if kind == "textarea" else found[0]
+
+
+_HEAR_BOARD_RXS = tuple(re.compile(p, re.I) for p in (
+    r"(an?\s+)?(online\s+|external\s+|other\s+|third[\s-]party\s+)?job\s*(board|site|portal|website|platform)s?(\s*[/(,-].*)?",
+    r"(online\s+)?job\s+(post(ing)?|ad|advert(isement)?|listing)s?(\s*[/(,-].*)?",
+    r"(online|internet|web)(\s+(search|job\s+search|posting))?"))
+_HEAR_COMPANY_RXS = tuple(re.compile(p, re.I) for p in (
+    r"(your\s+|our\s+|the\s+)?(company\s+|corporate\s+)?(careers?\s+(page|site|website)|website|web\s+site)(\s*[/(,-].*)?",
+    r"(your\s+|our\s+|the\s+)?company\s+(careers?|page|site)(\s*[/(,-].*)?"))
+
+
+def _pick_hear_option(options, source_name="", source_kind=""):
+    """Option for "How did you hear about us?": the source by name, else its type (a job board, or the employer's own site),
+    else a plain "Other". Never a named site the job was not found on."""
+    name = _loc_norm(source_name)
+    opts = [(o, str(o).strip()) for o in options]
+    if name:
+        hits = [o for o, t in opts if _loc_norm(t) == name] or [o for o, t in opts if len(_loc_norm(t)) >= 4 and
+                                                               re.search(r"\b%s\b" % re.escape(_loc_norm(t)), name)
+                                                               and not re.fullmatch(r"(job|jobs|board|remote|work|online|site|other|careers?)", _loc_norm(t))]
+        if len(hits) == 1:
+            return hits[0]
+    first = _HEAR_COMPANY_RXS if str(source_kind or "") in ("employer", "ats") else _HEAR_BOARD_RXS
+    for rx in first + (re.compile(r"others?(\s*[/(,:-]?\s*(please\s+specify)?\)?)?", re.I),):
+        for o, t in opts:
+            if rx.fullmatch(t):
+                return o
     return None
 
 
@@ -1530,6 +1724,13 @@ def _pick_timezone_option(tz_name, utc_offset, options):
     return hits[0] if len(hits) == 1 else None
 
 
+# "Do you currently have authorization to work in the country where you are located without employer sponsorship?"
+_OWN_COUNTRY_AUTH_RX = re.compile(
+    r"(do|are) you (currently )?(have )?(legally )?(the )?(legal )?(authori[sz]ation|authori[sz]ed|right|permission|eligible|permitted) to work in "
+    r"(your (current |home )?country( of residence)?|the country (where|in which) you (currently )?(are |live|reside)(currently )?(located|based|living|residing)?( in)?)"
+    r"( without (the need for |needing |requiring )?(any )?(employer |visa )?(visa )?sponsorship)?")
+
+
 def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
     """Answer an unknown_patterns category from the profile's facts. None = no fact applies (the field stays unknown)."""
     if kind == "declaration" or kind == "file":
@@ -1553,6 +1754,11 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
         if yes_no:
             return _fact_skill_threshold(nl, facts) or _fact_skill_capability(label, nl, facts)
         return _fact_skill_years(nl, facts)
+    if cat in ("work_authorization", "visa_sponsorship") and yes_no and _OWN_COUNTRY_AUTH_RX.fullmatch(nl):
+        wa = facts.get("work_authorization") if isinstance(facts.get("work_authorization"), dict) else {}
+        home = _home_iso(profile)
+        if home and home in [str(c).strip().upper() for c in as_list(wa.get("countries"))]:
+            return ("value", "Yes")
     if cat == "work_authorization":
         return _fact_citizen_or_authorized(label, nl, yes_no, facts) or _fact_work_authorization(label, nl, yes_no, facts, profile)
     if cat == "visa_sponsorship":
@@ -1822,7 +2028,7 @@ _P_DEGREE = [r"degree( name| title)?"]
 _P_FIELD = [r"field of study", r"major", r"discipline", r"area of study", r"major ?/ ?field of study", r"field of study ?/ ?major"]
 _P_HEAR = [r"how did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening)|the (job|role|position|opportunity))",
            r"where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
-           r"how did you find us", r"(referral|application|candidate) source", r"source"]
+           r"(how|where) did you (first )?(hear|find out|learn) (about|of) [^?]{2,80}", r"how did you (first )?(discover|find|come across) [^?]{2,60}", r"(referral|application|candidate) source", r"source"]
 _P_RESUME = [r"((upload|attach) )?(your )?(resume|résumé|cv|curriculum vitae)( ?(/|or) ?(resume|résumé|cv))?( (file|upload|document))?( \([^)]*\))?"]
 
 
@@ -2030,12 +2236,20 @@ def merged_unknown_patterns(profile):
     return first + user + [e for e in built if e["category"] != "applied_role"]
 
 
+_OBLIGATION_RX = re.compile(r"non-?\s?(compete|solicit)|\b(former|previous|current|prior|past|another|other)\s+(employer|company)|"
+                            r"^\s*(do|did)\s+you\s+(currently\s+)?have\b|\bhave\s+you\s+(ever\s+)?(signed|entered|been|had)\b|"
+                            r"\b(subject\s+to|bound\s+by|party\s+to)\b.*\b(agreement|restrict|contract|covenant|obligation)", re.I)
 _OFFICE_RXS = tuple(re.compile(p) for p in (
     r"\b(come|commute|report|travel)\s+(in\s*)?to\s+(the|our|an?)\s+office\b",
     r"\b(work|working|be|based)\s+(on[\s-]?site|in[\s-]?office|in[\s-]?person|from\s+(the|our)\s+office|at\s+(the|our)\s+office)\b",
     r"\b(attend|be\s+(in|at)|present\s+(in|at))\s+(the|our)\s+office\b",
     r"\b(on[\s-]?site|in[\s-]?office|in[\s-]?person)\s+(role|position|work|requirement|days?|attendance)\b",
     r"\bdays?\s+(a|per)\s+week\s+(in|at)\s+(the|our)\s+office\b",
+    r"\b(come|coming|commut(e|ing)|report(ing)?|travel(l?ing)?|get(ting)?|go(ing)?)\s+(in\s*)?(to|into)\s+(the|our|an?)\s+([\w-]+\s+){0,3}offices?\b",
+    r"\b(work|working|be|based)\s+(from|at|in|out\s+of)\s+(the|our|an?)\s+([\w-]+\s+){0,3}offices?\b(?!\s+(hours|suite|software))",
+    r"\brelocat(e|ing|ion)\s+to\b",
+    r"\bhybrid\s+(in|from|out\s+of|at)\b",
+    r"\b(is|are)\s+(a\s+)?(hybrid|on-?site|in-?office)\b",
 ) + tuple(re.compile(p) for p in _P_RELOCATE + _P_HYBRID))
 _AUTH_CATS = ("work_authorization", "visa_sponsorship")
 
@@ -2060,6 +2274,8 @@ def _location_bound_form(detail, form, profile):
     for e in detail:
         nl = norm_label(e.get("label") or "")
         cat, val = e.get("category"), str(e.get("value") or "").strip().lower()
+        if _OWN_COUNTRY_AUTH_RX.fullmatch(nl):
+            continue  # about where the candidate already lives
         if cat in _AUTH_CATS:
             home_ok = e.get("status") == "answered" and ((cat == "work_authorization" and val.startswith("yes"))
                                                          or (cat == "visa_sponsorship" and val.startswith("no")))
@@ -2093,6 +2309,10 @@ def check_form(form, profile):
     _tz_text, tz_name, tz_off = profile_timezone(profile)
     ap = profile.get("answers_policy")
     generate_narratives = isinstance(ap, dict) and ap.get("generate_narratives") is True
+    no_ai = any(isinstance(f, dict) and ai_declaration(str(f.get("label") or "")) for f in fields)
+    generate_narratives = generate_narratives and not no_ai  # the employer asks for the candidate's own words: park, never write them
+    # questions the agent found the CV does not cover: no longer generated, so they park until the user answers them
+    uncovered = {norm_label(re.sub(r"\s+", " ", str(x)).strip().rstrip("*").strip()) for x in as_list(form.get("uncovered")) if x}
     answers, blank, unknown_fields, generate, detail = {}, [], [], [], []
     legal_hit = False
 
@@ -2117,6 +2337,10 @@ def check_form(form, profile):
             entry["why"] = why
         return is_legal
 
+    def mark_generate(entry, label, kind, required, cat):
+        entry.update(status="generate", category=cat, question_key="narrative", grounding=dict(NARRATIVE_GROUNDING, sources=list(NARRATIVE_GROUNDING["sources"])))
+        generate.append({"label": label, "kind": kind, "required": required})
+
     for f in fields:
         if not isinstance(f, dict):
             raise UsageError("each form field must be an object")
@@ -2132,6 +2356,22 @@ def check_form(form, profile):
             legal_hit = mark_unknown(entry, label, required, "unlabelled", kind == "declaration") or legal_hit
             detail.append(entry)
             continue
+        if no_ai and required and ai_declaration(label):
+            mine = _match_known(nl, [e for e in known if not e.get("derived")], kind, yes_no)
+            picked = _pick_option(mine["value"], options) if mine and options else mine["value"] if mine else None
+            if picked is None:
+                legal_hit = mark_unknown(entry, label, required, "ai_declaration", True,
+                                         "the employer asks for a statement about AI use in this application: only you can make it") or legal_hit
+                detail.append(entry)
+                continue
+        if choice and not options and kind in ("select", "dropdown"):
+            # A type-ahead country/location picker lists nothing until something is typed: the stored answer is what to type.
+            k = _match_known(nl, known, kind, False)
+            if k and k.get("key") in ("country", "location") and not _match_unknown(nl, unknown, kind, options):
+                answers[label] = k["value"]
+                entry.update(status="answered", value=k["value"], source=k.get("source"), key=k.get("key"), typeahead=True)
+                detail.append(entry)
+                continue
         if choice and not options and bool(f.get("options_unverified")):
             # the agent read this choice field's options as empty even after its bounded hydration retry
             # (BUILD-SPEC 8F): a technical extraction failure, not a request the user can answer, so it is
@@ -2163,6 +2403,17 @@ def check_form(form, profile):
             detail.append(entry)
             continue
         u = _match_unknown(nl, unknown, kind, options)
+        if nl in uncovered and required and kind in ("text", "textarea") and not choice:
+            mine = _match_known(nl, [e for e in known if not e.get("derived")], kind, yes_no)
+            if mine:
+                answers[label] = mine["value"]
+                entry.update(status="answered", value=mine["value"], source="known answer", key=mine.get("key"))
+            else:
+                mark_unknown(entry, label, required, "uncovered", False, "the CV and profile do not cover this question", "label:" + nl)
+            detail.append(entry)
+            continue
+        if u and u.get("category") == "consent_declaration" and _OBLIGATION_RX.search(nl):
+            u = None  # "Do you have a non-compete agreement?" asks for a fact about the candidate: it is never consented to
         if u and u.get("builtin") and kind != "declaration" and _match_known(nl, known, kind, yes_no):
             u = None  # the built-in "about you"-style prompts never hide an answer the user already stored
         if u and u.get("category") == "cover_letter" and kind != "file" and not required:
@@ -2218,9 +2469,8 @@ def check_form(form, profile):
                     detail.append(entry)
                     continue
             if (generate_narratives and kind in ("text", "textarea") and not choice
-                    and ((cat == "narrative" and not _NARRATIVE_SENSITIVE_RX.search(nl)) or (cat == "cover_letter" and required))):
-                entry.update(status="generate", category=cat, question_key="narrative", grounding=dict(NARRATIVE_GROUNDING, sources=list(NARRATIVE_GROUNDING["sources"])))
-                generate.append({"label": label, "kind": kind, "required": required})
+                    and ((cat == "narrative" and _GENERATE_TOPIC_RX.search(nl) and not _NARRATIVE_SENSITIVE_RX.search(nl)) or (cat == "cover_letter" and required))):
+                mark_generate(entry, label, kind, required, cat)
                 detail.append(entry)
                 continue
             fa = _fact_answer(cat, label, nl, kind, options, facts, form, profile)
@@ -2262,6 +2512,11 @@ def check_form(form, profile):
                     value = picked
                 answers[label] = value
                 entry.update(status="answered", value=value, category="skill_capability", source="profile facts (facts.skills)")
+            elif not k and _link_answer(nl, kind, options, profile):
+                answers[label] = _link_answer(nl, kind, options, profile)
+                entry.update(status="answered", value=answers[label], category="links", source="profile links")
+            elif not k and generate_narratives and required and free_text_question(label, nl, kind, options):
+                mark_generate(entry, label, kind, required, "free_text")
             elif not k:
                 legal_hit = mark_unknown(entry, label, required, "unmapped", kind == "declaration") or legal_hit
             else:
@@ -2272,6 +2527,8 @@ def check_form(form, profile):
                         picked = _pick_timezone_option(tz_name, tz_off, options)
                     if picked is None and options and k.get("key") in ("location", "country"):
                         picked = _pick_location_option(profile, options, k["key"])
+                    if picked is None and options and str(k.get("key") or "").startswith("how_did_you_hear"):
+                        picked = _pick_hear_option(options, form.get("source_name"), form.get("source_kind"))
                     if picked is None and options and k.get("boolean"):
                         picked = _pick_yes_no_option(value, options)
                     if picked is None and options:
@@ -2282,6 +2539,8 @@ def check_form(form, profile):
                         detail.append(entry)
                         continue
                     value = picked
+                if value == "<SOURCE>" and _s_str(form.get("source_name")):
+                    value = _s_str(form.get("source_name"))
                 answers[label] = value
                 source = k.get("source")
                 if k.get("matched_via") == "fuzzy":
@@ -2368,7 +2627,7 @@ def evaluate(payload, profile, excluded, fx_fn, country_regions=None, country_su
     else:
         checks["compensation"] = dict(skipped)
     if "technical" in wanted:
-        st, code, rs = check_technical(p.get("technical_fit"))
+        st, code, rs = check_technical(p.get("technical_fit"), min_technical_fit(profile))
         checks["technical"] = {"status": st, "code": code, "reasons": rs}
     else:
         checks["technical"] = dict(skipped)

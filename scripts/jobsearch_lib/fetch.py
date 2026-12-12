@@ -41,13 +41,17 @@ def pause(delay=None):
         time.sleep(wait)
 
 
-def get(url, timeout=None, max_bytes=None):
-    """GET ``url`` and return the decoded text. Raises FetchError (``status`` set for HTTP errors)."""
+def get(url, timeout=None, max_bytes=None, json_body=None):
+    """GET ``url`` (POST when ``json_body`` is given) and return the decoded text. Raises FetchError (``status`` set for HTTP errors)."""
     if not re.match(r"^https?://", url or "", re.I):
         raise FetchError("not an http(s) URL: %r" % (url,))
     cap = MAX_BYTES if max_bytes is None else max_bytes
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
-                                               "Accept-Encoding": "gzip, deflate"})
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Encoding": "gzip, deflate"}
+    data = None
+    if json_body is not None:
+        data = json.dumps(json_body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S if timeout is None else timeout) as resp:
             raw = resp.read(cap + 1)
@@ -76,6 +80,19 @@ def _bounded(fn, raw, cap):
     if len(out) > cap * 4:
         raise FetchError("decompressed response too large")
     return out
+
+
+DESCRIPTION_MAX = 12000  # place and visa wording is often in the last paragraph
+
+
+def plain_text(html, limit=DESCRIPTION_MAX):
+    """A JobPosting description (HTML) as plain text: block tags become line breaks, entities are decoded, trimmed to ``limit``."""
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", str(html or ""))
+    text = re.sub(r"(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>", "\n", text)
+    text = htmlmod.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"[ \t\r\f\v\u00a0]+", " ", text)
+    text = re.sub(r" ?\n[ \n]*", "\n", text).strip()
+    return text[:limit]
 
 
 # ---------------------------------------------------------------- JSON-LD
