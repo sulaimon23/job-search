@@ -143,7 +143,7 @@ class PrefetchTests(PrefetchBase):
     def test_us_only_posting_is_candidate_not_geo_rejected(self):
         # A country in applicantLocationRequirements is not the post saying applicants must be there: the agent reads the
         # post itself when applying, so prefetch never rejects on it.
-        self.set_card("jeeves1", applicantLocationRequirements=req("United States"), title="Application Security Engineer", apply_url=ASHBY)
+        self.set_card("jeeves1", applicantLocationRequirements=req("United States"), title="Software Engineer", apply_url=ASHBY)
         res = self.prefetch(max=3)
         self.assertEqual(self.reject_for(res, "jeeves1"), [], res)
         self.assertIn(CARD["jeeves1"], [c["url"] for c in res["candidates"]])
@@ -151,7 +151,7 @@ class PrefetchTests(PrefetchBase):
 
     def test_rejection_is_recorded_and_not_refetched(self):
         wd = "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Remote/Engineer_R123"
-        self.set_card("jeeves1", title="Application Security Engineer", apply_url=wd)
+        self.set_card("jeeves1", title="Software Engineer", apply_url=wd)
         res = self.prefetch(max=3)
         r = self.reject_for(res, "jeeves1")
         self.assertEqual([x["code"] for x in r], ["SKIPPED_EXCLUDED_PLATFORM"], res)
@@ -275,6 +275,34 @@ class PrefetchTests(PrefetchBase):
         self.set_card("partner", title="Partner, Talent")
         res = self.prefetch(max=7)
         self.assertEqual([r["code"] for r in self.reject_for(res, "partner")], ["SKIPPED_TECHNICAL_MISMATCH"])
+
+    def test_specialty_title_no_cv_covers_is_rejected_without_a_browser(self):
+        # "Engineer" alone used to keep any title: a security or ML research role then cost a browser dispatch to be skipped
+        self.set_card("partner", title="Staff Application Security Engineer")
+        self.set_card("runware", title="Senior Machine Learning Scientist")
+        res = self.prefetch(max=7)
+        for name in ("partner", "runware"):
+            r = self.reject_for(res, name)
+            self.assertEqual([x["code"] for x in r], ["SKIPPED_TECHNICAL_MISMATCH"], name)
+            self.assertIn("matches no CV category", r[0]["reason"])
+
+    def test_titles_a_cv_covers_or_generic_titles_are_kept(self):
+        # the fixture profile has a devops CV: a DevOps/SRE title is the user's field; a generic title is left to the description
+        self.set_card("partner", title="Senior DevOps Engineer")
+        self.set_card("runware", title="Software Engineer, Payments")
+        self.set_card("quora", title="Engineering Manager")
+        res = self.prefetch(max=7)
+        for name in ("partner", "runware", "quora"):
+            self.assertEqual(self.reject_for(res, name), [], name)
+
+    def test_description_is_stored_as_text_for_browserless_qualification(self):
+        self.set_card("runware", title="Software Engineer", description="<p>Build <b>React</b> apps.</p><ul><li>TypeScript &amp; Node</li></ul>")
+        res = self.prefetch(max=7)
+        c = [x for x in res["candidates"] if x["url"] == CARD["runware"]][0]
+        self.assertTrue(c["description_stored"])
+        opp = self.run_cli("opp", "get", "--job-id", c["job_id"])["opportunity"]
+        self.assertEqual(opp["description"], "Build React apps.\nTypeScript & Node")
+        self.assertIn("no browser needed", opp["notes"])
 
     def test_dead_card_rejected_and_unreadable_card_kept(self):
         del self.pages[CARD["runware"]]  # 404

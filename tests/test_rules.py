@@ -602,6 +602,23 @@ class GeoLeniencyTests(BaseCase):
             self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED", quote)
             self.assertIn(quote, " ".join(r["reasons"]))
 
+    def test_a_location_label_pasted_as_the_quote_is_not_a_restriction(self):
+        # Real quotes agents recorded: a label or unrelated text in the quote field names where the role is, nothing more.
+        for quote in ("Remote (United States)", "Remote - US", "Remote - Colombia", "Remote, UK", "Remote within Canada or United States",
+                      "$153,000 - $210,500 USD", "India location", "This is a remote, US-based role.", "Berlin, Germany"):
+            r = self.geo(True, {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": quote})
+            self.assertEqual(r["decision"], "proceed", (quote, r))
+            self.assertTrue(r["checks"]["geography"]["unverified_allowed"], quote)
+
+    def test_real_requirement_sentences_still_skip(self):
+        for quote in ("Remote opportunity for candidates residing in the United States", "Remote role open to US residents only",
+                      "you will need to keep a home base in the country you are hired in", "Must live in a US state where we have an entity.",
+                      "This position can be performed remotely from anywhere in Canada or the United States.",
+                      "Remote staff must be based in the U.S.", "For this role, we are seeking US-based candidates.",
+                      "This role is open to candidates in the United States", "We cannot hire outside the US"):
+            r = self.geo(True, {"work_mode": "remote", "requires_residence_in": ["US"], "residence_requirement_quote": quote})
+            self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED", quote)
+
     def test_relocation_without_leniency_stays_strict(self):
         r = self.geo(False, {"work_mode": "onsite", "role_country": "EG"}, relocation=True)
         self.assertEqual(r["code"], "SKIPPED_GEO_UNVERIFIED")

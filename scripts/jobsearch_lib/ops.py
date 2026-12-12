@@ -1688,6 +1688,11 @@ PHASE_JOB = ("discovery", "qualification", "application")
 PHASE_OUTREACH = ("signal", "outreach")
 TRANSIENT_CODES = ("SKIPPED_EMAIL_QUOTA_REACHED", "SKIPPED_GMAIL_UNAVAILABLE", "SKIPPED_BROWSER_UNAVAILABLE", "SKIPPED_ATTACHMENT_FAILED",
                    "SKIPPED_CV_UNAVAILABLE", "SKIPPED_FORM_EXTRACTION_UNVERIFIED")
+# Transient failures of the vacancy's own form (not of the browser, Gmail or the CV file). Retried on a later run, but a form
+# that fails the same way in MAX_TRANSIENT_RUNS runs is not going to load: the skip becomes permanent and the job is listed
+# under "Apply manually" instead of costing a dispatch in every future run.
+RETRY_CAPPED_CODES = ("SKIPPED_FORM_EXTRACTION_UNVERIFIED", "SKIPPED_ATTACHMENT_FAILED")
+MAX_TRANSIENT_RUNS = 2
 MAX_LOCK_TTL = 7 * 24 * 3600
 LOCK_PREFIXES = ("", "job:", "app:", "outreach:")  # per-job keys (job_lock_keys); lock claim accepts any non-empty key
 WORK_LOCK_PREFIXES = ("source:", "country:")  # parallel discovery: `source next --claim` and `lock claim --key country:<ISO2>`
@@ -1742,6 +1747,14 @@ def skip_record(conn, p):
             m = _match_opp(conn, probe, _opp_keys(probe))
             if m:
                 jid = m[0][0]
+        exhausted = False
+        if transient and jid and code in RETRY_CAPPED_CODES and phase in PHASE_JOB:
+            earlier = conn.execute("SELECT count(DISTINCT run_id) FROM skipped_items WHERE job_id=? AND code=? AND transient=1 AND run_id<>? "
+                                   "AND phase IN (%s)" % ",".join("?" * len(PHASE_JOB)),  # a Gmail attachment failure is not the form's
+                                   (jid, code, run_id) + PHASE_JOB).fetchone()[0]
+            if earlier >= MAX_TRANSIENT_RUNS - 1:
+                transient, exhausted = False, True
+                reason = "%s (failed the same way in %d runs: no further automatic retry, apply manually)" % (reason or code, earlier + 1)
         has_et = bool(_s(p.get("employer")) and _s(p.get("title")))
         # a board listing/category page with no employer+title names no vacancy: record the skip row only, never a stub opportunity
         if not jid and not transient and phase in PHASE_JOB and (has_et or (url and not listing_url(url))):
@@ -1776,7 +1789,7 @@ def skip_record(conn, p):
         released = lock_release_keys(conn, job_lock_keys(jid) + [url, canonical_url(url) if url else "", _s(p.get("lock_key"))], owner=_s(p.get("owner")) or None)
     sid = conn.execute("SELECT id FROM skipped_items WHERE skip_key=?", (key,)).fetchone()["id"]
     return {"recorded": True, "next": "continue", "skip_id": sid, "created": cur.rowcount > 0, "job_id": jid or None, "locks_released": released,
-            "phase": phase, "transient": transient, "retryable": transient, "manual_verification": manual_verification}
+            "phase": phase, "transient": transient, "retryable": transient, "manual_verification": manual_verification, "retry_exhausted": exhausted}
 
 
 def lock_claim(conn, key, ttl=1800, owner=None):

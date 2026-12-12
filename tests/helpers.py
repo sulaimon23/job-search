@@ -92,8 +92,9 @@ class Env(object):
         return self.run("outreach", "compose", json={"employer": employer, "contact_name": contact_name})["body"]
 
     def run(self, *argv, **kw):
-        """run('opp','upsert', json={...}) -> dict. kw: json=obj, rates=True, expect=exit code (default 0)."""
-        args = ["--workspace", self.ws, "--registry-dir", self.reg, "--offline"]
+        """run('opp','upsert', json={...}) -> dict. kw: json=obj, rates=True, expect=exit code (default 0),
+        offline=False to let a command use the (mocked) HTTP fetch."""
+        args = ["--workspace", self.ws, "--registry-dir", self.reg] + (["--offline"] if kw.get("offline", True) else [])
         if kw.get("rates", True):
             args += RATES
         args += [str(a) for a in argv]

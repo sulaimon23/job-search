@@ -39,7 +39,9 @@ No install or plugin needed: Claude Code picks up the skills in `.claude/` when 
 
 ## How it works
 
-Each run asks the CLI for one unit of work at a time (backlog jobs first, then a job source, then a country), dispatches one browser agent for it and checks the result against the local database. Every listing is qualified and, if eligible, applied to before the next one is opened. Identity, location, links, years of experience and work preferences are answered from your profile automatically. Unknown mandatory form fields park the job until you answer them with `/job-search-answers`; nothing is ever guessed.
+Each run asks the CLI for one unit of work at a time (backlog jobs first, then a job source, then a country), dispatches one browser agent for it and checks the result against the local database. Every listing is qualified and, if eligible, applied to before the next one is opened. Identity, location, links, years of experience and work preferences are answered from your profile automatically. Unknown mandatory form fields park the job until you answer them with `/job-search-answers`; nothing is ever guessed. A job is skipped for a form question only when the question cannot be answered ahead of time at all (another person's contact details, a take-home task).
+
+While an agent works you get a progress line whenever something happens and one line per job when it finishes. An agent that stops responding is detected from the CLI heartbeat, stopped after 10 quiet minutes and its work retried; two in a row end the run with a clear message instead of a silent wait.
 
 ## More
 

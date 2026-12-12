@@ -32,8 +32,9 @@ HANDOFF_CODES = ("SKIPPED_CAPTCHA_OR_VERIFICATION", "SKIPPED_ACCOUNT_CREATION_RE
 def _input_sections(conn, run_id):
     """Items that need the user: parked questions, skips a human has to finish by hand, submissions that could not be confirmed."""
     handoff = db.rds(conn.execute(
-        "SELECT code, url, employer, title, reason, job_id FROM skipped_items WHERE run_id=? AND (code IN (%s) OR lower(COALESCE(reason,'')) LIKE '%%external task%%') ORDER BY id"
-        % ",".join("?" * len(HANDOFF_CODES)), (run_id,) + HANDOFF_CODES))
+        "SELECT code, url, employer, title, reason, job_id FROM skipped_items WHERE run_id=? AND (code IN (%s) OR lower(COALESCE(reason,'')) LIKE '%%external task%%' "
+        "OR (transient=0 AND code IN (%s))) ORDER BY id"  # a form that failed to load in ops.MAX_TRANSIENT_RUNS runs is the user's to finish
+        % (",".join("?" * len(HANDOFF_CODES)), ",".join("?" * len(ops.RETRY_CAPPED_CODES))), (run_id,) + HANDOFF_CODES + ops.RETRY_CAPPED_CODES))
     # A fully-filled application blocked only on CAPTCHA/verification (BLOCKED_MANUAL_VERIFICATION) is never a
     # permanent skip, so unlike the run-scoped handoff above it must keep appearing in every run's report until the
     # user finishes it by hand (app record) or gives up (skip record), not just the run that hit the block.

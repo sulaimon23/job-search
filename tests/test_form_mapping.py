@@ -203,9 +203,161 @@ class FactsFormTests(unittest.TestCase):
             self.assertEqual(d["unknown_fields"][0]["category"], "third_party", label)
             self.assertFalse(d["unknown_fields"][0]["resolvable"])
 
-    def test_plain_company_field_stays_third_party(self):
+    def test_plain_company_field_is_never_answered_but_parks(self):
+        # A broad third_party word ("company") with no other person in the label is the candidate's own question: it is
+        # never auto-answered, but it parks the job for /job-search-answers instead of skipping it for good.
         code, _, d = self.run_form("Company name", profile=self.policy_on())
-        self.assertEqual(d["unknown_fields"][0]["category"], "third_party")
+        self.assertEqual(d["answers"], {})
+        self.assertEqual(d["unknown_fields"][0]["category"], "unmapped")
+        self.assertTrue(d["unknown_fields"][0]["resolvable"])
+        self.assertTrue(d["all_resolvable"])
+
+    def test_loose_third_party_words_do_not_make_a_form_unanswerable(self):
+        # real labels that used to skip the whole application as "third_party"
+        for label in ("Where is your home office?", "What was the company stage of your best project?",
+                      "Which location and timezone will you be working from?",
+                      "How many years of experience do you have in the role you are applying to?",
+                      "Will you require employer sponsorship for a visa or work authorization, either now or in the future?",
+                      "We require all colleagues to meet in person 2-4 times a year at company events. Are you willing and able to commit to this?",
+                      "Were you referred by a current employee?", "Do you know anyone at our company?"):
+            code, _, d = self.run_form(label, profile=self.policy_on())
+            for u in d["unknown_fields"]:
+                self.assertNotEqual(u["category"], "third_party", label)
+                self.assertTrue(u["resolvable"], label)
+
+    def test_another_partys_details_stay_third_party(self):
+        for label in ("Hiring manager name", "Emergency contact", "Previous employer's phone", "Company address", "Supervisor email",
+                      "Referee first name", "Referrer's email"):
+            code, _, d = self.run_form(label, profile=self.policy_on())
+            self.assertEqual(d["answers"], {}, label)
+            self.assertEqual(d["unknown_fields"][0]["category"], "third_party", label)
+            self.assertFalse(d["unknown_fields"][0]["resolvable"], label)
+
+    # ---- referees: answered only from facts.referees, parked when missing
+    REFEREES = [{"name": "Ada Example", "email": "ada@example.org", "phone": "+1 555 0100", "address": "1 Example Road, Lagos",
+                 "relationship": "Former manager", "company": "Example Corp", "title": "Engineering Manager"},
+                {"name": "Bola Sample", "email": "bola@example.org"}]
+
+    def test_referee_fields_without_referees_park_instead_of_skipping(self):
+        for label in ("Referee Name 1", "Referee Email 2", "Referee Mobile Number 1", "Referee Address 2"):
+            code, _, d = self.run_form(label, profile=self.policy_on())
+            u = d["unknown_fields"][0]
+            self.assertEqual((d["answers"], u["category"], u["question_key"], u["resolvable"]), ({}, "referee", "references", True), label)
+            self.assertTrue(d["all_resolvable"], label)
+
+    def test_referee_fields_are_answered_from_the_profile_referees(self):
+        prof = self.profile(facts={"referees": self.REFEREES})
+        want = {"Referee Name 1": "Ada Example", "Referee Email 1": "ada@example.org", "Referee Mobile Number 1": "+1 555 0100",
+                "Referee Address 1": "1 Example Road, Lagos", "Referee Name 2": "Bola Sample", "Referee Email 2": "bola@example.org",
+                "Second referee's e-mail address": "bola@example.org", "Job title of referee 1": "Engineering Manager",
+                "Referee 1 position": "Engineering Manager",
+                "Reference #1 company": "Example Corp", "Referee relationship to you": "Former manager"}
+        fields = [{"label": k, "required": True, "kind": "text"} for k in want]
+        code, _, d = rules.check_form({"fields": fields}, prof)
+        self.assertEqual((code, d["answers"]), (None, want))
+        self.assertTrue(all(f["category"] == "referee" and "facts.referees" in f["source"] for f in d["fields"]))
+
+    def test_a_referee_or_detail_the_profile_lacks_parks_and_is_never_filled_with_the_candidates_own(self):
+        prof = self.profile(facts={"referees": self.REFEREES})
+        for label in ("Referee Mobile Number 2", "Referee Name 3", "Referee Email 3"):  # no phone for the second, no third referee
+            code, _, d = self.run_form(label, profile=prof)
+            self.assertEqual(d["answers"], {}, label)
+            self.assertEqual((d["unknown_fields"][0]["question_key"], d["unknown_fields"][0]["resolvable"]), ("references", True), label)
+        # the candidate's own e-mail/phone/name never lands in a referee field, with or without referees configured
+        for prof in (self.profile(), self.profile(facts={"referees": []})):
+            for label in ("Referee Email 1", "Referee Name 1", "Reference phone number"):
+                code, _, d = self.run_form(label, profile=prof)
+                self.assertEqual(d["answers"], {}, label)
+
+    def test_a_repeated_referee_label_is_never_filled(self):
+        # review regression: two unnumbered blocks would both get referee 1
+        prof = self.profile(facts={"referees": self.REFEREES})
+        fields = [{"label": l, "required": True, "kind": "text"} for l in ("Reference name", "Reference email", "Reference name", "Reference email")]
+        code, _, d = rules.check_form({"fields": fields}, prof)
+        self.assertEqual(d["answers"], {})
+        self.assertEqual({u["question_key"] for u in d["unknown_fields"]}, {"references"})
+        code, _, d = self.run_form("Referee title", profile=prof)  # may be an honorific: not answered with a job title
+        self.assertEqual(d["answers"], {})
+
+    def test_optional_or_non_text_referee_fields_are_not_filled(self):
+        prof = self.profile(facts={"referees": self.REFEREES})
+        code, _, d = rules.check_form({"fields": [{"label": "Referee Email 1", "required": False, "kind": "text"}]}, prof)
+        self.assertEqual((code, d["answers"], d["blank_optional"]), (None, {}, ["Referee Email 1"]))
+        code, _, d = self.run_form("Please upload a file containing 2-3 professional references", "file", profile=prof)
+        self.assertEqual(d["answers"], {})  # an upload is never produced from the profile
+        code, _, d = self.run_form("Please list two professional references", "textarea", profile=prof)
+        self.assertEqual((d["answers"], d["unknown_fields"][0]["question_key"]), ({}, "references"))  # free-form: parked, not composed
+        code, _, d = self.run_form("Referee relationship to you", "select", ["Manager", "Colleague"], profile=prof)
+        self.assertEqual((d["answers"], d["unknown_fields"][0]["resolvable"]), ({}, False))  # a choice is never guessed
+
+    # ---- self-identification: decline when possible, the user's stated answer when not, otherwise parked
+    def test_required_self_identification_without_a_decline_option_parks_per_topic(self):
+        for label, opts, key in (("Gender", ["Male", "Female"], "eeo:gender"), ("Sex", ["Male", "Female", "Other"], "eeo:gender"),
+                                 ("Pronouns", ["Him/Mr.", "Her/Ms."], "eeo:pronouns"), ("What is your gender identity?", ["Man", "Woman"], "eeo:gender"),
+                                 ("Veteran Status", ["I am a veteran", "I am not a veteran"], "eeo:veteran"),
+                                 ("Please indicate your race or ethnicity", ["Asian", "Black or African", "White / European"], "eeo:ethnicity")):
+            u = self.unknown(label, key, "select", opts, category="eeo")
+            self.assertTrue(u["resolvable"], label)
+        # anything that is not the bare question (several topics, a yes/no question, a sentence) stays as it was: never parked
+        for label, opts in (("Gender and ethnicity", ["A", "B"]), ("Self-identification", ["A", "B"]), ("Veteran Status", ["Yes", "No"]),
+                            ("Do you have a disability?", ["Yes", "No"]), ("Are you the spouse of a military service member?", ["Yes", "No"])):
+            self.assertFalse(self.unknown(label, "eeo", "select", opts, category="eeo")["resolvable"], label)
+
+    def test_a_stated_self_identification_never_answers_a_different_question(self):
+        # review regression: the value is a statement about the person; a label that only contains the word is another question
+        prof = self.profile(facts={"self_identification": {"disability": ["Yes", "I have a disability"], "veteran": "No", "gender": "Male",
+                                                           "ethnicity": "No"}})
+        for label, kind, opts in (
+                ("Describe your experience building tools for users with disabilities", "textarea", None),
+                ("Is gender equality important to you? Tell us about it", "textarea", None),
+                ("Have you worked on accessibility for people with a disability?", "radio", ["Yes", "No"]),
+                ("Do you require any accommodations due to a disability?", "radio", ["Yes", "No"]),
+                ("Do you have a disability or health condition that requires adjustments at interview?", "radio", ["Yes", "No"]),
+                ("Do you have any military service obligations that may affect your availability?", "radio", ["Yes", "No"]),
+                ("Are you the spouse of a military service member?", "radio", ["Yes", "No"]),
+                ("Are you Hispanic or Latino?", "radio", ["Yes", "No"]),
+                ("Do you have a disability?", "radio", ["Yes", "No"]),
+                ("Gender", "textarea", None)):
+            code, _, d = self.run_form(label, kind, opts, profile=prof)
+            self.assertEqual(d["answers"], {}, label)
+
+    def test_every_way_of_declining_beats_the_stated_answer(self):
+        prof = self.profile(facts={"self_identification": {"gender": "Male"}})
+        for decline in ("I do not want to answer", "I don't want to answer", "Not specified", "No answer", "Undisclosed", "I prefer to not answer",
+                        "Opt out", "Prefer not to say", "Decline to self-identify", "I'd rather not say", "Choose not to disclose"):
+            code, _, d = self.run_form("Gender", "select", ["Male", "Female", decline], profile=prof)
+            self.assertEqual((code, d["answers"]), (None, {"Gender": decline}), decline)
+
+    def test_decline_option_always_wins_over_a_stated_answer(self):
+        prof = self.profile(facts={"self_identification": {"gender": "Male"}})
+        code, _, d = self.run_form("Gender", "select", ["Male", "Female", "Prefer not to say"], profile=prof)
+        self.assertEqual((code, d["answers"]), (None, {"Gender": "Prefer not to say"}))
+        code, _, d = rules.check_form({"fields": [{"label": "Gender", "required": False, "kind": "select", "options": ["Male", "Female"]}]}, prof)
+        self.assertEqual((code, d["answers"]), (None, {}))  # optional: left blank, nothing disclosed
+
+    def test_stated_self_identification_answers_a_required_question_with_no_decline_option(self):
+        prof = self.profile(facts={"self_identification": {"gender": "male", "pronouns": ["he/him", "Him/Mr."]}})
+        code, _, d = self.run_form("Gender", "select", ["Male", "Female"], profile=prof)
+        self.assertEqual((code, d["answers"]), (None, {"Gender": "Male"}))
+        self.assertIn("facts.self_identification.gender", d["fields"][0]["source"])
+        code, _, d = self.run_form("Pronouns", "select", ["Him/Mr.", "Her/Ms."], profile=prof)
+        self.assertEqual(d["answers"], {"Pronouns": "Him/Mr."})
+        code, _, d = self.run_form("What are your pronouns?", "text", profile=prof)
+        self.assertEqual(d["answers"], {"What are your pronouns?": "he/him"})
+        # a stated value that is none of the options is never forced onto one
+        u = self.unknown("Gender", "eeo:gender:options", "select", ["Man", "Woman"], category="eeo", profile=prof)
+        self.assertTrue(u["resolvable"])
+        # other topics the user did not state are still asked, never inferred
+        u = self.unknown("Disability Status", "eeo:disability", "select", ["I have a disability", "I do not have a disability"], category="eeo", profile=prof)
+        self.assertTrue(u["resolvable"])
+
+    def test_essay_prompts_hidden_by_third_party_words_are_narratives(self):
+        for label in ("Please share your reason for applying for this position.",
+                      "What measurable results have you achieved in your previous role or personal projects?",
+                      "Why did you apply to our company?"):
+            code, _, d = self.run_form(label, "textarea", profile=self.policy_on())
+            self.assertEqual([g["label"] for g in d["generate"]], [label.rstrip("*").strip()], label)
+            self.assertEqual(d["unknown_fields"], [], label)
 
     def test_tech_years_keyed_per_technology_without_any_facts(self):
         bare = self.profile(facts=None, experience=[{"name": "Example Corp", "kind": "employment", "cvs": ["generalist"]}])
@@ -359,7 +511,10 @@ class FactsFormTests(unittest.TestCase):
         u = self.unknown("Referrer's email", "third_party", category="third_party")
         self.assertFalse(u["resolvable"])
         self.unknown("Hiring manager name", "third_party")
-        self.unknown("Previous employer", "third_party")
+        self.unknown("Previous employer's phone", "third_party")
+        u = self.unknown("Previous employer", "label:previous employer")  # the candidate's own history: asked, never guessed
+        self.assertTrue(u["resolvable"])
+        self.assertEqual(self.answer("Please list your most recent Employer here."), "Example Corp")
 
     def test_current_role_without_facts_is_resolvable_not_third_party(self):
         u = self.unknown("Current employer", "current_role", profile=self.profile(facts=None, experience=[{"name": "Example Corp", "kind": "employment", "cvs": ["generalist"]}]), category="current_role")
@@ -519,7 +674,7 @@ class FactsFormTests(unittest.TestCase):
         u = self.unknown("Country", "country:options", "radio", ["United States", "Canada"], category="answer_not_in_options")
         self.assertTrue(u["resolvable"])
         self.unknown("Years of experience", "years_experience_total:options", "select", ["0-10", "5-15"], category="answer_not_in_options")
-        self.assertFalse(self.unknown("Gender", "eeo", "select", ["Male", "Female"], category="eeo")["resolvable"])
+        self.assertTrue(self.unknown("Gender", "eeo:gender", "select", ["Male", "Female"], category="eeo")["resolvable"])
         self.assertTrue(self.unknown("Security clearance level", "security_clearance", category="security_clearance")["resolvable"])
         self.assertTrue(self.unknown("Have you ever been convicted of a crime?", "criminal_record", "radio", ["Yes", "No"])["resolvable"])
 
@@ -626,6 +781,20 @@ class OptionsUnverifiedTests(FactsFormTests):
         self.assertEqual(u["category"], "options_unverified")
         self.assertFalse(u["resolvable"])
         self.assertFalse(d["all_resolvable"])  # never parked for the user to answer
+
+    def test_unverified_options_next_to_answerable_unknowns_is_a_retry_not_a_rejection(self):
+        # PayPay case: unread dropdowns plus a question the user could answer used to be a permanent skip
+        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+                  {"label": "Favourite colour", "required": True, "kind": "text"}]
+        code, _, d = rules.check_form({"fields": fields}, self.profile())
+        self.assertEqual(code, "SKIPPED_FORM_EXTRACTION_UNVERIFIED")
+        self.assertFalse(d["all_resolvable"])  # a half-read form is never parked
+
+    def test_unverified_options_next_to_a_truly_unanswerable_field_stays_a_permanent_skip(self):
+        fields = [{"label": "Country of legal residence", "required": True, "kind": "select", "options": [], "options_unverified": True},
+                  {"label": "Emergency contact phone", "required": True, "kind": "text"}]
+        code, _, d = rules.check_form({"fields": fields}, self.profile())
+        self.assertEqual(code, "SKIPPED_UNKNOWN_MANDATORY_FIELD")
 
     def test_unverified_empty_options_optional_field_is_left_blank(self):
         code, _, d = self.field_unverified(required=False)
@@ -783,8 +952,8 @@ class DerivedAnswersTests(unittest.TestCase):
             self.assertEqual(self.answer(label, job_title="Senior Backend Engineer"), "Senior Backend Engineer", label)
         code, _, d = self.run_form("Position applying for", job_title="Senior Backend Engineer")
         self.assertEqual(d["fields"][0]["source"], "vacancy title")
-        # still a third party / unknown when it is not the role question
-        self.unknown("Which location are you applying for?", "third_party")
+        # still unknown (never the vacancy title) when it is not the role question
+        self.unknown("Which location are you applying for?", "label:which location are you applying for")
 
     def test_applied_role_choice_field(self):
         opts = ["Frontend Engineer", "Senior Backend Engineer", "Designer"]

@@ -5,6 +5,7 @@ Policy is never re-implemented here: the structured facts are mapped onto the in
 compensation) and ``jobflow.qualify``. A card is rejected only on a clear verdict (see REJECT_CODES); anything unverified,
 ambiguous or unreadable stays a candidate."""
 import datetime
+import html as htmllib
 import json
 import re
 import time
@@ -30,14 +31,23 @@ US_STATES = {s.lower() for s in (
     "south dakota", "west virginia", "district of columbia"}
 CA_PROVINCES = {"alberta", "british columbia", "manitoba", "new brunswick", "newfoundland and labrador", "nova scotia", "ontario",
                 "prince edward island", "quebec", "saskatchewan"}
-ENGINEERING_TOKENS = re.compile(
-    r"engineer|developer|programmer|architect|devops|\bsre\b|software|technical|technology|full[\s-]?stack|front[\s-]?end|back[\s-]?end|"
-    r"machine learning|\bml\b|\bai\b|\bllm\b|data scien|research|scientist|infrastructure|platform|security|\bqa\b|sdet|\bcto\b|"
-    r"member of technical|founding", re.I)
 
 
 def _s(v):
     return "" if v is None else str(v).strip()
+
+
+DESCRIPTION_MAX = 6000
+
+
+def plain_text(html, limit=DESCRIPTION_MAX):
+    """A JobPosting description (HTML) as plain text: block tags become line breaks, entities are decoded, trimmed to ``limit``."""
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", _s(html))
+    text = re.sub(r"(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>", "\n", text)
+    text = htmllib.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"[ \t\r\f\v\u00a0]+", " ", text)
+    text = re.sub(r" ?\n[ \n]*", "\n", text).strip()
+    return text[:limit]
 
 
 # ------------------------------------------------------------------ JSON-LD -> rule inputs
@@ -160,14 +170,11 @@ def closed_reason(posting, now=None):
 
 
 def off_discipline(ctx, title):
-    """True when the title matches no CV category/keyword of cv-selection.json and carries no engineering word at all."""
-    if not _s(title) or ENGINEERING_TOKENS.search(title):
-        return False
+    """cv.title_off_discipline against the workspace's cv-selection.json (None when it cannot be read)."""
     try:
-        scores, _d = cvmod.score_cvs(title, "", None, workspace=ctx.workspace)
-    except (OSError, ValueError, KeyError):
-        return False
-    return not any(v > 0 for v in scores.values())
+        return cvmod.title_off_discipline(title, cvmod.load_selection(ctx.workspace))
+    except (OSError, ValueError):
+        return None
 
 
 # ------------------------------------------------------------------ command
@@ -199,6 +206,72 @@ def _record_reject(conn, run_id, source_id, url, apply_url, employer, title, cou
     sk = ops.skip_record(conn, {"job_id": jid, "run_id": run_id, "url": url, "employer": employer, "title": title, "source_id": source_id,
                                 "country": country, "code": code, "phase": "qualification", "reason": reasons})
     return {"url": url, "code": code, "reason": "; ".join(reasons), "job_id": sk.get("job_id") or jid}
+
+
+BACKFILL_TIMEOUT_S = 8  # `run next` calls backfill inline: a slow board must not make the run wait
+
+
+def http_source(conn, source_id):
+    return _s(_source_extra(conn, source_id).get("fetch")) == "http_jsonld"
+
+
+def backfill(ctx, run_id, job_id):
+    """Give a stored NEW job of an HTTP board the description it was stored without, with one HTTP request to its board
+    page, so the agent can qualify it from `opp get` without a browser. A vacancy the board no longer serves (HTTP 404/410,
+    validThrough in the past) is closed here. Returns None when the job needs nothing (not NEW, already described, not an
+    HTTP board), else {job_id, result: described|closed|unreadable, reason?}. Changes nothing else about the job."""
+    conn = ctx.conn
+    r = conn.execute("SELECT job_id, status, job_url, title, employer, source_id, country, description, notes FROM opportunities WHERE job_id=?",
+                     (job_id,)).fetchone()
+    if (not r or r["status"] != "NEW" or _s(r["description"]) or not re.match(r"^https?://", _s(r["job_url"]), re.I)
+            or not http_source(conn, r["source_id"])):
+        return None
+
+    def changed():
+        """The request can take seconds: another session may have picked the job up meanwhile. Then nothing is written."""
+        now = conn.execute("SELECT status, description FROM opportunities WHERE job_id=?", (job_id,)).fetchone()
+        return not now or now["status"] != "NEW" or bool(_s(now["description"]))
+
+    def unreadable(reason):
+        return {"job_id": job_id, "result": "unreadable", "reason": reason}
+
+    def closed(reason):
+        if changed():
+            return unreadable("the job changed while its page was being fetched")
+        ops.skip_record(conn, {"job_id": job_id, "run_id": run_id, "url": r["job_url"], "employer": r["employer"], "title": r["title"],
+                               "source_id": r["source_id"], "country": r["country"], "code": "SKIPPED_VACANCY_CLOSED", "phase": "qualification",
+                               "reason": "%s (checked over HTTP before dispatch, no browser used)" % reason})
+        return {"job_id": job_id, "result": "closed", "reason": reason}
+
+    fetch.pause()
+    try:
+        page = fetch.get(r["job_url"], timeout=BACKFILL_TIMEOUT_S)
+    except fetch.FetchError as exc:
+        if exc.status in (404, 410):
+            return closed("detail page returned HTTP %s" % exc.status)
+        return unreadable(str(exc))
+    posting = fetch.parse_jsonld_jobposting(page)
+    if posting is None:
+        return unreadable("no JobPosting JSON-LD on the board page")
+    # a redirect or a "similar jobs" page can serve some OTHER vacancy: only the stored one may close this job or describe it
+    org = posting.get("hiringOrganization")
+    employer = _s(org.get("name") if isinstance(org, dict) else org)
+    if not _s(r["title"]) or ops.norm_title(posting.get("title")) != ops.norm_title(r["title"]) or (
+            _s(r["employer"]) and employer and ops.norm_employer(employer) != ops.norm_employer(r["employer"])):
+        return unreadable("the page describes %r, not the stored vacancy %r" % (_s(posting.get("title")), _s(r["title"])))
+    gone = closed_reason(posting)
+    if gone:
+        return closed(gone)
+    description = plain_text(posting.get("description"))
+    if not description:
+        return unreadable("the posting has no description")
+    if changed():
+        return unreadable("the job changed while its page was being fetched")
+    fields = {"description": description}
+    if not _s(r["notes"]) or _s(r["notes"]).startswith("prefetch:"):  # only the crawl's own note is replaced
+        fields["notes"] = "prefetch: description fetched over HTTP: qualify from the stored record, no browser needed until applying"
+    ops.opp_set(conn, job_id, fields, run_id)
+    return {"job_id": job_id, "result": "described"}
 
 
 def prefetch(ctx, j):
@@ -276,6 +349,7 @@ def prefetch(ctx, j):
                                           "employer": None, "status": None, "location_facts": None, "note": "no JobPosting JSON-LD: open it in the browser"})
                 return
             title = _s(posting.get("title"))
+            description = plain_text(posting.get("description"))
             org = posting.get("hiringOrganization")
             employer = _s(org.get("name") if isinstance(org, dict) else org)
             apply_url = fetch.extract_apply_url(page, posting, card)
@@ -295,10 +369,11 @@ def prefetch(ctx, j):
                                  "checks": ["platform", "geography", "compensation"]}, prof, excluded, fx_fn, cr, cs)
             facts = jobflow.derive_facts({"geo": geo, "compensation": comp or {}}, ev)
             closed = closed_reason(posting)
+            off = None if closed else off_discipline(ctx, title)
             if closed:
                 code, reasons = "SKIPPED_VACANCY_CLOSED", [closed]
-            elif off_discipline(ctx, title):
-                code, reasons = "SKIPPED_TECHNICAL_MISMATCH", ["title %r matches no CV category or keyword and names no engineering role" % title]
+            elif off:
+                code, reasons = "SKIPPED_TECHNICAL_MISMATCH", ["title %r matches no CV category or keyword and %s" % (title, off)]
             else:
                 code, reasons = _first_reject(ev)
             if code:
@@ -308,10 +383,12 @@ def prefetch(ctx, j):
             upsert = ops.opp_upsert(conn, dict(
                 {k: v for k, v in facts.items() if k in ops.OPP_TEXT_FIELDS},
                 job_url=card, application_url=apply_url or "", gross_monthly_usd=facts.get("gross_monthly_usd"), employer=employer, title=title, country=country, source_id=source_id,
-                posted_at=_s(posting.get("datePosted")), run_id=run_id, status="NEW",
-                notes="prefetch: JSON-LD facts only; description not read, technical fit not scored"))
+                posted_at=_s(posting.get("datePosted")), run_id=run_id, status="NEW", description=description,
+                notes=("prefetch: structured facts and the description are stored: qualify from them, no browser needed until applying"
+                       if description else "prefetch: JSON-LD facts only; description not read, technical fit not scored")))
             jid = upsert["job_id"]
             item = {"job_id": jid, "url": card, "apply_url": apply_url, "title": title, "employer": employer, "status": "NEW",
+                    "description_stored": bool(description),
                     "location_facts": dict(geo, applicant_locations=applicant, geo_check=ev["checks"]["geography"]["status"],
                                            geo_reasons=ev["checks"]["geography"]["reasons"])}
             if comp:

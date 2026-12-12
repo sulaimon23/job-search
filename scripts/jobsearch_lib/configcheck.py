@@ -187,7 +187,9 @@ def emails_as_drafts(prof):
 
 
 FACT_KEYS = ("expected_compensation", "current_role", "skill_years", "availability", "work_authorization", "nationality", "local_eligibility",
-             "over_18", "willing_to_travel", "standard_hours_ok", "skills")
+             "over_18", "willing_to_travel", "standard_hours_ok", "skills", "self_identification", "referees")
+SELF_ID_TOPICS = ("gender", "pronouns", "ethnicity", "disability", "veteran", "orientation")  # rules.EEO_TOPICS
+REFEREE_KEYS = ("name", "email", "phone", "address", "relationship", "company", "title")  # rules.REFEREE_DETAILS
 FACT_BOOL_KEYS = ("over_18", "willing_to_travel", "standard_hours_ok")
 FACT_PERIODS = ("month", "year", "hour")
 NYSC_STATUSES = ("completed", "exempted", "not_completed")
@@ -282,6 +284,29 @@ def _check_facts(errors, warnings, facts):
             errors.append("facts.local_eligibility.nysc_status: expected one of %s, got %r" % ("/".join(NYSC_STATUSES), le["nysc_status"]))
         if "nimc_slip" in le and not isinstance(le["nimc_slip"], bool):
             errors.append("facts.local_eligibility.nimc_slip: expected true or false, got %r" % (le["nimc_slip"],))
+    si = obj("self_identification")
+    if si is not None:
+        for k, v in si.items():
+            if k not in SELF_ID_TOPICS:
+                errors.append("facts.self_identification.%s: unknown topic (expected one of %s)" % (k, ", ".join(SELF_ID_TOPICS)))
+            elif not ((isinstance(v, str) and v.strip()) or (isinstance(v, list) and v and all(isinstance(x, str) and x.strip() for x in v))):
+                errors.append("facts.self_identification.%s: expected a non-empty string or a list of non-empty strings, got %r" % (k, v))
+    if "referees" in facts:
+        rf = facts["referees"]
+        if not isinstance(rf, list):
+            errors.append("facts.referees: expected an array of {name, email?, phone?, address?, relationship?, company?, title?}, got %s" % _kind(rf))
+        else:
+            for i, e in enumerate(rf):
+                if not isinstance(e, dict):
+                    errors.append("facts.referees[%d]: expected an object, got %s" % (i, _kind(e)))
+                    continue
+                if not isinstance(e.get("name"), str) or not e["name"].strip():
+                    errors.append("facts.referees[%d].name: expected a non-empty string" % i)
+                for k, v in e.items():
+                    if k not in REFEREE_KEYS:
+                        errors.append("facts.referees[%d].%s: unknown key (expected %s)" % (i, k, ", ".join(REFEREE_KEYS)))
+                    elif not isinstance(v, str) or not v.strip():
+                        errors.append("facts.referees[%d].%s: expected a non-empty string, got %r" % (i, k, v))
 
 
 def _check_answers_policy(errors, ap):

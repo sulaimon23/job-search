@@ -376,7 +376,20 @@ def residence_quote(g):
     """``geo.residence_requirement_quote``: the post's own sentence saying applicants must be located in, or the work must
     be performed in, the countries of ``requires_residence_in``. Without it ``requires_residence_in`` never blocks."""
     q = g.get("residence_requirement_quote") if isinstance(g, dict) else None
-    return q.strip()[:300] if isinstance(q, str) and q.strip() else ""
+    q = q.strip()[:300] if isinstance(q, str) and q.strip() else ""
+    return q if _REQUIREMENT_RX.search(q) else ""
+
+
+# The words that make a sentence a requirement. A quote without any of them ("Remote (United States)", "Remote - US",
+# "Remote within Canada", "$150,000 - $210,000 USD", "Berlin, Germany") is a location label or unrelated text pasted into
+# the quote field: it names where the role is and never blocks, exactly like a missing quote.
+_REQUIREMENT_RX = re.compile(
+    r"\bmust\b|\brequire[sd]?\b|\brequirements?\b|\bneeds?\s+to\b|\b(have|has)\s+to\b|\bshould\s+be\b|\bonly\b|\bexclusively\b|\beligib|"
+    r"\bresid(e|es|ing|ent|ents|ency|ence)\b|\bcitizens?\b|\bauthori[sz]|\bperform(ed)?\b|\bhome\s+base\b|"
+    r"\b(be|are|is|currently|you.re|applicants?|candidates?|employees?|staff)\s+(physically\s+|currently\s+)?(based|located|living|domiciled)\s+(in|within)\b|"
+    r"\b(live|living)\s+(in|within)\b|\b(applicants?|candidates?)\s+(in|from|within|outside)\b|-based\s+(candidates?|applicants?|talent)\b|"
+    r"\bcan(not|.t)\b|\bunable\s+to\b|\bnot\s+(able|open|available|eligible|considering|accepting|hiring|sponsor)|"
+    r"\brestricted\s+to\b|\blimited\s+to\b|\bopen\s+to\b", re.I)
 
 
 def accepts_relocation(profile):
@@ -613,7 +626,10 @@ def _rx(p):
     return re.compile(p, re.I)
 
 
-DECLINE_RX = re.compile(r"decline|prefer not|don.?t wish|do not wish|rather not|not to (say|disclose|answer)", re.I)
+DECLINE_RX = re.compile(r"decline|prefer not|prefer to not|don.?t wish|do not wish|wish not|rather not|choose not to|"
+                        r"(don.?t|do not) want to (say|answer|disclose|specify|share|state|provide|identify)|"
+                        r"not to (say|disclose|answer|specify|state|declare|share|identify)|\bno answer\b|not specified|undisclosed|"
+                        r"\bopt[- ]?out\b|withhold", re.I)
 QUESTION_RX = re.compile(r"^(are|am|do|does|did|is|was|were|can|could|will|would|have|has|had|should|may|might|shall)\b", re.I)
 NUM_TYPES = (int, float)
 YES_NO = {"yes", "no", "y", "n", "true", "false"}
@@ -643,11 +659,11 @@ _FIRST_CATEGORIES = ("applied_role", "current_role", "third_party")  # checked f
 # "Current role start date", "Why are you leaving your current role?" etc. are something else and must not be answered from it.
 _CR_PREFIX = r"(?:current|most\s+recent|latest|present)(?:\s*(?:/|or)\s*(?:current|most\s+recent|latest|present))?"
 _CURRENT_ROLE_WHOLE_RX = re.compile(
-    r"(?:name\s+of\s+)?(?:the\s+|your\s+)?" + _CR_PREFIX + r"\s+(?:job\s+)?(?:employer|company|organi[sz]ation|title|position|role)(?:\s+(?:name|title))?")
+    r"(?:(?:please\s+)?(?:list|state|name|enter|provide|specify|indicate)\s+|(?:what|who)\s+(?:is|was)\s+)?"  # "Please list your most recent employer here"
+    r"(?:name\s+of\s+)?(?:the\s+|your\s+)?" + _CR_PREFIX + r"\s+(?:job\s+)?(?:employer|company|organi[sz]ation|title|position|role)(?:\s+(?:name|title))?"
+    r"(?:\s+here)?")
 _PRIVACY_NOTICE_RX = re.compile(r"\bprivacy\s+(notice|policy|statement)\b|\bdata\s+(protection|privacy)\s+(notice|policy)\b|\bgdpr\b|\bterms\s+(and|&)\s+conditions\b|\bterms\s+of\s+(use|service)\b")
 _THIRD_PARTY_DETAIL_RX = re.compile(r"\b(e-?mail|phone|linkedin|address)\b")
-# an unanchored third_party hit on one of these is really the more specific category
-_SPECIFIC_OVER_THIRD_PARTY = ("current_salary", "availability_notice", "consent_declaration", "applied_role")
 
 
 _ACK_LABEL_RX = re.compile(r"\bi\s+(?:have\s+)?(?:read|acknowledge|agree|accept|consent)\b|\bi\s+understand\b")
@@ -666,6 +682,7 @@ def _is_acknowledgement_field(nlabel, kind, options):
 
 def _match_unknown(nlabel, entries, kind=None, options=None):
     ordered = [e for c in _FIRST_CATEGORIES for e in entries if e.get("category") == c] + [e for e in entries if e.get("category") not in _FIRST_CATEGORIES]
+    loose_third_party = None
     for e in ordered:
         for p in e.get("patterns", []):
             if _rx(p).search(nlabel):
@@ -675,6 +692,14 @@ def _match_unknown(nlabel, entries, kind=None, options=None):
                     consent = next((n for n in entries if n.get("category") == "consent_declaration"), None)
                     if consent:
                         return consent  # "I acknowledge the Candidate Privacy Notice" is a consent field, not a request for a third party's details
+                if e.get("category") == "third_party" and (not _THIRD_PARTY_PERSON_RX.search(nlabel) or _SELF_QUESTION_RX.search(nlabel)):
+                    # A third_party pattern is broad on purpose ("company", "previous", "office", "applying for"), but only a
+                    # request for ANOTHER PERSON's details is one the candidate can never answer. Any other hit ("Will you
+                    # require employer sponsorship?", "Where is your home office?", "What did you achieve in your previous
+                    # role?") and any yes/no question put to the candidate ("Are you willing to meet colleagues in person?")
+                    # is the candidate's own question: let every other category claim it, in the normal order.
+                    loose_third_party = loose_third_party or e
+                    break
                 if (e.get("category") == "consent_declaration" and _PRIVACY_NOTICE_RX.search(nlabel) and _THIRD_PARTY_PERSON_RX.search(nlabel)
                         and not _is_acknowledgement_field(nlabel, kind, options)):
                     tp = next((n for n in entries if n.get("category") == "third_party"), None)
@@ -682,23 +707,22 @@ def _match_unknown(nlabel, entries, kind=None, options=None):
                         return tp  # "Reference contact (privacy notice applies)": a referee's details, not a consent
                 if e.get("category") == "current_role" and not _CURRENT_ROLE_WHOLE_RX.fullmatch(nlabel):
                     break  # not the bare current-employer/title question: let the normal category order decide
-                if e.get("category") == "third_party" and not _THIRD_PARTY_PERSON_RX.search(nlabel):
-                    for n in entries:
-                        if n.get("category") in _SPECIFIC_OVER_THIRD_PARTY and any(_rx(q).search(nlabel) for q in n.get("patterns", [])):
-                            return n
-                    # "Why do you want to work at our company?" is an essay prompt, not a request for someone else's details.
-                    narrative = next((n for n in entries if n.get("category") == "narrative"
-                                      and any(_rx(q).search(nlabel) for q in n.get("patterns", []))), None)
-                    if narrative:
-                        return narrative
                 if e.get("category") == "narrative" and _NARRATIVE_PERSON_RX.search(nlabel):
                     tp = next((n for n in entries if n.get("category") == "third_party"), None)
                     if tp:
                         return tp
                 return e
+    if loose_third_party is not None and _THIRD_PARTY_DETAIL_RX.search(nlabel):
+        # no other category claimed it and it asks for contact details of the entity the pattern named ("Company address",
+        # "Previous employer phone"): never the candidate's own details, so it must not reach the known answers
+        return loose_third_party
+    # Otherwise it is an ordinary question: the known answers get a chance and, unanswered, it is `unmapped`, which parks the
+    # job for /job-search-answers instead of skipping it for good.
     return None
 
 
+# a yes/no question put to the candidate, at the start of the label or of a later sentence
+_SELF_QUESTION_RX = re.compile(r"(?:^|[.!?:;]\s+)(?:are|do|did|have|can|could|will|would)\s+you\b", re.I)
 # Labels about another person's details stay third_party even when phrased as an essay prompt ("Tell us about your referrer").
 _THIRD_PARTY_PERSON_RX = re.compile(
     r"\b(referr|referee|recruiter|manager|supervisor|emergency|next\s+of\s+kin|spouse|guardian|parents?|relative|colleague|"
@@ -1660,6 +1684,79 @@ NARRATIVE_GROUNDING = {"sources": ["cv_text", "profile.experience", "listing_tex
 UNRESOLVABLE_CATEGORIES = ("third_party", "external_task", "eeo", "unlabelled", "options_unverified")
 
 
+# ---------------------------------------------------------------- self-identification and referees: answered only from what the user stated
+# A required self-identification question with no way to decline used to end the application. It is the user's choice, so it
+# is parked under `eeo:<topic>` and answered from facts.self_identification.<topic>. Whenever the form offers a decline
+# option that option is used and the stated value is never disclosed. The stated value is a statement about the person, so
+# it only ever answers a label that IS the bare question ("Gender", "What is your gender identity?", "Veteran status"),
+# matched whole. A label that merely contains the word ("Describe your experience building tools for users with
+# disabilities", "Do you require accommodations due to a disability?", "Are you the spouse of a military service member?")
+# or a yes/no question is a different question: it is never answered from it and stays as it was (not parked).
+_EEO_ASK = (r"(?:please\s+(?:indicate|select|specify|state|choose|provide)\s+|what\s+(?:is|are)\s+|which\s+|"
+            r"how\s+do\s+you\s+(?:identify|describe)\s+)?(?:your\s+|my\s+)?")
+EEO_TOPICS = (
+    ("gender", r"(?:gender|sex)(?:\s+identity)?|gender\s+do\s+you\s+identify\s+(?:as|with)"),
+    ("pronouns", r"(?:preferred\s+|personal\s+|gender\s+)?pronouns?"),
+    ("ethnicity", r"(?:race|ethnicity|ethnic\s+(?:origin|background|group))(?:\s*(?:/|or|and|&)\s*(?:race|ethnicity|ethnic\s+origin))?"),
+    ("disability", r"disability(?:\s+status)?"),
+    ("veteran", r"(?:protected\s+)?veteran(?:\s+status)?"),
+    ("orientation", r"sexual\s+orientation"))
+_EEO_TOPIC_RXS = tuple((name, re.compile(_EEO_ASK + "(?:%s)" % rx)) for name, rx in EEO_TOPICS)
+
+
+def eeo_topic(nlabel):
+    """The self-identification topic a label asks for when the whole label is that bare question, else None."""
+    return next((name for name, rx in _EEO_TOPIC_RXS if rx.fullmatch(nlabel or "")), None)
+
+
+def self_identification(facts, topic):
+    """The user's stated answers for a topic, in order of preference (a string or a list of acceptable spellings)."""
+    si = facts.get("self_identification") if isinstance(facts, dict) else None
+    v = si.get(topic) if isinstance(si, dict) else None
+    return [x.strip() for x in ([v] if isinstance(v, str) else v if isinstance(v, list) else []) if isinstance(x, str) and x.strip()]
+
+
+# "Referee Name 1", "Reference 2 email", "First referee's phone number", "Email of referee 1": one detail of one referee.
+# Anything looser ("Please list two references", an upload, "Referral code", "Reference number") is not parsed and stays a
+# third-party field nobody answers ahead of time.
+REFEREE_DETAILS = (
+    ("email", r"e-?mail(?:\s+address)?"),
+    ("phone", r"mobile\s+number|mobile\s+phone(?:\s+number)?|cell(?:\s+phone)?(?:\s+number)?|phone(?:\s+number)?|telephone(?:\s+number)?|contact\s+number|mobile"),
+    ("name", r"(?:full\s+)?name"),
+    ("address", r"(?:postal\s+|mailing\s+|contact\s+|home\s+|work\s+)?address"),
+    ("relationship", r"relationship(?:\s+(?:to|with)\s+(?:you|the\s+(?:candidate|applicant)))?"),
+    ("company", r"company(?:\s+name)?|organi[sz]ation|employer"),
+    ("title", r"job\s+title|position"))  # a bare "title" may be an honorific (Mr/Ms/Dr)
+_REF_DET = "(?:%s)" % "|".join("(?P<%s>%s)" % (name, rx) for name, rx in REFEREE_DETAILS)
+_REF_WORD = r"(?:(?:professional|work|employment|character|personal|academic|business)\s+)?(?:referee|reference)(?:'s|’s)?"
+_REF_ORD = r"(?P<ord>first|1st|second|2nd|third|3rd)"
+_REF_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
+_REF_IDX = r"(?:#\s*|no\.?\s*)?(?P<i%d>[1-9])"
+_REFEREE_RXS = (
+    re.compile(r"(?:%s\s+)?%s(?:\s+%s)?[\s:,–-]*%s(?:\s+%s)?" % (_REF_ORD, _REF_WORD, _REF_IDX % 1, _REF_DET, _REF_IDX % 2)),
+    re.compile(r"%s\s+(?:of|for)\s+(?:the\s+|your\s+)?(?:%s\s+)?%s(?:\s+%s)?" % (_REF_DET, _REF_ORD, _REF_WORD, _REF_IDX % 1)))
+
+
+def referee_field(nlabel):
+    """(1-based referee number, detail) when the whole label asks for one detail of one referee, else None."""
+    for rx in _REFEREE_RXS:
+        m = rx.fullmatch(nlabel or "")
+        if not m:
+            continue
+        g = m.groupdict()
+        idx = [int(g[k]) for k in ("i1", "i2") if g.get(k)] + ([_REF_ORDINALS[g["ord"]]] if g.get("ord") else [])
+        if len(idx) > 1:
+            return None  # "Second referee 1 name": which one is meant is unclear
+        detail = next(name for name, _rx in REFEREE_DETAILS if g.get(name))
+        return (idx[0] if idx else 1), detail
+    return None
+
+
+def referees(facts):
+    r = facts.get("referees") if isinstance(facts, dict) else None
+    return [x for x in r if isinstance(x, dict)] if isinstance(r, list) else []
+
+
 # ---------------------------------------------------------------- answers derived from the profile (no per-user copy needed)
 _DEGREE_PREFIX_RX = re.compile(r"^(?:b\.?\s?sc\.?|b\.?\s?a\.?|b\.?\s?b\.?\s?a\.?|b\.?\s?eng\.?|b\.?\s?tech\.?|m\.?\s?sc\.?|m\.?\s?a\.?|m\.?\s?b\.?\s?a\.?|"
                                r"m\.?\s?eng\.?|m\.?\s?tech\.?|h\.?n\.?d\.?|n\.?d\.?|ph\.?\s?d\.?)(?:\s+(?:in|of))?\s+", re.I)
@@ -1916,7 +2013,12 @@ def builtin_unknown_patterns(profile):
         r"\babout\s+(you|yourself)\b", r"\bintroduce\s+yourself\b", r"\b(short |brief |personal |professional )?(bio|biography|summary|introduction)\b",
         r"^(a\s+)?(personal\s+|short\s+)?(message|cover\s+note|note)(\s+(to|for)\s+(us|the\s+(hiring\s+)?team))?$",
         r"^(any\s+)?(additional|other|further)\s+(information|comments?|details|notes?)(\s+you.*)?$",
-        r"^(a\s+)?(short\s+)?(pitch|headline\s+pitch)$"]})
+        r"^(a\s+)?(short\s+)?(pitch|headline\s+pitch)$",
+        # essay prompts the broad third_party words ("applying for", "previous", "company") used to swallow
+        r"\b(reasons?|motivations?)\s+for\s+(applying|(your\s+)?application|joining|wanting\s+to\s+join)\b",
+        r"\bwhy\s+(did|do|are|would|have)\s+you\b.{0,40}\b(appl(y|ied|ying)|interested|join|want)\b",
+        r"\bmeasurable\s+(results?|impact|outcomes?)\b",
+        r"\b(biggest|greatest|proudest|most\s+significant)\s+(professional\s+|technical\s+|career\s+)?(achievement|accomplishment)s?\b"]})
     return out
 
 
@@ -1994,13 +2096,21 @@ def check_form(form, profile):
     answers, blank, unknown_fields, generate, detail = {}, [], [], [], []
     legal_hit = False
 
-    def mark_unknown(entry, label, required, cat, is_legal, why=None, qkey=None):
+    # a form that repeats one referee label ("Reference name" twice, one per referee block) does not say which referee each
+    # copy is, and answers are keyed by label: such a label is never filled
+    seen_labels = {}
+    for f in fields:
+        if isinstance(f, dict):
+            k = norm_label(re.sub(r"\s+", " ", str(f.get("label") or "")).strip().rstrip("*").strip())
+            seen_labels[k] = seen_labels.get(k, 0) + 1
+
+    def mark_unknown(entry, label, required, cat, is_legal, why=None, qkey=None, resolvable=None):
         if not required:
             blank.append(label)
             entry.update(status="blank_optional", category=cat)
             return False
         qk = qkey or ("label:" + nl if cat in ("unmapped", "unlabelled", "answer_not_in_options", "options_unverified") else cat)
-        resolvable = cat not in UNRESOLVABLE_CATEGORIES
+        resolvable = cat not in UNRESOLVABLE_CATEGORIES if resolvable is None else bool(resolvable)
         unknown_fields.append({"label": label, "category": cat, "legal": is_legal, "question_key": qk, "resolvable": resolvable})
         entry.update(status="unknown", category=cat, legal=is_legal, question_key=qk, resolvable=resolvable)
         if why:
@@ -2030,6 +2140,28 @@ def check_form(form, profile):
                          "field kind %r read with no options after a bounded retry: not yet verified" % kind)
             detail.append(entry)
             continue
+        ref = None if kind in ("file", "declaration") or choice else referee_field(nl)
+        if ref:
+            # one detail of one referee: answered only from facts.referees, never from the candidate's own details; a
+            # missing referee or detail parks the job under `references` (the key free-form "list your references"
+            # questions already park under) so the user can add one, instead of ending the application
+            num, what = ref
+            people = referees(facts)
+            value = people[num - 1].get(what) if num <= len(people) else None
+            if not required:
+                blank.append(label)  # a referee's details are disclosed only where the form demands them
+                entry.update(status="blank_optional", category="referee")
+            elif seen_labels.get(nl, 0) > 1:
+                mark_unknown(entry, label, required, "referee", False, "the form repeats this label, so which referee each copy "
+                             "means is unclear: apply manually or dismiss", "references", resolvable=True)
+            elif isinstance(value, str) and value.strip():
+                answers[label] = value.strip()
+                entry.update(status="answered", value=value.strip(), category="referee", source="profile facts (facts.referees[%d].%s)" % (num - 1, what))
+            else:
+                mark_unknown(entry, label, required, "referee", False,
+                             "facts.referees has no %s for referee %d: add it with /job-search-answers" % (what, num), "references", resolvable=True)
+            detail.append(entry)
+            continue
         u = _match_unknown(nl, unknown, kind, options)
         if u and u.get("builtin") and kind != "declaration" and _match_known(nl, known, kind, yes_no):
             u = None  # the built-in "about you"-style prompts never hide an answer the user already stored
@@ -2043,6 +2175,27 @@ def check_form(form, profile):
                 if dec:
                     answers[label] = dec[0]
                     entry.update(status="answered", value=dec[0], category="eeo", source="decline-to-answer option")
+                    detail.append(entry)
+                    continue
+                topic = None if yes_no or kind not in ("text",) + CHOICE_KINDS else eeo_topic(nl)
+                if topic:
+                    # no way to decline: the user's own stated answer, or the question is parked for them to answer or dismiss
+                    stated = self_identification(facts, topic)
+                    picked = None
+                    if stated and choice:
+                        picked = next((o for o in (_pick_option(v, options) for v in stated) if o is not None), None) if options else None
+                    elif stated:
+                        picked = stated[0]
+                    if picked is not None:
+                        answers[label] = picked
+                        entry.update(status="answered", value=picked, category="eeo",
+                                     source="profile facts (facts.self_identification.%s); the form offers no decline option" % topic)
+                    elif stated:
+                        mark_unknown(entry, label, required, "eeo", False, "your stated %s (%s) is not one of the field's options: add the option's "
+                                     "exact wording to facts.self_identification.%s" % (topic, ", ".join(stated), topic), "eeo:%s:options" % topic, resolvable=True)
+                    else:
+                        mark_unknown(entry, label, required, "eeo", False, "required %s question with no decline option: state it in "
+                                     "facts.self_identification.%s or dismiss the question" % (topic, topic), "eeo:%s" % topic, resolvable=True)
                     detail.append(entry)
                     continue
             if cat == "applied_role" and job_title and kind not in ("file", "declaration"):
@@ -2137,12 +2290,16 @@ def check_form(form, profile):
         detail.append(entry)
     code, reasons = None, []
     if unknown_fields:
-        if legal_hit:
-            code = "SKIPPED_UNKNOWN_LEGAL_DECLARATION"
-        elif all(x["category"] == "options_unverified" for x in unknown_fields):
-            # every unknown is a technical extraction failure, not a real question: transient, never a
-            # permanent rejection and never parked for the user to answer (see UNRESOLVABLE_CATEGORIES).
+        unverified = any(x["category"] == "options_unverified" for x in unknown_fields)
+        terminal = any(x["category"] != "options_unverified" and not x["resolvable"] for x in unknown_fields)
+        if unverified and not terminal:
+            # a choice field whose options could not be read is a technical extraction failure, not a real question: the
+            # form is retried on a later run (transient), never rejected for good and never parked half-read. That holds
+            # when the other unknowns are ones the user can answer too: a complete read may answer or park them. Only a
+            # truly unanswerable field (third party, external task, EEO, unlabelled) still makes it a permanent skip.
             code = "SKIPPED_FORM_EXTRACTION_UNVERIFIED"
+        elif legal_hit:
+            code = "SKIPPED_UNKNOWN_LEGAL_DECLARATION"
         else:
             code = "SKIPPED_UNKNOWN_MANDATORY_FIELD"
         reasons = ["required field without a known truthful answer: %s [%s]" % (x["label"], x["category"]) for x in unknown_fields]

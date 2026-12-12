@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import os
 import sys
 import traceback
 
@@ -11,6 +12,7 @@ from . import cv as cvmod
 from . import maintenance
 from . import outreach as outreachmod
 from . import prefetch
+from . import watch as watchmod
 from . import db, fx as fxmod, jobflow, locality as localitymod, ops, paths, registry, report as reportmod, routes, rules, xlsx
 from .ctx import Ctx
 from .paths import UsageError
@@ -164,11 +166,26 @@ def h_route(ctx, a, j):
 def h_run_finish(ctx, a, j):
     out = ops.finish_run(ctx.conn, a.run_id, a.status)
     out["released_sources"] = jobflow.release_run_sources(ctx.conn, a.run_id)
+    watchmod.close_run(ctx.conn, a.run_id)
     return out, 0
 
 
 def h_run_next(ctx, a, j):
     return jobflow.next_unit(ctx, a.mode, a.run_id), 0
+
+
+def h_run_dispatch(ctx, a, j):
+    unit = watchmod.start_unit(ctx.conn, a.run_id, a.agent, a.ref)
+    return {"unit_id": unit["unit_id"], "agent": unit["agent"], "started_at": unit["started_at"],
+            "next": "put unit_id in the dispatch prompt, dispatch the agent, then `run watch --unit %s`" % unit["unit_id"]}, 0
+
+
+def h_run_handback(ctx, a, j):
+    return watchmod.handback(ctx.conn, a.unit), 0
+
+
+def h_run_watch(ctx, a, j):
+    return watchmod.watch(ctx.conn, a.unit, a.timeout, a.stall_after), 0
 
 
 def h_run_verify(ctx, a, j):
@@ -418,8 +435,10 @@ def h_input_dismiss(ctx, a, j):
 
 def h_requalify(ctx, a, j):
     prof = cvmod.load_profile(ctx.workspace)
-    return ops.requalify_sweep(ctx.conn, prof, _fx_fn(ctx), localitymod.country_regions(ctx.registry_dir),
-                                localitymod.country_subregions(ctx.registry_dir), a.dry_run), 0
+    out = ops.requalify_sweep(ctx.conn, prof, _fx_fn(ctx), localitymod.country_regions(ctx.registry_dir),
+                              localitymod.country_subregions(ctx.registry_dir), a.dry_run)
+    out["requeued_by_title"] = jobflow.requalify_titles(ctx, a.dry_run)  # title-only skips re-judged against the current cv-selection.json
+    return out, 0
 
 
 def h_maint_prune(ctx, a, j):
@@ -485,6 +504,10 @@ def _build():
     cmd("run", "finish", h_run_finish, [("--run-id", dict(required=True)), ("--status", dict(default="completed", choices=["completed", "partial"]))], parent_group=s)
     cmd("run", "next", h_run_next, mode_req + [("--run-id", dict(required=True))], parent_group=s)
     cmd("run", "verify", h_run_verify, mode_req + [("--run-id", dict(required=True))], json_in=True, parent_group=s)
+    cmd("run", "dispatch", h_run_dispatch, [("--run-id", dict(required=True)), ("--agent", dict(required=True)), ("--ref", dict(default=None))], parent_group=s)
+    cmd("run", "handback", h_run_handback, [("--unit", dict(required=True))], parent_group=s)
+    cmd("run", "watch", h_run_watch, [("--unit", dict(required=True)), ("--timeout", dict(type=int, default=watchmod.WATCH_TIMEOUT)),
+                                      ("--stall-after", dict(type=int, default=watchmod.STALL_AFTER))], parent_group=s)
     s = grp("job")
     cmd("job", "qualify", h_job_qualify, mode_req, json_in=True, parent_group=s)
     cmd("job", "check", h_job_check, json_in=True, parent_group=s)
@@ -577,6 +600,15 @@ def _build():
     return top, table
 
 
+def _heartbeat(ctx, key):
+    """Record that a command just ran (the watchdog's sign of life). Never fails a command and never creates a database."""
+    try:
+        if os.path.isfile(os.path.join(str(ctx.workspace), ".job-search-state", "jobsearch.db")):  # paths.db_path would create the folder
+            watchmod.touch(ctx.conn, key[0], key[1])
+    except Exception:  # a heartbeat must never turn a successful command into an error
+        pass
+
+
 def main(argv=None, stdout=None, stdin=None):
     out = stdout or sys.stdout
     inp = stdin or sys.stdin
@@ -593,6 +625,7 @@ def main(argv=None, stdout=None, stdin=None):
         j = _read_json(a, inp) if json_in and handler is not h_opp_set else {}
         ctx = Ctx(a.workspace, a.registry_dir, a.offline, _rates(a.rate), getattr(a, "mode", None))
         result, code = handler(ctx, a, j)
+        _heartbeat(ctx, key)
         _emit(out, result)
         return code
     except UsageError as exc:

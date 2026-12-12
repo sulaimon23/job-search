@@ -5,6 +5,7 @@ import math
 from . import audit as auditmod
 from . import cv as cvmod
 from . import db, fx as fxmod, locality as localitymod, ops, registry, rules
+from . import watch as watchmod
 from .paths import UsageError
 
 DRY_SOURCE_LIMIT = 30
@@ -356,14 +357,144 @@ def _unconfirm_stuck(conn, run_id):
     return done, failed
 
 
-def _backlog(conn, run_id):
+def _selection(ctx):
+    try:
+        return cvmod.load_selection(ctx.workspace)
+    except (OSError, ValueError):
+        return None
+
+
+def _title_score(title, sel):
+    """Best CV score of a title alone (0 when cv-selection.json is unusable): how squarely the vacancy sits in the user's field."""
+    try:
+        scores, _d = cvmod.score_cvs(title or "", "", None, selection=sel)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0.0
+    return max(scores.values()) if scores else 0.0
+
+
+TRIAGE_NOTE = "decided from the title alone, no browser used; if it is your field add it to cv-selection.json and run `requalify`"
+
+
+def _triage_backlog(ctx, run_id, sel):
+    """Skip stored NEW jobs whose title alone puts them outside every CV (cv.title_off_discipline), without a browser agent:
+    a "Staff Security Engineer" stored by a prefetch crawl must not cost a dispatch to be told it is not a frontend role.
+    Only jobs no agent has scored yet (empty technical_fit) are judged. Returns the skipped jobs."""
+    if sel is None:
+        return []
+    out = []
+    rows = ctx.conn.execute("SELECT job_id, title, employer, job_url, application_url, source_id, country FROM opportunities WHERE status='NEW' "
+                            "AND COALESCE(origin,'board')='board' AND COALESCE(technical_fit,'')='' ORDER BY created_at, job_id").fetchall()
+    for r in rows:
+        why = cvmod.title_off_discipline(r["title"], sel)
+        if not why:
+            continue
+        ops.skip_record(ctx.conn, {"job_id": r["job_id"], "run_id": run_id, "url": r["job_url"] or r["application_url"] or "",
+                                   "employer": r["employer"], "title": r["title"], "source_id": r["source_id"], "country": r["country"],
+                                   "code": "SKIPPED_TECHNICAL_MISMATCH", "phase": "qualification",
+                                   "reason": "title %r matches no CV category or keyword and %s (%s)" % (r["title"], why, TRIAGE_NOTE)})
+        out.append({"job_id": r["job_id"], "title": r["title"], "employer": r["employer"], "why": why})
+    return out
+
+
+def requalify_titles(ctx, dry_run=False):
+    """`requalify` companion: jobs skipped from their title alone (prefetch or backlog triage) are re-judged against the
+    CURRENT cv-selection.json and go back to NEW when a CV now covers the title. A job an agent scored is never touched."""
+    sel = _selection(ctx)
+    if sel is None:
+        return []
+    conn = ctx.conn
+    out = []
+    rows = conn.execute(
+        "SELECT o.*, (SELECT code FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_code, "
+        "(SELECT reason FROM skipped_items si WHERE si.job_id=o.job_id ORDER BY si.id DESC LIMIT 1) AS latest_reason "
+        "FROM opportunities o WHERE o.status='SKIPPED' AND COALESCE(o.technical_fit,'')='' ORDER BY o.job_id").fetchall()
+    with db.tx(conn):
+        for r in rows:
+            if r["latest_code"] != "SKIPPED_TECHNICAL_MISMATCH" or "matches no CV category or keyword" not in (r["latest_reason"] or ""):
+                continue
+            if cvmod.title_off_discipline(r["title"], sel) or ops._live_application(conn, r["job_id"], r):
+                continue
+            out.append(r["job_id"])
+            if not dry_run:
+                conn.execute("UPDATE opportunities SET status='NEW', application_status='', updated_at=? WHERE job_id=?", (db.now_iso(), r["job_id"]))
+                ops._event(conn, "", "requalify_resolved", "%s@%s" % (r["job_id"], db.now_iso()), "title now matches a CV in cv-selection.json")
+    return out
+
+
+def _backlog(conn, run_id, sel=None):
+    """Job ids still to handle: QUALIFIED-and-unapplied first, then NEW ones, the titles closest to the user's CVs first."""
     seen = _dispatched(conn, run_id, "job")
-    ids = []
-    for status, extra in (("QUALIFIED", " AND COALESCE(application_status,'')=''"), ("NEW", " AND COALESCE(origin,'board')='board'")):
-        for r in conn.execute("SELECT job_id FROM opportunities WHERE status=?%s ORDER BY created_at, job_id" % extra, (status,)):
-            if r["job_id"] not in seen:
-                ids.append(r["job_id"])
-    return ids
+    ids = [r["job_id"] for r in conn.execute("SELECT job_id FROM opportunities WHERE status='QUALIFIED' AND COALESCE(application_status,'')='' "
+                                              "ORDER BY created_at, job_id") if r["job_id"] not in seen]
+    new = [(r["job_id"], r["title"]) for r in conn.execute("SELECT job_id, title FROM opportunities WHERE status='NEW' AND "
+                                                            "COALESCE(origin,'board')='board' ORDER BY created_at, job_id") if r["job_id"] not in seen]
+    if sel is not None:
+        scored = {jid: _title_score(title, sel) for jid, title in new}
+        new.sort(key=lambda x: -scored[x[0]])  # stable: creation order inside a score
+    return ids + [jid for jid, _t in new]
+
+
+BACKFILL_MAX_FETCHES = 6  # HTTP requests one `run next` may spend on descriptions (1 s apart, 8 s timeout each)
+
+
+def _fill_batch(ctx, run_id, ids):
+    """(batch, jobs consumed, report): the next MAX_BACKLOG_BATCH backlog jobs. A stored NEW job of an HTTP board that has no
+    description gets it here (prefetch.backfill), so the agent qualifies it without opening a browser; one the board no
+    longer serves is closed here and the next job takes its place. Never fails `run next`: an unreadable page just leaves
+    the job as it was. Skipped entirely with --offline."""
+    batch, used, fetches = [], 0, 0
+    report = {"described": 0, "closed": [], "unreadable": 0}
+    from . import prefetch  # imported here: prefetch imports this module
+    for jid in ids:
+        if len(batch) >= MAX_BACKLOG_BATCH:
+            break
+        used += 1
+        res = None
+        if not ctx.offline and fetches < BACKFILL_MAX_FETCHES:
+            try:
+                res = prefetch.backfill(ctx, run_id, jid)
+            except Exception as exc:  # a malformed page must not stop the run from getting its next unit
+                res = {"job_id": jid, "result": "unreadable", "reason": str(exc)}
+            fetches += 1 if res else 0
+        if res and res["result"] == "closed":
+            report["closed"].append({"job_id": jid, "reason": res.get("reason")})
+            continue
+        if res:
+            report["described" if res["result"] == "described" else "unreadable"] += 1
+        batch.append(jid)
+    if not (report["described"] or report["closed"] or report["unreadable"]):
+        return batch, used, None
+    parts = []
+    if report["described"]:
+        parts.append("%d stored job%s got a description over HTTP (qualified without a browser)" % (report["described"], "" if report["described"] == 1 else "s"))
+    if report["closed"]:
+        parts.append("%d closed vacanc%s removed from the backlog" % (len(report["closed"]), "y" if len(report["closed"]) == 1 else "ies"))
+    if report["unreadable"]:
+        parts.append("%d could not be read over HTTP (the agent opens %s)" % (report["unreadable"], "it" if report["unreadable"] == 1 else "them"))
+    report["line"] = "; ".join(parts)
+    return batch, used, report
+
+
+DRY_BACKLOG_UNITS = 3  # backlog units in a row without an application or a parked job before a fresh source gets a turn
+_PRODUCTIVE = ("APPLIED", "UNCONFIRMED", "NEEDS_INPUT", "APPLYING", "BLOCKED_MANUAL_VERIFICATION")
+
+
+def _dry_backlog_units(conn, run_id):
+    """How many of this run's most recent units were backlog units in which no job reached an application (or was parked
+    for the user's answer). Counted from the database, not from what an agent reported."""
+    n = 0
+    for r in conn.execute("SELECT ref FROM dispatches WHERE run_id=? AND kind='unit' ORDER BY id DESC", (run_id,)).fetchall():
+        kind, _sep, rest = r["ref"].partition(":")
+        if kind != "job":
+            break
+        ids = [x for x in rest.split(",") if x]
+        hit = ids and conn.execute("SELECT 1 FROM opportunities WHERE job_id IN (%s) AND status IN (%s) LIMIT 1"
+                                   % (",".join("?" * len(ids)), ",".join("?" * len(_PRODUCTIVE))), ids + list(_PRODUCTIVE)).fetchone()
+        if hit:
+            break
+        n += 1
+    return n
 
 
 def _source_unit(conn, row, default_terms, remaining, lock_key):
@@ -434,37 +565,68 @@ def next_unit(ctx, mode, run_id):
         extra["unconfirmed_stuck"] = done
         if failed:
             extra["unconfirmed_failed"] = failed
-    ids = _backlog(conn, run_id)
-    if ids:
-        batch = ids[:MAX_BACKLOG_BATCH]
-        _record(conn, run_id, "job", batch)
-        out = {"action": "job", "job_ids": batch, "backlog_remaining": len(ids) - len(batch)}
-        out.update(extra)
-        return out
+    sel = _selection(ctx)
+    triaged = _triage_backlog(ctx, run_id, sel)
+    if triaged:
+        extra["triaged"] = {"skipped": len(triaged), "code": "SKIPPED_TECHNICAL_MISMATCH", "sample": triaged[:5],
+                            "line": "%d stored jobs skipped without a browser: the title is outside every CV (%s)"
+                                    % (len(triaged), "; ".join(sorted({t["why"] for t in triaged})))}
     terms = registry.default_search_terms(ctx.registry_dir)
     locality = _locality(ctx)
     excluded = _excluded_sources(conn, run_id)
-    unit = _resume_source(conn, run_id, terms, excluded)
-    locked = 0
-    if unit is None:
-        for kind in SOURCE_KINDS:
-            r = ops.source_claim_next(conn, kind, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
-            if r.get("found"):
-                unit = {"action": "source", "source": r["source"], "kind": kind, "last_page": r["last_page"], "resumed": r["resumed"],
-                        "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
-                        "remaining": r["remaining"], "lock_key": r["lock_key"]}
-                break
-            locked += r.get("in_flight", 0)
+    locked = [0]
+
+    def source_unit():
+        locked[0] = 0  # may run twice in one call (dry backlog, then an emptied batch): count in-flight sources once
+        unit = _resume_source(conn, run_id, terms, excluded)
+        if unit is None:
+            for kind in SOURCE_KINDS:
+                r = ops.source_claim_next(conn, kind, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
+                if r.get("found"):
+                    unit = {"action": "source", "source": r["source"], "kind": kind, "last_page": r["last_page"], "resumed": r["resumed"],
+                            "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
+                            "remaining": r["remaining"], "lock_key": r["lock_key"]}
+                    break
+                locked[0] += r.get("in_flight", 0)
+        if unit is not None:
+            _record(conn, run_id, "source", [unit["source"]["id"]])
+            _record(conn, run_id, "unit", ["source:%s" % unit["source"]["id"]])
+            unit.update(extra)
+            unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "source:%s" % unit["source"]["id"])["unit_id"]
+        return unit
+
+    ids = _backlog(conn, run_id, sel)
+    dry = _dry_backlog_units(conn, run_id) if ids else 0
+    if dry >= DRY_BACKLOG_UNITS:
+        # the stored jobs keep failing: give a fresh source one turn, then come back to them (the source unit resets the count)
+        unit = source_unit()
+        if unit is not None:
+            unit["interleaved"] = {"dry_backlog_units": dry, "backlog_remaining": len(ids),
+                                   "line": "the last %d backlog units produced no application: searching a fresh source (%s) before "
+                                           "returning to the %d stored jobs" % (dry, unit["source"]["id"], len(ids))}
+            return unit
+    if ids:
+        batch, used, filled = _fill_batch(ctx, run_id, ids)
+        if filled:
+            extra["backfilled"] = filled
+        if batch:
+            _record(conn, run_id, "job", batch)
+            _record(conn, run_id, "unit", ["job:%s" % ",".join(batch)])
+            out = {"action": "job", "job_ids": batch, "backlog_remaining": len(ids) - used}
+            out.update(extra)
+            out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "backlog", batch)["unit_id"]
+            return out
+    unit = source_unit()
     if unit is not None:
-        _record(conn, run_id, "source", [unit["source"]["id"]])
-        unit.update(extra)
         return unit
     unit = _country_unit(ctx, run_id, locality)
     if unit is not None:
         _record(conn, run_id, "country", [unit["country"]])
+        _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
         unit.update(extra)
+        unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
         return unit
-    out = {"action": "done", "locked_sources": locked, "parked_sources": sorted(excluded)}
+    out = {"action": "done", "locked_sources": locked[0], "parked_sources": sorted(excluded)}
     out.update(extra)
     return out
 
@@ -662,7 +824,28 @@ def verify(ctx, mode, run_id, j):
                                     "country": unit.get("country"), "page": (source or {}).get("last_page"),
                                     "next_action": summary.get("next_action"), "pending": pending, "unit_action": action})
     line = "listings %d, qualified %d, applied %d" % (_count(summary.get("listings_handled")), _count(summary.get("qualified")), _count(summary.get("submitted")))
-    return {"discrepancies": disc, "jobs": jobs, "outreach_job_ids": outreach, "source": source, "line": line, "checkpoint_id": cp["checkpoint_id"]}
+    totals = watchmod.run_totals(conn, run_id)
+    return {"discrepancies": disc, "jobs": jobs, "outreach_job_ids": outreach, "source": source, "line": line,
+            "outcomes": [_outcome(conn, run_id, i) for i in jobs if i["status"] is not None], "run_totals": totals,
+            "progress": "run so far: %s" % watchmod._fmt_tally(totals), "checkpoint_id": cp["checkpoint_id"]}
+
+
+def _outcome(conn, run_id, info):
+    """One line a person can read for a job this unit touched: what happened and why (from the database, not the agent)."""
+    jid = info["job_id"]
+    o = conn.execute("SELECT employer, title FROM opportunities WHERE job_id=?", (jid,)).fetchone()
+    name = watchmod._name(o["employer"], o["title"]) if o else jid
+    status = info["status"]
+    if status == "APPLIED":
+        return "APPLIED: %s" % name
+    if status == "NEEDS_INPUT":
+        keys = [r["question_key"] for r in conn.execute("SELECT question_key FROM input_requests WHERE job_id=? AND status='OPEN' ORDER BY id", (jid,))]
+        return "WAITING ON YOUR ANSWER: %s (%s)" % (name, watchmod._short(", ".join(keys), 120))
+    sk = conn.execute("SELECT code, reason, transient FROM skipped_items WHERE job_id=? AND run_id=? ORDER BY id DESC LIMIT 1", (jid, run_id)).fetchone()
+    if sk:
+        why = "%s%s" % (sk["code"].replace("SKIPPED_", "").lower().replace("_", " "), ": %s" % watchmod._short(sk["reason"], 140) if sk["reason"] else "")
+        return "%s: %s (%s)" % ("RETRY LATER" if sk["transient"] else status, name, why)
+    return "%s: %s" % (status, name)
 
 
 # ------------------------------------------------------------------ run finish

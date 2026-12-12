@@ -15,6 +15,8 @@ Added in v4: `applications.answers_json` (JSON list of `{label,value,source}`, d
 | `key` | TEXT | PRIMARY KEY |
 | `value` | TEXT |  |
 
+Watchdog keys (JSON values, removed by `run finish`): `last_activity` `{at, command}` written by every successful CLI command; `unit:<unit_id>` one dispatch `{run_id, agent, ref, job_ids, started_at, handback_at, start, cursor}`; `stalls:<run_id>` consecutive stalled units.
+
 ## `runs`
 
 | column | type | notes |
@@ -386,7 +388,7 @@ Indexes:
 
 ## `dispatches`
 
-Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
+Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check, `unit` ref=`job:<id>,<id>,..` \| `source:<id>` \| `country:<ISO2>` one row per unit in the order served, read by `run next` to count backlog units without an application), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
 
 ## `run_source_stats`
 
