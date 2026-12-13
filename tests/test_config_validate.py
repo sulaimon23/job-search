@@ -291,6 +291,99 @@ class ConfigValidateTests(unittest.TestCase):
         self._edit("candidate-profile.json", lambda o: o.update(known_answers=[{"key": "x", "patterns": ["x"]}]))
         self.assertFails("known_answers[0]: missing required key")
 
+    def test_form_patterns_are_optional_but_checked_when_present(self):
+        self._edit("candidate-profile.json", lambda o: (o.pop("known_answers"), o.pop("unknown_patterns"), o.pop("form_matching_note", None)))
+        self.assertTrue(self.validate()["ok"])
+        self._edit("candidate-profile.json", lambda o: o.update(unknown_patterns=[{"category": "x", "patterns": ["(bad"]}]))
+        self.assertFails("invalid regex")
+        self._edit("candidate-profile.json", lambda o: o.update(unknown_patterns=[{"patterns": ["x"]}]))
+        self.assertFails("missing required key 'category'")
+        self._edit("candidate-profile.json", lambda o: o.update(unknown_patterns="x"))
+        self.assertFails("unknown_patterns: expected an array")
+
+    def test_minimal_profile_links_phone_last_name_optional(self):
+        def edit(o):
+            o.pop("links")
+            for k in ("last_name", "phone", "phone_country_code", "phone_national"):
+                o["identity"].pop(k, None)
+            o["identity"].update(first_name="Ada", full_name="Ada")
+            o["location"].pop("city")
+            o["location"].pop("display")
+            o.pop("work_preferences")
+        self._edit("candidate-profile.json", edit)
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertTrue(any("identity.phone" in w for w in r["warnings"]), r["warnings"])
+        self._edit("candidate-profile.json", lambda o: o["identity"].pop("email"))
+        self.assertFails("missing required key 'email'")
+        self._edit("candidate-profile.json", lambda o: o["identity"].update(email="nope"))
+        self.assertFails("is not an email address")
+
+    def test_new_profile_keys_valid_and_invalid(self):
+        good = {"honorific": "Dr"}
+        def ok(o):
+            o["target_roles"] = ["Data Engineer"]
+            o["work_preferences"].update(apply_if_sponsorship_needed=True, apply_if_office_abroad=False)
+            o["identity"].update(honorific="Dr", phone_type="Mobile")
+            o["facts"].update(languages=[{"name": "English", "level": "native", "cefr": "C2", "rating_10": 9}], languages_complete=True,
+                              skills_complete=False, employment_history_complete=True, employment_types_ok=["permanent", "contract"],
+                              attend_events_ok=True, on_call_ok=False, overlap_regions_ok=["europe"], restrictive_agreements=False,
+                              current_compensation={"amount": 1, "currency": "EUR", "period": "year"}, in_full_time_education=False,
+                              degree_result="2:1", school_results={"mathematics": "A"}, criminal_record=False, background_check_ok=True,
+                              security_clearance="none", drivers_license=True, date_of_birth="1990-01-31", ai_tools=["Claude Code"],
+                              experience_topics={"startup": True, "fintech": False})
+            o["facts"]["work_authorization"]["status"] = "Citizen"
+            o["setup"] = {"version": 1, "declined": ["referees"], "answered_at": {"over_18": "2026-01-01"}}
+        self._edit("candidate-profile.json", ok)
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertFalse(any("unknown key" in w for w in r["warnings"]), r["warnings"])
+        bad = [
+            (lambda o: o.update(target_roles="x"), "target_roles"),
+            (lambda o: o["work_preferences"].update(apply_if_office_abroad="no"), "work_preferences.apply_if_office_abroad"),
+            (lambda o: o["facts"].update(languages=[{"name": "X", "level": "godlike"}]), "facts.languages[0].level"),
+            (lambda o: o["facts"].update(languages=[{"name": "X", "level": "basic", "cefr": "D9"}]), "cefr"),
+            (lambda o: o["facts"].update(employment_types_ok=["slave"]), "facts.employment_types_ok"),
+            (lambda o: o["facts"].update(overlap_regions_ok=["mars"]), "facts.overlap_regions_ok"),
+            (lambda o: o["facts"].update(experience_topics={"astronomy": True}), "unknown topic"),
+            (lambda o: o["facts"].update(experience_topics={"startup": "yes"}), "facts.experience_topics.startup"),
+            (lambda o: o["facts"].update(date_of_birth="31/01/1990"), "facts.date_of_birth"),
+            (lambda o: o["facts"].update(criminal_record="no"), "facts.criminal_record"),
+            (lambda o: o["facts"].update(restrictive_agreements=0), "facts.restrictive_agreements"),
+            (lambda o: o["facts"].update(current_compensation={"amount": 0, "currency": "EUR", "period": "year"}), "facts.current_compensation.amount"),
+            (lambda o: o["facts"].update(ai_tools="Claude"), "facts.ai_tools"),
+            (lambda o: o["facts"]["work_authorization"].update(status=5), "facts.work_authorization.status"),
+            (lambda o: o.update(setup=[]), "setup: expected an object"),
+            (lambda o: o.update(setup={"declined": "x"}), "setup.declined"),
+        ]
+        for fn, needle in bad:
+            self.setUp()
+            self._edit("candidate-profile.json", fn)
+            self.assertFails(needle)
+
+    def test_unanswered_important_questions_warn_in_one_line(self):
+        self._edit("candidate-profile.json", lambda o: o.pop("facts"))
+        r = self.validate()
+        self.assertTrue(r["ok"], r["errors"])
+        lines = [w for w in r["warnings"] if w.startswith("setup:")]
+        self.assertEqual(len(lines), 1, r["warnings"])
+        self.assertIn("important question(s) unanswered", lines[0])
+
+    def test_regional_profiles_validate(self):
+        for country, iso, region, tz, off in (("United States", "US", "americas", "America/New_York", -5), ("Germany", "DE", "europe", "Europe/Berlin", 1),
+                                              ("India", "IN", "asia", "Asia/Kolkata", 5.5), ("Brazil", "BR", "americas", "America/Sao_Paulo", -3),
+                                              ("Japan", "JP", "asia", "Asia/Tokyo", 9)):
+            def edit(o):
+                o["location"].update(country=country, country_iso2=iso, region=region, display=country)
+                o["timezone"].update(name=tz, utc_offset_hours=off, label="UTC")
+                o["facts"].pop("local_eligibility", None)
+                o["facts"]["work_authorization"] = {"countries": [iso]}
+                o["known_answers"], o["unknown_patterns"] = [], []
+            self.setUp()
+            self._edit("candidate-profile.json", edit)
+            r = self.validate()
+            self.assertTrue(r["ok"], (country, r["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

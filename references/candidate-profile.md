@@ -1,43 +1,85 @@
-# Candidate profile (explanatory)
+# Candidate profile (the one reference)
 
-Runtime source: `<workspace>/job-search-config/candidate-profile.json` and `cv-selection.json` (created by the user; the repo ships `config/*.example.json` templates with placeholder data). CV PDFs live in `<workspace>/cvs/` and are never modified by the tool.
+Files, created by `/job-search-setup` (never edit the examples):
 
-## Identity and location
+- `<workspace>/job-search-config/candidate-profile.json`: who you are and what you accept.
+- `<workspace>/job-search-config/cv-selection.json`: how each CV is scored against a vacancy.
+- `<workspace>/cvs/*.pdf`: your CVs; never modified.
 
-`identity` (name, email, phone), `links` (portfolio, LinkedIn, GitHub), `location` (`city`, `country`, `country_iso2`, `region`: one of africa, europe, americas, asia, oceania) and `timezone` (`name` IANA zone, `utc_offset_hours`). The email is used for all forms and outreach and must match the Gmail account that sends. Country, region and timezone drive the geography rule and the daily email cap. `work_preferences` records remote, hybrid and relocation openness plus `apply_if_geo_unverified` (default true: a remote role whose eligibility is not explicitly confirmed is applied to; false restores the strict rule). `outreach.experience_line` is the phrase the fixed outreach email uses ("I've spent the last N years {experience_line}, ..."; fallback "working in software development", `config validate` warns when absent); `years_experience` feeds generic total-years answers.
+`config/*.example.json` show the shape with a fictional person. Rule for every key: **absent means unknown**. Only facts printed on your CV or stated by you belong in the file. An unknown fact never blocks a job by itself: an application that needs it waits (`NEEDS_INPUT`) until you answer it, ideally once through `/job-search-setup`.
 
-## Minimum salary and locality
+## Commands (all print one JSON object)
 
-- `minimum_compensation` (`amount`, `currency` 3-letter code, `period` hour/day/week/month/year, `basis` which must be `"gross"`, or omitted) is your minimum gross (pre-tax) salary; net amounts are not supported, so enter the gross amount. Vacancies whose guaranteed minimum pay, converted to gross monthly USD, is below it are skipped. Set it to what you will actually accept.
-- `locality` (optional) says where you are willing to work: `scope` is `worldwide`, `regions` (list `regions` from africa, americas, asia, europe, oceania) or `countries` (list `countries` as two-letter codes); `include_home_country` (default true) always keeps your own country, and its region's job boards, in scope. It limits (1) which region and country job sources are offered and (2) hybrid/onsite roles, which are skipped (`SKIPPED_LOCALITY_OUT_OF_SCOPE`) when the role's country is outside it. Remote roles still need your country, region or worldwide to be explicit. Without `locality` the scope is worldwide. Changing it later is safe: hidden sources keep their progress.
+| Command | Purpose |
+|---|---|
+| `setup scaffold --json '{...}' [--force]` | Create both config files from CV-extracted data plus first answers. Refuses to overwrite without `--force` (then the old files are kept as `.bak`). |
+| `setup questions [--tier required\|important\|optional] [--all]` | Open questions (no value, not declined), grouped and ordered. Default tiers: required and important. `--all` adds answered/declined ones with their current value. |
+| `setup answer --json '{"answers": {"<id>": value}}'` | Validate, normalise and store. Valid answers are stored even if others fail; exit code 1 and `errors` per id. |
+| `setup decline --id ID [--id ID2]` | "Don't answer": the question is not asked again (not possible for required ones). |
+| `setup status` | `{ready, missing_required, unanswered_important, declined, ...}`. |
+| `config validate` | Static check of both files. |
+| `config migrate [--dry-run]` | Removes from an older profile the `unknown_patterns` / `known_answers` entries that are byte-identical copies of the shipped defaults (and the old `form_matching_note`). Everything else is untouched; your own entries stay. The previous file is kept as `.bak`. It does not convert any other field. |
 
-## CVs
+The questions live in `registry/setup-questions.json` (id, path, tier, type, legal, source, `applies_when`). Tiers: `required` (the profile is unusable without it), `important` (forms commonly demand it), `optional`. `legal: true` questions are only ever answered from the user's own words.
 
-`cvs` maps a key to `{file, title, header_email}`. Keys must also appear in `cv-selection.json`, which scores each CV against a vacancy (category title regexes plus weighted evidence keywords). Describe, per CV, what it is for (for example generalist, specialist, DevOps) so the technical-fit judgement and CV choice stay honest: only claim what the selected CV supports.
+## Keys
 
-## Experience, education, certifications
+Identity and place
+- `identity`: `first_name`, `full_name`, `email` (required); `last_name`, `phone`, `phone_country_code`, `phone_national`, `honorific` (Mr, Ms, ...), `phone_type` (default Mobile) optional. A single-name person has no `last_name`; a CV without a phone has no phone (validate warns).
+- `links`: optional `linkedin`, `github`, `portfolio`, only those printed on the CV.
+- `location`: `country`, `country_iso2`, `region` (africa, americas, asia, europe, oceania) required; `city`, `display`, `address`, `postal_code`, `state` optional.
+- `timezone`: `name` (IANA), `utc_offset_hours` (standard time), `label`.
+- `years_experience`: total professional years (number).
+- `target_roles`: job titles to search for and judge fit against.
 
-Listed with exact wording so answers never drift from the CVs. If CVs disagree about a fact (for example a graduation year), set it to `null`: the engine then treats it as unknown and the form is skipped rather than guessed.
+Work preferences and pay
+- `work_preferences`: `fully_remote`, `international_remote`, `hybrid`, `relocation`, `apply_if_geo_unverified` (default true: apply to a remote role that neither confirms nor excludes your country), `min_technical_fit` (0 to 1, default 0.5), `apply_if_sponsorship_needed` (default false: a form asking about work authorization/visa abroad ends the job; true: it is answered truthfully from `facts.work_authorization`), `apply_if_office_abroad` (default false: a form asking about an office/hybrid/relocation abroad ends the job; true: answered from `relocation`/`hybrid`/`work_authorization`).
+- `minimum_compensation`: `amount`, `currency` (3 letters), `period` (hour/day/week/month/year), `basis` (`gross`), `apply_if_unstated` (default false). Vacancies whose guaranteed pay, converted to gross monthly USD, is below it are skipped.
+- `locality` (default worldwide): `scope` `worldwide|regions|countries`, `regions`, `countries` (ISO2), `include_home_country` (default true). Limits which boards are searched and which on-site roles are accepted.
+- `run_settings`: `max_parallel_browser_agents` (1 to 10, default 5), `emails_as_drafts` (default true: outreach emails are Gmail drafts).
+- `answers_policy.generate_narratives` (default false): essay-style questions are answered with short text written from the CV and the listing only (max 150 words, every answer stored for audit).
+- `outreach.experience_line`: finishes "I've spent the last N years ..." in the fixed outreach email (fallback "working in software development").
 
-## Form answers
+CVs and history
+- `cvs`: `{key: {file, title, header_email}}`; keys must match `cv-selection.json`. `cv_tie_breaker`: the most general CV.
+- `experience`: `name`, `kind` (employment/contract/project), `cvs`, optional `title`, `start`/`end` (`YYYY-MM`, end may be `present`), `technologies` (only those named in that role). The current role and years per technology on forms are computed from these.
+- `education` (`year` is `null` when your CVs disagree), `certifications`, `cv_warnings`.
 
-Derived answers: identity, links, location (including optional `location.address` and `location.postal_code`), timezone, `years_experience`, `work_preferences` booleans, the first `education` entry, how-did-you-hear, the resume/CV field, "authorized to work in your country of residence", the GitHub username and the applied role (vacancy title, passed as `form.job_title`) are answered from the profile; do not copy them into `known_answers`. Built-in unknown categories need no setup: `applied_role`, `residence_outside_home`, `years_experience_technology` for full-stack/frontend/backend (derived from CV role titles, capped at `years_experience`) and `narrative`.
+`facts` (every sub-key optional; true statements only)
+- Pay and availability: `expected_compensation {amount, currency, period month|year|hour, by_employment_type}`, `current_compensation {amount, currency, period}`, `availability {notice_period, earliest_start}`, `employment_types_ok` (permanent, contract, freelance, part_time, internship).
+- Authorization: `nationality`, `work_authorization {countries [ISO2], complete, status}`. `complete: true` declares the list exhaustive, so "authorised to work in X" is No and "require sponsorship for X" Yes for any other country; without it those questions stay unknown. `status` answers "visa status" (for example "Citizen"). H-1B and green-card questions map to US.
+- Terms: `over_18`, `willing_to_travel`, `standard_hours_ok`, `attend_events_ok`, `on_call_ok`, `overlap_regions_ok` (americas, europe, africa, asia, oceania), `restrictive_agreements` (non-compete or similar; legal), `in_full_time_education`, `drivers_license`, `date_of_birth` (`YYYY-MM-DD`, legal).
+- Legal declarations (only from you): `criminal_record`, `background_check_ok`, `security_clearance` (`none` or text).
+- Skills: `skills [{name, years?}]`, `skill_years {technology: years}`, `skills_complete` (true: skills + skill_years + CV technologies are everything, so an unlisted technology is answered No / 0 years), `employment_history_complete` (true: `experience` lists every employer/client, so "have you worked at X" is No unless X is listed), `languages [{name, level native|fluent|professional|intermediate|basic, cefr?, rating_10?}]`, `languages_complete`, `ai_tools`, `experience_topics {topic: bool}` (startup, distributed_team, on_call_rotation, people_management, technical_leadership, llm_in_production, open_source, customer_facing, compliance_environments, fintech, remote_work), `degree_result` (for example `2:1`), `school_results {subject: result}`.
+- `current_role {employer, title, since}` and `skill_years` override what is computed from `experience`; use them only for what the CV does not state.
+- `local_eligibility {nysc_status completed|exempted|not_completed, nimc_slip}`: Nigeria only.
+- `self_identification {gender, pronouns, ethnicity, disability, veteran, orientation}`: each a string or list of acceptable spellings. Used only for a required bare question on a form with no decline option; wherever a form offers a decline option, that is chosen and the stored value is not disclosed.
+- `referees [{name, email, phone, address, relationship, company, title}]`: only people who agreed. Fills numbered referee fields ("Referee Name 1") where required.
 
-`known_answers`: regex patterns on whole normalised field labels mapped to truthful values (a `boolean: true` entry may answer yes/no questions), only for genuinely personal questions; an entry with the same `key` as a derived answer replaces it. `unknown_patterns`: questions that must never be answered, so the vacancy is skipped when they are mandatory. Patterns that mention your country, city or education in the example file must be adapted to yours.
+A choice field is answered only when the fact equals one of its options. Expected salary: a form stating monthly or annual gets the stored amount (month and year convert by x12 only); a different currency or units such as k or lakhs leave the field unknown.
 
-`facts` (optional; every sub-key optional; true statements only, an absent key means the field stays unknown): `expected_compensation` `{amount, currency, period month|year|hour, by_employment_type {type: {amount, currency, period}}}`, `current_role` `{employer, title, since YYYY-MM}`, `skill_years` `{technology: years}`, `availability` `{notice_period, earliest_start}`, `work_authorization` `{countries: [ISO2], complete: true|false}` (`complete: true` declares the list exhaustive. A question that names no country ("now or in the future require sponsorship?") is answered No when the vacancy's country (`country` passed to `rules evaluate`, or `form.country`) is in the list and Yes otherwise or when the country is unknown; "are you a citizen of X, or otherwise authorized to work in X" is Yes only when X is in the list. Also, "authorized to work in X" is answered No and "require sponsorship for X" Yes for any X outside it, No for X inside it; H-1B and green-card questions map to US; without it those questions are parked), `nationality`, `over_18` / `willing_to_travel` / `standard_hours_ok` (true|false; answer "are you over 18", "if hired, willing to travel" and "comfortable working a Monday to Friday 9 to 5 schedule" (timezone-overlap questions keep using the timezone rules)), `skills` `[{name, years?}]` (technologies the CV evidences; add `years` only for what dated roles do not already give, since years are derived from `experience[].technologies` when omitted; a yes/no "do you have experience with A and B / A alongside B or C" question is answered Yes only when every named technology (one of an "or" alternative) is listed, otherwise it stays unknown and is never answered No; "do you have N+ years in X" is Yes only when the derived years reach N), `local_eligibility` `{nysc_status completed|exempted|not_completed, nimc_slip true|false}` (Nigeria-specific, add only if it applies). The engine answers the matching `unknown_patterns` categories from `facts` (answer source `profile facts`); a choice field is answered only when the fact equals one of its options. Categorised questions can only be answered through `facts`, never through `known_answers`, because `unknown_patterns` win over `known_answers`. `answers_policy.generate_narratives` (true/false, default false): when true, essay-style text fields (category `narrative`) are written by the agent from the CV text, `experience` and the listing only (max 150 words); every submitted answer is stored with its source on the application record.
+`setup`: bookkeeping written by the CLI: `{version, declined: [ids], answered_at: {id: date}}`. Do not edit by hand.
 
-CV-derived facts: `experience` entries may carry `title`, `start`/`end` (`YYYY-MM`, `end` may be `"present"`) and `technologies` (only those the CV names in that role's entry). The current role is the single employment entry ending `present`; years with a technology are the whole years (rounded down) of the merged month spans of dated employment and contract roles naming it (overlaps are not double counted; undated work and projects add nothing; under a year counts as none). `facts.current_role` replaces the derived role and `facts.skill_years` overrides per technology: use them only for what the CV does not state, from the user's own answer.
+## Form patterns
 
-Expected salary answers: a form that states monthly or annual gets the stored amount (month and year convert by ×12 only; hour, day, week and biweekly never convert). A form that states no period gets "4000 USD per month" style text in free-text fields and stays unknown in number or choice fields. A different currency, or units such as thousands, k or lakhs, leaves the field unknown.
+Which form labels are never guessed (`unknown_patterns`) and the shipped answers (`how did you hear`, `resume/CV`) come from `registry/form-patterns.json`, loaded by the engine for everyone. `unknown_patterns`, `known_answers` and `form_matching_note` in the profile are optional additions of your own; older profiles that still hold a full copy keep working (`config migrate` removes the copies). Identity, links, location, timezone, years, work preferences, first education entry, the applied role and the residence question are derived from the profile: never copy them into `known_answers`. Categorised questions (salary, notice, nationality, work authorization, ...) are answered only from `facts`, never from `known_answers`. A custom `known_answers` entry is `{key, patterns [regex matching the WHOLE normalised label], value, source, boolean?}`.
 
-New `unknown_patterns` categories: `current_role` (checked first, with `third_party`), `external_task` (take-homes, assessments, video recordings: never resolvable), `local_eligibility` (NYSC/NIMC, legal) and `narrative` (checked last so every specific category wins). Run `JS config validate` after editing; it checks the `facts` and `answers_policy` shapes.
+## Never guessed
 
-Two optional `facts` entries cover questions that used to end an application:
+A required form question with no truthful answer is never guessed: if you could answer it ahead of time the job is parked (`NEEDS_INPUT`) until `/job-search-answers`, otherwise it is skipped. Typical: citizenship, passport, visa status, right to work, sponsorship, clearance, criminal record, referees, notice/start, current/expected salary, degree classification, unlisted certifications, years with a specific technology, residence outside the home country, date of birth, gender/ethnicity/veteran/disability (except choosing an explicit "decline to answer").
 
-- `facts.self_identification` `{gender, pronouns, ethnicity, disability, veteran, orientation}` (each a string or a list of acceptable spellings; never "Yes"/"No"). Used only when the whole label is the bare question ("Gender", "What are your pronouns?", "Veteran status"), it is required, it is not a yes/no question and the form offers no way to decline; a form with a decline option always gets the decline option, and optional questions stay blank. Leave a topic out and such a job is parked for you to answer or dismiss.
-- `facts.referees` `[{name, email, phone, address, relationship, company, title}]` (only `name` is required; list order is "Referee 1", "Referee 2", ...). Fills fields that ask for one detail of one referee ("Referee Name 1", "Reference 2 email"), only where the form requires them and only when the form does not repeat the same label. Name only people who agreed to be your referees. Without it those jobs are parked under `references`.
+## scaffold input
 
-## Never guess (mandatory ask means park or skip the vacancy)
+```json
+{"identity": {"full_name": "..", "email": "..", "phone": "+49 151 2345678"},
+ "links": {"linkedin": ".."},
+ "location": {"city": "..", "country": "Germany"},
+ "timezone": "Europe/Berlin",
+ "years_experience": 6,
+ "cvs": {"main": {"file": "cv.pdf", "title": "..", "keywords": ["Python", "dbt"], "category_titles": ["Data Engineer"]}},
+ "cv_tie_breaker": "main",
+ "experience": [], "education": [], "certifications": [], "cv_warnings": [],
+ "answers": {"target_roles": ["Data Engineer"], "pay_floor": "5000 EUR per month"}}
+```
 
-A required question with no truthful answer is never guessed. If every such question is one you can answer ahead of time, the job is parked (`NEEDS_INPUT`) until you answer via `/job-search-answers`; otherwise it is skipped. Unless you add the answer to `facts` (or, for non-categorised questions, a truthful `known_answers` entry): nationality/citizenship, passport, visa status, right to work, sponsorship need, security clearance, criminal record, references, notice period/start date, current salary, salary expectation, degree classification/GPA, a generic graduation year with no degree named, unlisted certifications, years with a specific technology (generic full-stack/frontend/backend years are derived from CV role titles, capped at `years_experience`), residence outside your home country, date of birth, gender/ethnicity/veteran/disability (except choosing an explicit "decline to answer / prefer not to say" option, which is truthful).
+Region, ISO code, canonical country name, timezone offset/label, phone split, regexes and weights of `cv-selection.json` are computed. `answers` takes any question id (same validation as `setup answer`).
