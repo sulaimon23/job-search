@@ -66,7 +66,7 @@ class ConfigResolutionTests(unittest.TestCase):
         self.addCleanup(env.cleanup)
         r = env.run("preflight", "--mode", "run")
         self.assertEqual(len(r["cv_unavailable"]), 3)
-        self.assertTrue(all(os.path.join(env.ws, "cvs") in v["error"] for v in r["cv_status"].values()), r["cv_status"])
+        self.assertTrue(all(os.path.join(os.path.realpath(env.ws), "cvs") in v["error"] for v in r["cv_status"].values()), r["cv_status"])
 
     def test_no_owner_files_in_config(self):
         cfg = os.path.join(os.path.dirname(FIXTURE_CONFIG), "..", "..", "config")
