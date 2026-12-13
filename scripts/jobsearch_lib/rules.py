@@ -2974,8 +2974,15 @@ def _region_of(m):
     return next(k for k, _ in _REGION_WORDS if m.group(k))
 
 
+_COMMUTE_RX = re.compile(r"(?:this\s+position\s+may\s+be\s+based\s+out\s+of\s+our\s+[\w ,.-]{1,30}\s+office\.\s*)?(?:are\s+you|would\s+you\s+be)\s+(?:able|willing)\s+to\s+(?:commute|come|report)"
+                         r"\s+(?:in(?:to)?\s+)?(?:to\s+)?(?:the\s+|our\s+)?[\w ,.-]{0,30}?\s*\d\s*-?\s*\d?\s+days\s+(?:a|per)\s+week")
+
+
 def _arrangement_answer(nl, kind, options, facts, profile, yes_no, form):
     core = _lead(nl)
+    wp = (profile or {}).get("work_preferences") if isinstance((profile or {}).get("work_preferences"), dict) else {}
+    if _COMMUTE_RX.fullmatch(core) and yes_no:
+        return ("value", "Yes") if wp.get("apply_if_office_abroad") is True and wp.get("relocation") is True else None
     ok = facts.get("employment_types_ok")
     m = _EMP_TYPE_Q.fullmatch(core)
     if m and yes_no and isinstance(ok, list) and ok:
@@ -3237,12 +3244,14 @@ def _location_bound_form(detail, form, profile):
     (answered "not authorised" / "needs sponsorship", or not answerable as being about the home country), or (b) asks whether
     the candidate will come to / work from an office, work hybrid or on site, or relocate. Questions about the candidate's own
     location ("sponsorship to work in your country of residence") do not count."""
+    wp = (profile or {}).get("work_preferences") if isinstance((profile or {}).get("work_preferences"), dict) else {}
+    apply_sponsor, apply_office = wp.get("apply_if_sponsorship_needed") is True, wp.get("apply_if_office_abroad") is True
     for e in detail:
         nl = norm_label(e.get("label") or "")
         cat, val = e.get("category"), str(e.get("value") or "").strip().lower()
         if _OWN_COUNTRY_AUTH_RX.fullmatch(nl):
             continue  # about where the candidate already lives
-        if cat in _AUTH_CATS:
+        if cat in _AUTH_CATS and not apply_sponsor:
             home_ok = e.get("status") == "answered" and ((cat == "work_authorization" and val.startswith("yes"))
                                                          or (cat == "visa_sponsorship" and val.startswith("no")))
             foreign = True
@@ -3257,7 +3266,7 @@ def _location_bound_form(detail, form, profile):
                 return "SKIPPED_WORK_AUTH_REQUIRED", ["the application asks about work authorization/visa status outside %s: %r"
                                                       % (_home_iso(profile) or "the candidate's country", e.get("label"))]
         office_q = any(rx.search(nl) for rx in _OFFICE_RXS) or e.get("key") in ("willing_to_relocate", "open_to_hybrid")
-        if office_q and _job_country_iso(form) != _home_iso(profile):  # an office in the candidate's own country binds nothing
+        if office_q and not apply_office and _job_country_iso(form) != _home_iso(profile):  # an office in the candidate's own country binds nothing
             return "SKIPPED_GEO_RESTRICTED", ["the application asks about office attendance / on-site, hybrid or relocation: %r" % e.get("label")]
     return None, []
 
