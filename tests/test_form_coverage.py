@@ -566,7 +566,7 @@ class SecondPassTests(FormCoverageBase):
     def test_compound_experience_needs_the_named_domain(self):
         p = make_profile("NG")
         stem = "Do you have at least %d years of professional software engineering experience, including %s?"
-        for n, tail, want in ((5, "substantial frontend development", "Yes"), (5, "building production web applications", "Yes"), (7, "substantial frontend development", "Yes"),
+        for n, tail, want in ((5, "substantial frontend development", "Yes"), (5, "building production web applications", "Yes"), (7, "substantial frontend development", None),
                               (8, "substantial frontend development", None), (5, "substantial mobile development", None), (5, "hands-on devops", None)):
             self.assertEqual(answer(p, stem % (n, tail), "select", YN), want, (n, tail))
         weak = make_profile("NG", skills=[{"name": "Python", "years": 2}], skill_years={})

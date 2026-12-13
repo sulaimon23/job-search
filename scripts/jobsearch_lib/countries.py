@@ -101,6 +101,11 @@ def country_iso2(value):
     return country_by_name(raw)
 
 
+def known_country_code(code):
+    """Whether two letters are the code of a country in the registry. ``country_iso2`` passes any two letters through ("TX")."""
+    return str(code).strip().upper() in _names().values()
+
+
 def country_by_name(raw):
     """ISO2 for an English country name or alias only (no codes); '' when unrecognised."""
     n = _names()
