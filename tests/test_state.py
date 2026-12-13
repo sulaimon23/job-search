@@ -63,7 +63,7 @@ class CheckpointAndSourceTests(BaseCase):
         self.run_cli("source", "update", "--id", "globalboard", "--status", "done")
         second = self.run_cli("source", "next", "--kind", "job_board")["source"]
         self.assertEqual(second["id"], "workafro")
-        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["search_terms"], ["AI Engineer / Evaluator", "AI Engineer", "DevOps & Cloud Engineer", "DevOps", "Cloud Engineer",
+        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["search_terms"], ["AI Engineer", "DevOps & Cloud Engineer", "DevOps", "Cloud Engineer",
                           "Senior Software Engineer", "devops engineer", "software engineer"])  # the profile's CV titles, then registry synonyms
         self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress", "--last-page", "7", "--note", "page 7 of 12")
         # registry order wins: pending workafro (seq 2) is served before in_progress ng-board (seq 3)
