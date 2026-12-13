@@ -1052,6 +1052,54 @@ def _pick_location_option(profile, options, key="location"):
     return None
 
 
+_DEGREE_LEVELS = (("phd|doctor", r"ph\.?\s?d|doctor"), ("master", r"m\.?\s?(sc|a|eng|ba|tech)\b|master|mba"), ("bachelor", r"b\.?\s?(sc|a|eng|ba|tech)\b|bachelor"),
+                  ("diploma", r"h\.?n\.?d|diploma|associate"))
+
+
+def _pick_degree_option(value, options):
+    """Option naming the level of the stated qualification ("BSc Computer Science" -> "Bachelor's Degree"); one candidate only."""
+    v = str(value).lower()
+    level = next((name for name, rx in _DEGREE_LEVELS if re.search(r"\b(?:%s)" % rx, v.split(",")[0])), None)
+    if not level:
+        return None
+    hits = [o for o in options if re.search(level, str(o).lower())]
+    return hits[0] if len(hits) == 1 else None
+
+
+_US_STATES = {"alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO", "connecticut": "CT", "delaware": "DE",
+              "florida": "FL", "georgia": "GA", "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS", "kentucky": "KY",
+              "louisiana": "LA", "maine": "ME", "maryland": "MD", "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+              "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC",
+              "north dakota": "ND", "ohio": "OH", "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+              "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA", "west virginia": "WV",
+              "wisconsin": "WI", "wyoming": "WY", "district of columbia": "DC"}
+
+
+def _pick_state_option(value, options):
+    """The option for a state written in full or by its two-letter code (US states)."""
+    v = _loc_norm(value)
+    abbr = _US_STATES.get(v) or (v.upper() if v.upper() in _US_STATES.values() else None)
+    if not abbr:
+        return None
+    full = next(k for k, a in _US_STATES.items() if a == abbr)
+    hits = [o for o in options if _loc_norm(o) in (full, abbr.lower())]
+    return hits[0] if len(hits) == 1 else None
+
+
+_OTHER_OPTION_RX = re.compile(r"^(?:none of the above|other|my country is not listed|not listed|other country)$", re.I)
+
+
+def _other_country_option(profile, options):
+    """"Other" / "None of the above" for a country question whose list names countries but not the candidate's."""
+    loc = (profile or {}).get("location")
+    country = _nonempty(loc.get("country")) if isinstance(loc, dict) else None
+    named = [o for o in options if not _OTHER_OPTION_RX.match(str(o).strip())]
+    if not country or not named or not all(_cbn(str(o)) for o in named) or any(_loc_norm(o) == _loc_norm(country) or _cbn(str(o)) == _home_iso(profile) for o in named):
+        return None
+    others = [o for o in options if _OTHER_OPTION_RX.match(str(o).strip())]
+    return others[0] if len(others) == 1 else None
+
+
 def _pick_option(value, options):
     v = str(value).strip().lower()
     for o in options:
@@ -1075,6 +1123,8 @@ def _parse_bucket(option):
     m = _BUCKET_RANGE_RX.match(s)
     if m:
         return float(m.group(1)), float(m.group(2))
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s), float(s)
     m = _BUCKET_PLUS_RX.match(s)
     if m:
         return float(m.group(1)), math.inf
@@ -2010,38 +2060,46 @@ _DEGREE_PREFIX_RX = re.compile(r"^(?:b\.?\s?sc\.?|b\.?\s?a\.?|b\.?\s?b\.?\s?a\.?
                                r"m\.?\s?eng\.?|m\.?\s?tech\.?|h\.?n\.?d\.?|n\.?d\.?|ph\.?\s?d\.?)(?:\s+(?:in|of))?\s+", re.I)
 _BACHELOR_PREFIX_RX = re.compile(r"^(?:b\.?\s?sc|b\.?\s?a|b\.?\s?b\.?\s?a|b\.?\s?eng|b\.?\s?tech|bachelor)\b", re.I)
 
-_P_FIRST = [r"(legal |given )?first name( \(legal\))?", r"given name", r"forename"]
-_P_LAST = [r"(legal )?(last|family) name( \(legal\))?", r"surname"]
+_P_FIRST = [r"(legal |given )?first name( \(legal\))?", r"given names?( ?\(s\))?", r"forename", r"given names?( ?\(s\))? ?- ?western script"]
+_P_LAST = [r"(legal )?(last|family) name( \(legal\))?", r"surname", r"(last|family) name ?- ?western script"]
 _P_PREFERRED = [r"preferred (first )?name"]
-_P_FULL = [r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"name \(first and last\)",
+_P_FULL = [r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"(please )?(state|enter|type|provide) (your )?(full )?(legal )?name", r"full (legal )?name \((legal|first name ?- ?last name|first and last)\)", r"(preferred )?first ?(&|and) ?(last name|surname)" r"name \(first and last\)",
            r"(first|given) name ?(&|and|\+|/) ?(last name|surname|family name)", r"name ?(&|and) ?surname"]
-_P_EMAIL = [r"(personal |contact |primary )?e-?mail( address)?", r"(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"]
+_P_EMAIL = [r"(personal |contact |primary )?e-?mail( address| id)?", r"(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"]
 _P_PHONE_CC = [r"(phone |mobile |telephone )?(number )?country (calling )?code", r"(phone )?dial(l)?ing code", r"phone prefix"]
 _P_PHONE_NATIONAL = [r"(mobile |cell |contact )?(phone|mobile|telephone|cell ?phone|cell)( number| no\.?)?( \((mobile|cell)\))?\W*"
                      r"(without|excluding|no|do not include|don'?t include|omit|exclude)( the)? (country|international|dial(l)?ing) ?(code|prefix)\)?( please)?"]
 _P_PHONE = [r"((mobile|cell|contact|primary|personal) )?(phone|mobile|telephone|cell ?phone|cell)( number| no\.?)?( \((mobile|cell|with country code|including country code)\))?",
-            r"contact (phone )?number", r"whatsapp( number)?", r"mobile phone( number)?", r"phone number (with|including) (the )?country code"]
+            r"contact (phone )?(number|no\.?)", r"telephone phone", r"whatsapp( number)?", r"mobile phone( number)?", r"phone number (with|including) (the )?country code"]
 _P_CITY = [r"(current |home )?city", r"city of residence", r"city \(current\)",
            r"(which|what) city (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)"]
-_P_STATE = [r"(current )?(state|province)( ?/ ?(province|region|state))?"]
+_P_STATE = [r"(current )?(state|province)( ?/ ?(province|region|state))?( of residence)?", r"which (state|province) do you (reside|live) in"]
 _P_COUNTRY = [r"(current )?country( of residence)?", r"country \(current\)", r"residence country",
               r"(which|what) country (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)",
               r"in which country do you (currently )?(live|reside)", r"country (where )?you (currently )?(live|reside)( in)?",
-              r"country of (current |legal )?residence",
+              r"(what is )?(your )?(current )?country of (current |legal )?residence", r"(what )?country (are you|do you) (currently )?(based|located|live|reside)( in)?", r"(select |please choose )?the country (in which|where) you (currently )?(live|reside|are (located|based))( in)?",
+              r"please choose the country in which you (are|will be) (located|based)( if hired( by [^?]{1,40})?)?", r"what country are you based in",
               r"(which |what |in which )?country (do you|are you|will you|would you) (currently )?(be )?(live|living|reside|residing|based|located|work|working) (in|from)",
               r"home country",
               r"(considering[^,]*, ?|since[^,]*, ?)?(from |in )?(which|what) country (will|would|do|are|can) you (currently )?(be )?"
               r"(work|working|live|living|reside|residing|based|located|working from|work from)( (in|from))?"]
-_P_LOCATION = [r"(current |home )?location", r"location \(city(,| and) country\)", r"location \(city ?/ ?country\)", r"location \(city\)",
+_P_LOCATION = [r"(what is )?(your )?current (working )?location", r"(please enter )?current working location", r"(current |home )?location", r"location \(city(,| and) country\)", r"location \(city ?/ ?country\)", r"location \(city\)",
                r"city(,| and) country", r"(current )?city(,| and|/)? ?country", r"current city and country",
                r"where are you (currently )?(based|located)", r"where do you (currently )?(live|reside)",
                r"where (are you|do you) (currently )?(based|located|live|living|reside|residing)( currently)?( \([^)]*\))?"]
-_P_ADDRESS = [r"(current |home |residential |street |mailing )?address( line 1)?", r"street address"]
-_P_POSTAL = [r"(postal|zip|post) ?code", r"zip ?/ ?postal code", r"postal ?/ ?zip code", r"zip"]
+_P_CITY_STATE = [r"city,? ?(and|&)? ?state( ?/ ?region)?", r"location \((current )?city,? ?(and|&)? ?state\)", r"current location \(current city, state\)", r"where are you located \(city ?(&|and) ?state\)",
+                 r"(what )?city and state (do you (currently )?(reside|live)( in)?|that you are based out of)", r"if remote, what city ?/ ?state will you be working from", r"location \(city, state\)"]
+_P_WORK_FROM = [r"(what )?(location|country) (do you|will you) (intend|plan) to work (from|in)", r"from where do you (intend|plan) to work", r"anticipated work location( \(city, country\))?",
+                r"(what is )?the country which you would be working from( if offered the role)?", r"considering this is a remote role, from which country will you be working"]
+_P_LOC_MODE = [r"where are you based\?? are you interested in (remote|hybrid)( or (hybrid|remote|on-?site))? work"]
+_P_HAS_LINK = [r"do you have an? (git ?hub|linked ?in)( (and/or|or|and|&) (git ?hub|linked ?in))? (address|profile|url|account)( to share)?"]
+_P_GRAD_YEAR = [r"(expected |anticipated )?(graduation|completion) year", r"year of (graduation|completion)", r"year (you )?graduated"]
+_P_ADDRESS = [r"address line 1", r"(current |home |residential |street |mailing )?address( line 1)?", r"street address"]
+_P_POSTAL = [r"(what is )?(your )?(current )?(postal|zip|post) ?code", r"zip ?/ ?postal code", r"postal ?/ ?zip code", r"zip"]
 _P_TIMEZONE = [r"(current |primary |preferred |home )?time ?zone( \([^)]*\))?", r"(what|which) time ?zone are you (currently )?(in|based in|located in)",
                r"(what|which) time ?zone are you (currently |primarily |mainly )?(in|based in|located in|working from|working in)"]
-_P_LINKEDIN = [r"(link to (your )?)?linked ?in( profile)?( url| link| address)?", r"linked ?in profile url"]
-_P_GITHUB = [r"(link to (your )?)?git ?hub( profile| account)?( url| link| address)?"]
+_P_LINKEDIN = [r"(link to (your )?)?linked ?in( profile)?( url| link| address)?( ?- ?link)?( \([^)]*\))?", r"linked ?in profile url"]
+_P_GITHUB = [r"(link to (your )?)?git ?hub( profile| account)?( url| link| address)?( ?- ?link)?", r"(link to (your )?)?git ?hub profile url", r"(please )?(provide|share) (a )?link to (your )?git ?lab or git ?hub( profile)?"]
 _P_GITHUB_USER = [r"(your )?git ?hub (username|user ?name|handle)", r"git ?hub (username|handle)( \([^)]*\))?"]
 _P_GITHUB_OR_PORTFOLIO = [r"(link to (your )?)?git ?hub ?(/|or|&|and/or) ?(a |your |personal )?(portfolio|website|personal site|personal website)( url| link| address)?",
                           r"(link to (your )?)?(portfolio|personal website|website) ?(/|or|&|and/or) ?git ?hub( profile)?( url| link| address)?"]
@@ -2055,7 +2113,8 @@ _P_YEARS = [r"(total )?(number of )?years of (total |overall )?(professional )?(
             r"(total |overall |relevant |professional )?years of (total |overall |relevant |professional |work |working )*(software (engineering |development )?)?experience",
             r"experience \((in )?years\)",
             r"(how many )?years of (active|hands-on|commercial|industry|practical) (professional )?(software )?experience( do you have)?( in total| overall)?"]
-_P_RELOCATE = [r"(are you |would you be )?(willing|open) to relocat(e|ion)", r"willingness to relocate"]
+_P_RELOCATE = [r"(are you |would you be )?(willing|open) to relocat(e|ion)", r"willingness to relocate", r"(are you )?(open|willing) to relocat(e|ing|ion) to [^?]{2,80}", r"are you local to or willing to relocate",
+               r"if you [^,?]{3,80}, (are you |would you be )?(open|willing) to relocat(e|ion)( to [^?]{2,80})?"]
 _P_REMOTE = [r"(are you )?(open|comfortable|willing|happy|able) (to work(ing)?|working|with working) (fully |100% )?remote(ly)?",
              r"(are you )?(open|comfortable) (to|with) remote work",
              r"(are you )?(open|willing|comfortable|happy) (to|with) (work(ing)? )?(a |in a |on a )?(fully |100% )?remote( role| work| working| position| setup| arrangement| basis)?"]
@@ -2067,7 +2126,7 @@ _P_EDUCATION = [r"(highest|current) (level of )?(education|degree|qualification)
 _P_SCHOOL = [r"(school|university|college|institution|educational institution|school ?/ ?university|university ?/ ?college|college ?/ ?university|school or university)( name)?",
              r"name of (your )?(school|university|college|institution)"]
 _P_DEGREE = [r"degree( name| title)?"]
-_P_FIELD = [r"field of study", r"major", r"discipline", r"area of study", r"major ?/ ?field of study", r"field of study ?/ ?major"]
+_P_FIELD = [r"field of study", r"discipline ?/ ?field of study", r"major", r"discipline", r"area of study", r"major ?/ ?field of study", r"field of study ?/ ?major"]
 _P_HEAR = [r"how did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening)|the (job|role|position|opportunity))",
            r"where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
            r"(how|where) did you (first )?(hear|find out|learn) (about|of) [^?]{2,80}", r"how did you (first )?(discover|find|come across) [^?]{2,60}", r"(referral|application|candidate) source", r"source"]
@@ -2195,6 +2254,19 @@ def derived_known_answers(profile):
             [w + r" (graduation|completion) year", w + r" year of (graduation|completion)",
              r"(graduation|completion) year \(%s\)" % w, r"year of (graduation|completion) \(%s\)" % w],
             str(year), "education (only labels that name the institution, the bachelor/BSc or the highest degree)")
+
+    st = _nonempty(loc.get("state"))
+    if city and st:
+        add("city_state", _P_CITY_STATE, "%s, %s" % (city, st), "location.city + location.state")
+    if display:
+        add("work_from_location", _P_WORK_FROM, display, "location.display (a remote role is worked from home)")
+        modes = [m for m, k in (("remote", "fully_remote"), ("hybrid", "hybrid")) if wp.get(k) is True]
+        if len(modes) == 2:
+            add("location_and_work_mode", _P_LOC_MODE, "Based in %s. Open to both remote and hybrid work." % display, "location + work_preferences")
+    if _nonempty(links.get("linkedin")) or gh:
+        add("has_profile_link", _P_HAS_LINK, "Yes", "links", boolean=True)
+    if isinstance(year, int) and not isinstance(year, bool):
+        add("graduation_year", _P_GRAD_YEAR, str(year), "education (first entry)")
 
     stated_facts = profile.get("facts") if isinstance(profile.get("facts"), dict) else {}
     cr = merged_facts(profile).get("current_role")
@@ -2508,7 +2580,9 @@ def _lang_answer(label, nl, kind, options, yes_no, facts):
 _TECH_VOCAB = frozenset(w.replace("_", " ") for w in (
     "go rust java kotlin swift ruby php c++ c# scala elixir haskell perl dart julia lua cobol matlab angular vue svelte django flask fastapi ruby_on_rails laravel spring "
     "spring_boot nestjs .net flutter react_native symfony kubernetes terraform ansible puppet chef jenkins azure_devops gcp azure helm bazel pulumi openshift kafka flink "
-    "spark airflow snowflake bigquery elasticsearch opensearch solr mongodb redis cassandra dynamodb mysql oracle graphql grpc togaf salesforce sap tensorflow pytorch").split())
+    "spark airflow snowflake bigquery elasticsearch opensearch solr mongodb redis cassandra dynamodb mysql oracle graphql grpc tensorflow pytorch").split())
+_DOMAIN_TECHS = {"frontend": {"react", "vue", "angular", "svelte", "next.js", "javascript", "typescript"}, "backend": {"node.js", "django", "flask", "fastapi", "express", "go", "java", "ruby on rails", "python"},
+                 "fullstack": {"react", "next.js"}}
 _TECH_IMPLIED = {"typescript": {"javascript"}, "react": {"javascript", "frontend", "html", "css"}, "next.js": {"react", "javascript", "frontend"},
                  "node.js": {"javascript", "backend"}, "postgresql": {"sql"}, "mysql": {"sql"}, "aws": {"cloud"}}
 
@@ -2524,6 +2598,9 @@ def _tech_state(tech, facts):
         return "known", sm[tech]
     if tech in set(facts.get("_cv_techs") or []):
         return "known", None
+    if tech in _DOMAIN_TECHS:  # evidence for a domain, never against it
+        ys = [y for k, y in sm.items() if k in _DOMAIN_TECHS[tech] and y is not None]
+        return ("known", max(ys)) if ys else ("maybe", None)
     if facts.get("skills_complete") is not True or tech not in _TECH_VOCAB:
         return "maybe", None
     known = set(sm) | set(facts.get("_cv_techs") or [])
@@ -2638,7 +2715,8 @@ def _multi_skill_answer(nl, kind, options, facts):
             picked.append(o)
     if picked:
         return ("value", picked)
-    if facts.get("skills_complete") is True:
+    others = [o for o in options if not re.match(r"(?:none|other|neither)\b", str(o).strip(), re.I)]
+    if facts.get("skills_complete") is True and all(any(_tech_state(_norm_tech(c), facts)[0] != "maybe" for c in re.split(r"\s*[/,]\s*|\s+or\s+|\s*[()]\s*", str(o)) if c.strip()) for o in others):
         none = [o for o in options if re.match(r"none\b", str(o).strip(), re.I)]
         if len(none) == 1:
             return ("value", [none[0]])
@@ -3033,6 +3111,8 @@ def _visa_answer(label, yes_no, facts, form, profile):
     if kind == "auth" and not combined:
         if len(cs) != 1:
             return None
+        if inside and re.search(r"\b(based|located|live|reside)\b", label, re.I):
+            return None  # "based in X and authorised in X": the location half is not a work-authorisation fact
         return ("value", "Yes") if inside else ("value", "No") if complete else None
     if not complete:
         return None
@@ -3052,6 +3132,49 @@ def _visa_status_answer(nl, facts, form):
     return None
 
 
+_LOC_FILLER = re.compile(r"\b(?:either|the|of|these|this|location|locations|countries|country|in|within|or|and|and/or|a|states?|provinces?)\b|[,.]")
+
+
+def _location_yesno(label, nl, yes_no, profile):
+    """"Are you located in the UK or Poland?" / "This role is open to candidates in X. Do you currently live in this location?": Yes iff the
+    candidate's home country is among the countries named, else No. Anything else in the question (plans, work rights, regions) refuses."""
+    home = _home_iso(profile)
+    if not yes_no or not home:
+        return None
+    t = re.sub(r"\s+", " ", label.strip()).rstrip("?. ")
+    m = re.match(r"(?:this\s+role\s+is\s+(?:only\s+)?open\s+to\s+candidates\s+in\s+(?P<l>[^.?]+?)\.\s*)(?P<q>.*)$", t, re.I)
+    lead_list, q = (m.group("l"), m.group("q")) if m else ("", t)
+    mq = re.fullmatch(r"(?:are|do)\s+you\s+(?:currently\s+)?(?:location|located|based|reside|live|living|resident)\s*(?:in|within)?\s*(?P<c>.*)", q.strip().lower())
+    if not mq:
+        return None
+    rest = mq.group("c").strip()
+    if re.fullmatch(r"(?:this|that)\s+location|one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?", rest):
+        rest = lead_list
+    elif lead_list:
+        return None
+    if not rest:
+        return None
+    found = _countries_in_label(re.sub(r"\bUS\b", "US", rest if re.search(r"\bU\.?S\.?\b", label) is None else rest.replace("us", "US")))
+    leftover = _LOC_FILLER.sub(" ", _countries_text_strip(rest)).strip()
+    if not found or leftover:
+        return None
+    return ('value', 'Yes') if home in found else None  # "No" stays a parked question (test_resides_in_home_country: a foreign-country question is the user's)
+
+
+def _countries_text_strip(text):
+    toks, out, i = text.split(), [], 0
+    while i < len(toks):
+        for n in (3, 2, 1):
+            chunk = " ".join(toks[i:i + n]).strip(",.")
+            if len(toks[i:i + n]) == n and (_cbn(chunk) or chunk in ("us", "u.s.", "uk", "u.k.")):
+                i += n
+                break
+        else:
+            out.append(toks[i])
+            i += 1
+    return " ".join(out)
+
+
 def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
     """First matching topic template over the stated facts, or None."""
     facts = facts or {}
@@ -3068,7 +3191,8 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
            lambda: _topic_experience(nl, facts, yes_no),
            lambda: _arrangement_answer(nl, kind, options, facts, profile, yes_no, form),
            lambda: _visa_answer(label, yes_no, facts, form, profile),
-           lambda: _visa_status_answer(nl, facts, form))
+           lambda: _visa_status_answer(nl, facts, form),
+           lambda: _location_yesno(label, nl, yes_no, profile))
     if kind in ("declaration", "file") or ai_declaration(label):
         return None
     for fn in fns:
@@ -3388,6 +3512,12 @@ def check_form(form, profile):
                         picked = _pick_location_option(profile, options, k["key"])
                     if picked is None and options and str(k.get("key") or "").startswith("how_did_you_hear"):
                         picked = _pick_hear_option(options, form.get("source_name"), form.get("source_kind"))
+                    if picked is None and options and k.get("key") in ("degree", "highest_education"):
+                        picked = _pick_degree_option(value, options)
+                    if picked is None and options and k.get("key") == "state":
+                        picked = _pick_state_option(value, options)
+                    if picked is None and options and k.get("key") in ("country", "location", "work_from_location"):
+                        picked = _other_country_option(profile, options)
                     if picked is None and options and k.get("boolean"):
                         picked = _pick_yes_no_option(value, options)
                     if picked is None and options:
