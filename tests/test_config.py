@@ -1,4 +1,5 @@
 import json
+import shutil
 import os
 import unittest
 
@@ -26,7 +27,31 @@ class ConfigResolutionTests(unittest.TestCase):
         self.assertTrue(r["config"]["using_example"])
         self.assertTrue(r["config"]["candidate-profile.json"]["path"].endswith("candidate-profile.example.json"))
         self.assertTrue(any("Setup required" in w for w in r["warnings"]), r["warnings"])
-        self.assertEqual(len(r["cv_unavailable"]), 3)
+        self.assertEqual(r["cv_unavailable"], [])  # no CV noise before setup
+        self.assertIn("/job-search-setup", r["setup_message"])
+        self.assertEqual(len(r["warnings"]), 1)
+
+    def test_commands_refuse_without_config(self):
+        env = Env(with_cvs=False, with_config=False)
+        self.addCleanup(env.cleanup)
+        for argv in (("profile", "brief"), ("run", "step", "--mode", "run", "--run-id", "R-1"), ("job", "check", "--json", "{}"),
+                     ("cv", "select", "--json", "{}")):
+            r = env.run(*argv, expect=1)
+            self.assertTrue(r["setup_required"], (argv, r))
+            self.assertIn("/job-search-setup", r["error"])
+        self.assertFalse(os.path.exists(env.db_path))
+
+    def test_unchanged_example_copy_needs_setup(self):
+        env = Env(with_cvs=False, with_config=False)
+        self.addCleanup(env.cleanup)
+        cfg = os.path.join(env.ws, "job-search-config")
+        os.makedirs(cfg)
+        for name in ("candidate-profile", "cv-selection"):
+            shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", name + ".example.json"), os.path.join(cfg, name + ".json"))
+        r = env.run("preflight", "--mode", "run")
+        self.assertTrue(r["setup_required"], r)
+        self.assertFalse(r["ok"], r)
+        self.assertTrue(any("unchanged example" in e for e in r["registry"]["errors"]), r["registry"])
 
     def test_workspace_config_wins_over_example(self):
         env = Env()

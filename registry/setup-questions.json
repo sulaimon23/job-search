@@ -1,0 +1,759 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "basics",
+      "title": "About you"
+    },
+    {
+      "id": "roles",
+      "title": "Roles"
+    },
+    {
+      "id": "pay",
+      "title": "Pay"
+    },
+    {
+      "id": "availability",
+      "title": "Availability and terms"
+    },
+    {
+      "id": "authorization",
+      "title": "Work authorisation"
+    },
+    {
+      "id": "work_style",
+      "title": "Where and how you work"
+    },
+    {
+      "id": "about",
+      "title": "Questions forms commonly ask"
+    },
+    {
+      "id": "address",
+      "title": "Address and education"
+    },
+    {
+      "id": "skills",
+      "title": "Skills and experience"
+    },
+    {
+      "id": "extras",
+      "title": "Extras"
+    }
+  ],
+  "questions": [
+    {
+      "id": "email",
+      "group": "basics",
+      "path": "identity.email",
+      "question": "Which email address should applications use?",
+      "why": "Forms and outreach need it; it must match the mailbox you send from.",
+      "type": "text",
+      "tier": "required",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "full_name",
+      "group": "basics",
+      "path": [
+        "identity.full_name",
+        "identity.first_name",
+        "identity.last_name"
+      ],
+      "question": "What is your full name as it should appear on applications?",
+      "why": "Every form asks for it.",
+      "type": "text",
+      "tier": "required",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "years_experience",
+      "group": "basics",
+      "path": "years_experience",
+      "question": "How many years of professional experience do you have in total?",
+      "why": "Answers generic 'years of experience' questions.",
+      "type": "number",
+      "tier": "required",
+      "legal": false,
+      "source": "cv_or_user",
+      "min": 0,
+      "max": 70
+    },
+    {
+      "id": "home_country",
+      "group": "basics",
+      "path": [
+        "location.country",
+        "location.country_iso2",
+        "location.region",
+        "location.display"
+      ],
+      "question": "Which country do you live in?",
+      "why": "Sets your home market, regional job sources and local-eligibility rules.",
+      "type": "country",
+      "tier": "required",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "timezone",
+      "group": "basics",
+      "path": "timezone",
+      "question": "Which time zone are you in (IANA name such as Europe/Berlin)?",
+      "why": "Used for time-zone overlap rules and answers.",
+      "type": "timezone",
+      "tier": "required",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "phone",
+      "group": "basics",
+      "path": [
+        "identity.phone",
+        "identity.phone_country_code",
+        "identity.phone_national"
+      ],
+      "question": "What phone number may employers call (with country code)?",
+      "why": "Many forms require a phone number; without one those applications wait.",
+      "type": "phone",
+      "tier": "optional",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "honorific",
+      "group": "basics",
+      "path": "identity.honorific",
+      "question": "Which title do you use (Mr, Ms, Mrs, Mx, Miss, Dr, Prof)?",
+      "why": "Some forms have a required title field.",
+      "type": "choice",
+      "tier": "optional",
+      "legal": false,
+      "source": "user",
+      "options": [
+        "Mr",
+        "Ms",
+        "Mrs",
+        "Mx",
+        "Miss",
+        "Dr",
+        "Prof"
+      ]
+    },
+    {
+      "id": "target_roles",
+      "group": "roles",
+      "path": "target_roles",
+      "question": "Which job titles do you want to apply for?",
+      "why": "Used to search and to judge whether a vacancy fits.",
+      "type": "text_list",
+      "tier": "important",
+      "legal": false,
+      "source": "cv_or_user",
+      "hint": "e.g. [\"Data Engineer\", \"Analytics Engineer\"]"
+    },
+    {
+      "id": "pay_floor",
+      "group": "pay",
+      "path": "minimum_compensation",
+      "question": "What is the lowest GROSS pay you would accept (amount, currency, per hour/day/week/month/year)?",
+      "why": "Vacancies that guarantee less are skipped.",
+      "type": "money",
+      "tier": "required",
+      "legal": false,
+      "source": "user",
+      "periods": [
+        "hour",
+        "day",
+        "week",
+        "month",
+        "year"
+      ],
+      "hint": "{\"amount\": 4000, \"currency\": \"USD\", \"period\": \"month\"}"
+    },
+    {
+      "id": "apply_if_unstated",
+      "group": "pay",
+      "path": "minimum_compensation.apply_if_unstated",
+      "question": "Apply to jobs that state no pay at all?",
+      "why": "Most listings state no pay; no means they are skipped.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "expected_pay",
+      "group": "pay",
+      "path": "facts.expected_compensation",
+      "question": "What pay do you expect (amount, currency, per month/year/hour)?",
+      "why": "Forms ask for expected salary.",
+      "type": "money",
+      "tier": "important",
+      "legal": false,
+      "source": "user",
+      "periods": [
+        "month",
+        "year",
+        "hour"
+      ]
+    },
+    {
+      "id": "current_pay",
+      "group": "pay",
+      "path": "facts.current_compensation",
+      "question": "What is your current pay (amount, currency, per month/year/hour)?",
+      "why": "Some forms ask for current salary; skip if you prefer not to say.",
+      "type": "money",
+      "tier": "optional",
+      "legal": false,
+      "source": "user",
+      "periods": [
+        "month",
+        "year",
+        "hour"
+      ]
+    },
+    {
+      "id": "notice_period",
+      "group": "availability",
+      "path": "facts.availability.notice_period",
+      "question": "What is your notice period (for example '1 month', 'none')?",
+      "why": "Forms ask when you can start.",
+      "type": "text",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "earliest_start",
+      "group": "availability",
+      "path": "facts.availability.earliest_start",
+      "question": "What is your earliest start date or availability (for example 'Immediately')?",
+      "why": "Forms ask for a start date.",
+      "type": "text",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "employment_types",
+      "group": "availability",
+      "path": "facts.employment_types_ok",
+      "question": "Which employment types would you accept?",
+      "why": "Forms ask about contract, freelance or part-time work.",
+      "type": "multi",
+      "tier": "important",
+      "legal": false,
+      "source": "user",
+      "options": [
+        "permanent",
+        "contract",
+        "freelance",
+        "part_time",
+        "internship"
+      ]
+    },
+    {
+      "id": "standard_hours_ok",
+      "group": "availability",
+      "path": "facts.standard_hours_ok",
+      "question": "Are you comfortable with a standard Monday-to-Friday 9 to 5 schedule?",
+      "why": "Forms ask about working hours.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "on_call_ok",
+      "group": "availability",
+      "path": "facts.on_call_ok",
+      "question": "Are you willing to be on call?",
+      "why": "Forms for operations roles ask.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "overlap_regions_ok",
+      "group": "availability",
+      "path": "facts.overlap_regions_ok",
+      "question": "Working hours overlapping with which regions are you willing to work?",
+      "why": "Remote roles often require overlap with a region.",
+      "type": "multi",
+      "tier": "optional",
+      "legal": false,
+      "source": "user",
+      "options": [
+        "americas",
+        "europe",
+        "africa",
+        "asia",
+        "oceania"
+      ]
+    },
+    {
+      "id": "willing_to_travel",
+      "group": "availability",
+      "path": "facts.willing_to_travel",
+      "question": "If hired, are you willing to travel for work?",
+      "why": "Forms ask about travel.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "attend_events_ok",
+      "group": "availability",
+      "path": "facts.attend_events_ok",
+      "question": "Are you willing to travel to company gatherings a few times a year?",
+      "why": "Remote companies often ask.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "in_full_time_education",
+      "group": "availability",
+      "path": "facts.in_full_time_education",
+      "question": "Are you currently in full-time education?",
+      "why": "Internship and graduate forms ask.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "nationality",
+      "group": "authorization",
+      "path": "facts.nationality",
+      "question": "What is your nationality or citizenship?",
+      "why": "Forms ask for citizenship; it is never guessed.",
+      "type": "text",
+      "tier": "important",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "work_auth_countries",
+      "group": "authorization",
+      "path": "facts.work_authorization.countries",
+      "question": "In which countries may you legally work without needing sponsorship?",
+      "why": "Decides how 'authorised to work in X' questions are answered.",
+      "type": "country_list",
+      "tier": "important",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "work_auth_complete",
+      "group": "authorization",
+      "path": "facts.work_authorization.complete",
+      "question": "Is that list complete (you may work in no other country)?",
+      "why": "Only if yes, countries outside the list are answered 'no'.",
+      "type": "bool",
+      "tier": "important",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "work_auth_status",
+      "group": "authorization",
+      "path": "facts.work_authorization.status",
+      "question": "What is your status where you may work (for example Citizen, Permanent resident, Work visa)?",
+      "why": "Forms ask for visa status.",
+      "type": "text",
+      "tier": "optional",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "sponsorship_ok",
+      "group": "authorization",
+      "path": "work_preferences.apply_if_sponsorship_needed",
+      "question": "Apply even when a job asks about work authorisation or visa sponsorship in another country (answered truthfully from your list)?",
+      "why": "No means such jobs are skipped.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "office_abroad_ok",
+      "group": "authorization",
+      "path": "work_preferences.apply_if_office_abroad",
+      "question": "Apply even when a job asks about an office, hybrid or relocation abroad (answered from your relocation preference)?",
+      "why": "No means such jobs are skipped.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "fully_remote",
+      "group": "work_style",
+      "path": "work_preferences.fully_remote",
+      "question": "Are you open to fully remote work?",
+      "why": "Answers remote questions and filters jobs.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "international_remote",
+      "group": "work_style",
+      "path": "work_preferences.international_remote",
+      "question": "Are you open to remote work for an employer in another country?",
+      "why": "Filters jobs and answers forms.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "hybrid",
+      "group": "work_style",
+      "path": "work_preferences.hybrid",
+      "question": "Are you open to hybrid work?",
+      "why": "Filters jobs and answers forms.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "relocation",
+      "group": "work_style",
+      "path": "work_preferences.relocation",
+      "question": "Are you willing to relocate?",
+      "why": "Answers relocation questions; decides about on-site jobs abroad.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "locality",
+      "group": "work_style",
+      "path": "locality",
+      "question": "Where are you willing to work: worldwide, only some regions, or only some countries?",
+      "why": "Limits which job boards are searched and which on-site jobs are accepted.",
+      "type": "locality",
+      "tier": "important",
+      "legal": false,
+      "source": "user",
+      "hint": "{\"scope\": \"regions\", \"regions\": [\"europe\"], \"include_home_country\": true}"
+    },
+    {
+      "id": "apply_if_geo_unverified",
+      "group": "work_style",
+      "path": "work_preferences.apply_if_geo_unverified",
+      "question": "Apply to remote jobs that neither confirm nor exclude your country? (recommended: yes)",
+      "why": "Yes means more applications and a few ineligible ones.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "over_18",
+      "group": "about",
+      "path": "facts.over_18",
+      "question": "Are you over 18?",
+      "why": "Forms ask.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "languages",
+      "group": "about",
+      "path": "facts.languages",
+      "question": "Which languages do you speak, and how well (native, fluent, professional, intermediate, basic)?",
+      "why": "Forms ask for language skills.",
+      "type": "language_list",
+      "tier": "important",
+      "legal": false,
+      "source": "cv_or_user",
+      "hint": "[{\"name\": \"English\", \"level\": \"fluent\"}]"
+    },
+    {
+      "id": "languages_complete",
+      "group": "about",
+      "path": "facts.languages_complete",
+      "question": "Is that every language you speak?",
+      "why": "Only if yes, other languages are answered 'no'.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "restrictive_agreements",
+      "group": "about",
+      "path": "facts.restrictive_agreements",
+      "question": "Are you bound by a non-compete, non-solicit or similar agreement with a current or former employer?",
+      "why": "Forms ask; answered only from your statement.",
+      "type": "bool",
+      "tier": "important",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "criminal_record",
+      "group": "about",
+      "path": "facts.criminal_record",
+      "question": "Do you have a criminal record that a background check would show?",
+      "why": "Forms ask; answered only from your statement.",
+      "type": "bool",
+      "tier": "important",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "background_check_ok",
+      "group": "about",
+      "path": "facts.background_check_ok",
+      "question": "Are you willing to undergo a background check?",
+      "why": "Forms ask.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "security_clearance",
+      "group": "about",
+      "path": "facts.security_clearance",
+      "question": "Do you hold a security clearance (write 'none' if not)?",
+      "why": "Forms ask; answered only from your statement.",
+      "type": "text",
+      "tier": "optional",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "drivers_license",
+      "group": "about",
+      "path": "facts.drivers_license",
+      "question": "Do you hold a driving licence?",
+      "why": "Some forms ask.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "date_of_birth",
+      "group": "about",
+      "path": "facts.date_of_birth",
+      "question": "What is your date of birth (YYYY-MM-DD)?",
+      "why": "A few forms ask; never guessed.",
+      "type": "date",
+      "tier": "optional",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "nysc_status",
+      "group": "about",
+      "path": "facts.local_eligibility.nysc_status",
+      "question": "What is your NYSC status?",
+      "why": "Nigerian forms ask.",
+      "type": "choice",
+      "tier": "important",
+      "legal": true,
+      "source": "user",
+      "options": [
+        "completed",
+        "exempted",
+        "not_completed"
+      ],
+      "applies_when": {
+        "country": [
+          "NG"
+        ]
+      }
+    },
+    {
+      "id": "nimc_slip",
+      "group": "about",
+      "path": "facts.local_eligibility.nimc_slip",
+      "question": "Do you have your NIMC (NIN) slip?",
+      "why": "Nigerian forms ask.",
+      "type": "bool",
+      "tier": "important",
+      "legal": true,
+      "source": "user",
+      "applies_when": {
+        "country": [
+          "NG"
+        ]
+      }
+    },
+    {
+      "id": "address",
+      "group": "address",
+      "path": "location.address",
+      "question": "What is your street address?",
+      "why": "Some forms require an address; it is stored only on this computer.",
+      "type": "text",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "postal_code",
+      "group": "address",
+      "path": "location.postal_code",
+      "question": "What is your postal code?",
+      "why": "Some forms require it.",
+      "type": "text",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "state",
+      "group": "address",
+      "path": "location.state",
+      "question": "Which state, province or county do you live in?",
+      "why": "Some forms require it.",
+      "type": "text",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "degree_result",
+      "group": "address",
+      "path": "facts.degree_result",
+      "question": "What was your degree result (for example '2:1', 'GPA 3.6/4.0')?",
+      "why": "Forms ask for degree classification.",
+      "type": "text",
+      "tier": "optional",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "skills",
+      "group": "skills",
+      "path": "facts.skills",
+      "question": "Which skills or technologies can be claimed (from your CV)?",
+      "why": "Yes/no skill questions are answered from this list.",
+      "type": "skills",
+      "tier": "optional",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "skills_complete",
+      "group": "skills",
+      "path": "facts.skills_complete",
+      "question": "Is that list complete (any technology not on it is one you do not know)?",
+      "why": "Only if yes, unlisted technologies are answered 'no' / 0 years.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "employment_history_complete",
+      "group": "skills",
+      "path": "facts.employment_history_complete",
+      "question": "Does your CV list every employer and client you have worked for?",
+      "why": "Only if yes, 'have you worked at X' is answered 'no' for unlisted X.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "ai_tools",
+      "group": "skills",
+      "path": "facts.ai_tools",
+      "question": "Which AI coding or writing tools do you use regularly?",
+      "why": "Forms ask which AI tools you use.",
+      "type": "text_list",
+      "tier": "optional",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "experience_topics",
+      "group": "skills",
+      "path": "facts.experience_topics",
+      "question": "Which of these have you done: startup, distributed_team, on_call_rotation, people_management, technical_leadership, llm_in_production, open_source, customer_facing, compliance_environments, fintech, remote_work?",
+      "why": "Yes/no experience questions are answered from this.",
+      "type": "topics",
+      "tier": "optional",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "outreach_experience_line",
+      "group": "extras",
+      "path": "outreach.experience_line",
+      "question": "Finish the sentence 'I've spent the last N years ...' in one phrase (for example 'building and operating web applications').",
+      "why": "Used in the fixed outreach email.",
+      "type": "text",
+      "tier": "important",
+      "legal": false,
+      "source": "cv_or_user"
+    },
+    {
+      "id": "generate_narratives",
+      "group": "extras",
+      "path": "answers_policy.generate_narratives",
+      "question": "May essay-style form questions be answered with short text written from your CV and the listing?",
+      "why": "No means such jobs wait for you.",
+      "type": "bool",
+      "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "emails_as_drafts",
+      "group": "extras",
+      "path": "run_settings.emails_as_drafts",
+      "question": "Save outreach emails as Gmail drafts for you to send (recommended) instead of sending automatically?",
+      "why": "Default yes.",
+      "type": "bool",
+      "tier": "optional",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "self_identification",
+      "group": "extras",
+      "path": "facts.self_identification",
+      "question": "Do you want to record answers for self-identification questions (gender, pronouns, ethnicity, disability, veteran, orientation)? Used only when a form has no decline option.",
+      "why": "Otherwise those forms wait for you.",
+      "type": "self_id",
+      "tier": "optional",
+      "legal": true,
+      "source": "user"
+    },
+    {
+      "id": "referees",
+      "group": "extras",
+      "path": "facts.referees",
+      "question": "Who may be named as referees (name and contact details, only people who agreed)?",
+      "why": "Some forms require referees.",
+      "type": "referees",
+      "tier": "optional",
+      "legal": true,
+      "source": "user"
+    }
+  ]
+}
