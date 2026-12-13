@@ -2901,6 +2901,23 @@ def _fact_compound_experience(nl, facts):
     return None
 
 
+_SELF_RATING_RX = re.compile(r"(?:on\s+a\s+scale\s+(?:of|from)\s+[\d\w\s\u2013-]+?,?\s*)?(?:how\s+would\s+you\s+rate\s+(?:your|yourself)|please\s+rate\s+(?:your|yourself)|rate\s+(?:your|yourself))\b.*")
+_NO_EXPERIENCE_OPTION_RX = re.compile(r"(?:\d\)\s*|0\s*\(\s*)?no\s+(?:practical|prior|direct|hands-on|formal|professional)?\s*experience\)?", re.I)
+
+
+def _self_rating_none(nl, options, facts, yes_no):
+    """A self-rating select ("rate yourself in Go") that has a literal "no experience" option: that option only when skills_complete says the
+    technology is absent from everything the candidate listed. Any other rating stays the user's call."""
+    if yes_no or not options or facts.get("skills_complete") is not True or not _SELF_RATING_RX.fullmatch(_lead(nl)):
+        return None
+    techs = [t for t in _TECH_VOCAB if re.search(_skill_mention_rx(t), nl)]
+    techs = [t for t in techs if not any(t != u and t in u for u in techs)]  # "ruby on rails" covers "ruby"
+    if len(techs) != 1 or _tech_state(techs[0], facts)[0] != "absent":
+        return None
+    hits = [o for o in options if _NO_EXPERIENCE_OPTION_RX.match(str(o).strip())]
+    return ("value", hits[0]) if len(hits) == 1 else None
+
+
 def _fact_skill_years_complete(nl, facts):
     techs = _label_techs(nl)
     if len(techs) == 1 and _tech_state(techs[0], facts)[0] == "absent":
@@ -3550,6 +3567,7 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
            lambda: _multi_skill_answer(nl, kind, options, facts),
            lambda: _fact_skill_threshold_v2(nl, facts) if yes_no else None,
            lambda: _fact_compound_experience(nl, facts) if yes_no else None,
+           lambda: _self_rating_none(nl, options, facts, yes_no),
            lambda: _fact_capability_complete(label, nl, facts) if yes_no and facts.get("skills_complete") is True else None,
            lambda: _fact_skill_years_complete(nl, facts) if not yes_no and facts.get("skills_complete") is True else None,
            lambda: _employment_answer(nl, facts) if yes_no else None,
