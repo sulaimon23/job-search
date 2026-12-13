@@ -355,6 +355,19 @@ class ArrangementTruthTests(TruthBase):
         self.check(p, "Do you have a LinkedIn profile?", "Yes")
         self.check(p, "Do you have a GitHub or LinkedIn profile?", "Yes")
 
+    def test_lives_there_or_would_relocate(self):
+        p, q = make_profile("NG"), "Do you currently live or are you willing to relocate to the job\u2019s location?"
+        self.check(p, q, "Yes")
+        self.check(p, q.replace("?", " at your own expense?"), NO)
+        p["work_preferences"]["relocation"] = False
+        self.check(p, q, NO)
+
+    def test_if_not_there_would_you_relocate(self):
+        p, q = make_profile("NG"), "If you are not based in Austin, Lisbon or London, are you willing to relocate to one of these cities?"
+        self.check(p, q, "Yes")
+        self.check(p, q.replace("?", " at your own expense?"), NO)
+        self.check(p, "If you are not based in Austin, are you legally able to work there?", NO)
+
     def test_relocation_on_a_condition(self):
         p = make_profile("GB")
         self.check(p, "Are you willing to relocate to Berlin at your own expense?", NO)

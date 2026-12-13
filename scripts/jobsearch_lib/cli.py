@@ -484,7 +484,9 @@ def h_skip(ctx, a, j):
     for k in ("job_id", "code", "phase"):  # wrong types are reported by skip_record
         if j.get(k) is not None and not isinstance(j[k], str):
             return ops.skip_record(ctx.conn, j), 0
-    refused = jobflow.unproven_place_skip(ctx.conn, j["job_id"], j.get("code"), j.get("phase"), j.get("quote")) if j.get("job_id") else None
+    refused = jobflow.unverified_place_skip(j.get("code"), cvmod.load_profile(ctx.workspace)) if j.get("code") == "SKIPPED_GEO_UNVERIFIED" else None
+    if not refused and j.get("job_id"):
+        refused = jobflow.unproven_place_skip(ctx.conn, j["job_id"], j.get("code"), j.get("phase"), j.get("quote"))
     if refused:
         return refused, 0
     return ops.skip_record(ctx.conn, j), 0

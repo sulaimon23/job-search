@@ -76,6 +76,19 @@ class RequalifyTests(BaseCase):
         self.assertEqual(out["requeued"], [jid])
         self.assertEqual(self.status(jid), ("QUALIFIED", ""))
 
+    def test_unverified_skip_with_nothing_recorded_is_read_after_all(self):
+        a, b = self.job(20), self.job(21)
+        for jid, code in ((a, "SKIPPED_GEO_UNVERIFIED"), (b, "SKIPPED_GEO_RESTRICTED")):
+            self.env.sql("UPDATE opportunities SET status='SKIPPED', application_status='SKIPPED' WHERE job_id=?", (jid,))
+            self.env.sql("INSERT INTO skipped_items(skip_key,url,code,reason,job_id,phase,run_id,created_at) VALUES(?,'u',?,'x',?,'discovery','R1','2026-01-01T00:00:00Z')",
+                         (jid, code, jid))
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=False))
+        self.assertEqual(self.sweep()["requeued"], [])
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True))
+        out = self.sweep()
+        self.assertEqual((out["requeued"], out["no_facts"]), ([a], [b]))
+        self.assertEqual(self.status(a), ("NEW", ""))
+
     def test_legacy_country_label_skip_is_requeued_as_new_for_a_fresh_read(self):
         # Before residence_requirement_quote existed, "Remote - US" labels and real "must reside in the US" sentences were
         # both stored as a bare requires_residence_in. Such a job must be re-read by job qualify, never applied to blind.
@@ -112,6 +125,22 @@ class RequalifyTests(BaseCase):
         self.env.sql("UPDATE opportunities SET status='SKIPPED', application_status='SKIPPED' WHERE job_id=?", (jid,))
         out = self.sweep()
         self.assertEqual((out["requeued"], len(out["unchanged"])), ([], 1))
+
+    def test_relocation_question_skip_returns_once_the_candidate_applies_to_those(self):
+        said = "the application asks about office attendance / on-site, hybrid or relocation: %r"
+        jobs = {}
+        for n, q in ((30, "Are you willing to relocate to the job\u2019s location?"), (31, "Are you able to come to the office 3 days a week?"),
+                     (32, "Are you open to relocation?")):
+            jid = jobs[n] = self.job(n)
+            if n != 32:  # 32 was ruled out by its form before anybody judged it
+                self.qualify(jid)
+            self.env.sql("INSERT INTO skipped_items(skip_key,url,code,reason,job_id,phase,run_id,created_at) VALUES(?,'u','SKIPPED_GEO_RESTRICTED',?,?,'application','R1','2026-01-01T00:00:00Z')",
+                         (jid, said % q, jid))
+            self.env.sql("UPDATE opportunities SET status='SKIPPED', application_status='SKIPPED' WHERE job_id=?", (jid,))
+        self.assertEqual(self.sweep()["requeued"], [])
+        self.edit_profile(lambda p: p["work_preferences"].update(apply_if_relocation_asked=True, apply_if_geo_unverified=True))
+        self.assertEqual(sorted(self.sweep()["requeued"]), sorted([jobs[30], jobs[32]]))
+        self.assertEqual(self.status(jobs[32]), ("NEW", ""))
 
     def test_an_invented_quote_and_a_lower_cutoff_are_reconsidered(self):
         self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=True))

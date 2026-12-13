@@ -278,6 +278,22 @@ class ApplyTests(ScreenBase):
         r = self.run_cli("skip", "record", json={"job_id": jid, "run_id": RUN, "code": "SKIPPED_WORK_AUTH_REQUIRED", "phase": "qualification"})
         self.assertFalse(r["recorded"])
 
+    def test_an_agent_can_never_skip_for_an_unverified_location(self):
+        jid, _ = self.started()
+        code = "SKIPPED_GEO_UNVERIFIED"
+        card = {"url": "https://board.example/jobs/900", "employer": "New Co", "title": "Engineer", "run_id": RUN, "code": code, "reason": "Toronto, Nigeria not named"}
+        flag = lambda v: self.edit_profile(lambda p: p["work_preferences"].update(apply_if_geo_unverified=v))  # noqa: E731
+        flag(True)
+        r = self.run_cli("job", "finish", "--mode", "run", json={"job_id": jid, "run_id": RUN, "owner": OWNER, "outcome": "skip", "skip": {"code": code, "quote": "x"}})
+        self.assertEqual((r["recorded"], r["code"]), (False, "UNVERIFIED_IS_NOT_A_SKIP"))
+        self.assertEqual(self.status(jid), "APPLYING")
+        for phase in ("discovery", "signal", "qualification"):
+            r = self.run_cli("skip", "record", json=dict(card, phase=phase))
+            self.assertEqual((r["recorded"], r["code"]), (False, "UNVERIFIED_IS_NOT_A_SKIP"), phase)
+        self.assertEqual(self.env.sql("SELECT count(*) FROM skipped_items WHERE code=?", (code,))[0][0], 0)
+        flag(False)
+        self.assertTrue(self.run_cli("skip", "record", json=dict(card, phase="discovery"))["recorded"])
+
 
 class RepeatTests(ScreenBase):
     def ready(self, n, **kw):

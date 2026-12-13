@@ -564,9 +564,13 @@ class GeoLeniencyTests(BaseCase):
         r = self.geo(True, {"work_mode": "remote", "requires_existing_work_authorization": True})
         self.assertEqual(r["code"], "SKIPPED_WORK_AUTH_REQUIRED")
 
-    def test_timezone_window_excluding_the_candidate_still_skips(self):
-        r = self.geo(True, {"work_mode": "remote", "timezone_utc_min": -8, "timezone_utc_max": -5})
-        self.assertEqual(r["code"], "SKIPPED_GEO_RESTRICTED")
+    def test_timezone_window_never_skips_unless_strict(self):
+        window = {"work_mode": "remote", "timezone_utc_min": -8, "timezone_utc_max": -5}
+        self.assertEqual(self.geo(True, window)["decision"], "proceed")
+        self.assertEqual(self.geo(False, window)["code"], "SKIPPED_GEO_RESTRICTED")
+        # the window does not hide a real restriction
+        self.assertEqual(self.geo(True, dict(window, requires_residence_in=["US"], residence_requirement_quote="Candidates must be within the US"))["code"],
+                         "SKIPPED_GEO_RESTRICTED")
 
     def test_onsite_or_hybrid_abroad_without_relocation_still_unverified(self):
         for mode in ("onsite", "hybrid"):
