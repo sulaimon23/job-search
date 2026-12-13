@@ -3529,7 +3529,8 @@ def _location_yesno(label, nl, yes_no, profile):
     home = _home_iso(profile)
     if not yes_no or not home:
         return None
-    sentences = [x for x in re.split(r"(?<=[.?!])\s+", re.sub(r"\s+", " ", label.strip())) if x.strip(" .?!")]
+    flat = re.sub(r"\bU\.K\.", "UK", re.sub(r"\bU\.S\.(A\.)?", "US", re.sub(r"\s+", " ", label.strip())))  # "U.S. or" is not a sentence end
+    sentences = [x for x in re.split(r"(?<=[.?!])\s+", flat) if x.strip(" .?!")]
     qs = [(i, x) for i, x in enumerate(sentences) if _RESIDENCE_Q_RX.fullmatch(x.strip().rstrip("?. "))]
     if len(qs) != 1:
         return None

@@ -534,7 +534,8 @@ class SecondPassTests(FormCoverageBase):
         for label in ("Do you currently live in Nigeria?", "Are you located in Africa?", "Are you located in Nigeria or Kenya?"):
             self.assertEqual(answer(p, label, "select", YN), "Yes", label)
         for label in ("Do you currently live in Poland or plan to?", "Are you willing to relocate to Poland?", "Do you live in Georgia?",
-                      "Do you live in Warsaw?", "Are you not located in Poland?"):
+                      "Do you live in Warsaw?", "Are you not located in Poland?",
+                      "Do you live in the U.S. or plan to live in the U.S. by the time you start working?"):
             self.assertNotEqual(answer(p, label, "select", YN), "No", label)
         us = make_profile("US")
         self.assertEqual(answer(us, "Are you based in the U.S., Canada, or Mexico?", "select", YN), "Yes")
