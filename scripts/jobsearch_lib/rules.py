@@ -3318,6 +3318,49 @@ def _visa_answer(label, yes_no, facts, form, profile):
     return ("value", "Yes") if not inside else None
 
 
+_DEMONYMS = {"american": "US", "canadian": "CA", "british": "GB", "english": "GB", "scottish": "GB", "welsh": "GB", "irish": "IE", "german": "DE", "french": "FR",
+             "spanish": "ES", "italian": "IT", "dutch": "NL", "belgian": "BE", "swiss": "CH", "austrian": "AT", "swedish": "SE", "norwegian": "NO", "danish": "DK",
+             "finnish": "FI", "polish": "PL", "portuguese": "PT", "greek": "GR", "romanian": "RO", "ukrainian": "UA", "russian": "RU", "turkish": "TR",
+             "nigerian": "NG", "kenyan": "KE", "ghanaian": "GH", "south african": "ZA", "egyptian": "EG", "ethiopian": "ET", "ugandan": "UG", "tanzanian": "TZ",
+             "moroccan": "MA", "indian": "IN", "pakistani": "PK", "bangladeshi": "BD", "sri lankan": "LK", "chinese": "CN", "japanese": "JP", "korean": "KR",
+             "south korean": "KR", "vietnamese": "VN", "thai": "TH", "indonesian": "ID", "malaysian": "MY", "filipino": "PH", "singaporean": "SG",
+             "australian": "AU", "new zealand": "NZ", "brazilian": "BR", "mexican": "MX", "argentine": "AR", "argentinian": "AR", "colombian": "CO", "chilean": "CL",
+             "peruvian": "PE", "israeli": "IL", "emirati": "AE", "saudi": "SA"}
+_CITIZEN_Q_RXS = (
+    re.compile(r"(?:are|am)\s+you\s+(?:currently\s+)?(?:an?\s+)?(?:citizen|national)\s+of\s+(?:the\s+)?(?P<c>[a-z.' ]+?)"),
+    re.compile(r"(?:are|am)\s+you\s+(?:currently\s+)?an?\s+(?P<c>[a-z.' ]+?)\s+(?:citizen|national)"),
+)
+_RESIDENCE_STATUS_RX = re.compile(r"(?:do\s+you\s+)?(?:currently\s+)?(?:hold|have|possess)\s+(?:an?\s+)?(?:valid\s+|current\s+)?(?:residence|residency|resident)\s+(?:status|permit|card|visa)\s+(?:in|for)\s+(?:the\s+)?(?P<c>[a-z.' ]+?)")
+
+
+def _nationality_iso(v):
+    t = re.sub(r"\s+", " ", str(v or "")).strip().lower()
+    if not t or re.search(r"[/,&]|\band\b|\bor\b", t):
+        return None
+    return _DEMONYMS.get(t) or _cbn(t) or None
+
+
+def _citizenship_no(label, nl, yes_no, facts):
+    """"Are you a US citizen?" / "Do you hold a valid residence status in Japan?": No only from a complete work-authorization list that omits the
+    country (and, for citizenship, a stated nationality that is another country). Never Yes, otherwise unknown."""
+    wa = facts.get("work_authorization")
+    if not yes_no or not isinstance(wa, dict) or wa.get("complete") is not True or not isinstance(wa.get("countries"), list):
+        return None
+    core = _lead(nl)
+    listed = _listed_countries(wa)
+    for rx in _CITIZEN_Q_RXS:
+        m = rx.fullmatch(core)
+        if m:
+            c = _single_country(m.group("c"), label) or _DEMONYMS.get(m.group("c").strip())
+            n = _nationality_iso(facts.get("nationality"))
+            return ("value", "No") if c and n and n != c and c not in listed else None
+    m = _RESIDENCE_STATUS_RX.fullmatch(core)
+    if m:
+        c = _single_country(m.group("c"), label)
+        return ("value", "No") if c and c not in listed else None
+    return None
+
+
 def _visa_status_answer(nl, facts, form):
     st = (facts.get("work_authorization") or {}).get("status") if isinstance(facts.get("work_authorization"), dict) else None
     if re.fullmatch(r"(?:visa|work\s+authori[sz]ation|immigration|work\s+permit|employment\s+eligibility)\s+status", nl) and isinstance(st, str) and st.strip():
@@ -3438,6 +3481,7 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
            lambda: _arrangement_answer(nl, kind, options, facts, profile, yes_no, form),
            lambda: _visa_answer(label, yes_no, facts, form, profile),
            lambda: _visa_status_answer(nl, facts, form),
+           lambda: _citizenship_no(label, nl, yes_no, facts),
            lambda: _location_yesno(label, nl, yes_no, profile))
     if kind in ("declaration", "file") or ai_declaration(label):
         return None
