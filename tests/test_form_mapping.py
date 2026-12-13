@@ -626,7 +626,7 @@ class FactsFormTests(unittest.TestCase):
         self.assertEqual(self.answer("Do you have a NIMC NIN?", "radio", yn), "Yes")
 
     def test_expected_salary_foreign_units_and_periods(self):
-        for label, key in (("Expected salary in euros", "EUR"), ("Expected salary in Kenyan shillings", "KES"), ("Expected salary in rupees", "INR"),
+        for label, key in (("Expected salary in euros", "EUR"), ("Expected salary in Kenyan shillings", "KES"), ("Expected salary in Indian rupees", "INR"), ("Expected salary in rupees", "Rs"),
                            ("Expected salary in pounds sterling", "GBP"), ("Expected salary in Canadian dollars", "CAD"), ("Expected salary (A$)", "AUD"),
                            ("Expected salary (C$)", "CAD"), ("Expected CTC (in lakhs)", "units"), ("Expected salary (k)", "units"),
                            ("Expected annual salary in thousands (USD)", "units"), ("Expected monthly salary in thousands of USD", "units"),
