@@ -150,6 +150,22 @@ class TimeZoneTests(unittest.TestCase):
             self.assertEqual(rules.home_from_profile(US)["utc_offset"], -5)
         self.assertIsNone(rules.zone_offset("Not/AZone"))
 
+    def test_bundled_rules_replace_a_missing_database(self):
+        """As on Windows, which has no time zone database: every common zone resolves, with its summer time."""
+        import zoneinfo
+        from unittest import mock
+        from jobsearch_lib import tz
+        utc = datetime.timezone.utc
+        with mock.patch.object(zoneinfo, "ZoneInfo", wraps=zoneinfo.ZoneInfo, side_effect=zoneinfo.ZoneInfoNotFoundError("none")):
+            for name, winter, summer in (("America/Chicago", -6, -5), ("Europe/Berlin", 1, 2), ("Africa/Lagos", 1, 1), ("Asia/Kolkata", 5.5, 5.5),
+                                         ("Australia/Sydney", 11, 10), ("America/Sao_Paulo", -3, -3), ("Asia/Kathmandu", 5.75, 5.75), ("US/Pacific", -8, -7), ("UTC", 0, 0)):
+                for month, want in ((1, winter), (7, summer)):
+                    got = rules.zone_offset(name, datetime.datetime(2027, month, 15, 12, tzinfo=utc))
+                    self.assertEqual(got, want, (name, month))
+            for bad in ("Not/AZone", "Europe", "../etc/passwd"):
+                with self.assertRaises((KeyError, ValueError, OSError)):
+                    tz.zone(bad)
+
 
 class SearchTermTests(unittest.TestCase):
     """Fault 3: the search terms come from the candidate's own roles."""

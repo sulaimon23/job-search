@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, parse_qsl, unquote
 from . import fx as fxmod
 from . import locality as localitymod
 from . import roles as rolesmod
+from . import tz as tzmod
 from .countries import as_list, country_by_name, country_iso2, known_country_code, norm_country
 from .paths import REPO_ROOT, UsageError, load_json_file
 
@@ -330,15 +331,14 @@ def home_from_profile(profile, subregion_of=None, region_of=None, now=None):
 
 def zone_offset(name, now=None):
     """Current UTC offset in hours of an IANA zone ("America/New_York" is -5 in winter, -4 in summer), None when it cannot be
-    resolved (no zoneinfo, or no tz database as on Windows without the tzdata package). Never raises."""
+    resolved. Never raises."""
     if not name or not isinstance(name, str):
         return None
     try:
-        from zoneinfo import ZoneInfo
         when = now if now is not None else datetime.datetime.now(datetime.timezone.utc)
         if when.tzinfo is None:
             when = when.replace(tzinfo=datetime.timezone.utc)
-        return when.astimezone(ZoneInfo(name.strip())).utcoffset().total_seconds() / 3600.0
+        return when.astimezone(tzmod.zone(name.strip())).utcoffset().total_seconds() / 3600.0
     except Exception:
         return None
 

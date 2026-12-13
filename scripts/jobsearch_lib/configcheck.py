@@ -6,6 +6,7 @@ import re
 from . import cv as cvmod
 from . import locality as localitymod
 from . import setupq
+from . import tz as tzmod
 from .paths import REPO_ROOT, load_json_file, user_config_dir
 
 PROFILE = "candidate-profile.json"
@@ -504,11 +505,10 @@ def _check_profile(workspace, prof, errors, warnings):
     tz = prof.get("timezone")
     if _check_shape(errors, "timezone", tz, ex["timezone"]) and isinstance(tz.get("name"), str):
         try:
-            from zoneinfo import ZoneInfo
-            ZoneInfo(tz["name"])
+            tzmod.zone(tz["name"])
         except ImportError:
             warnings.append("timezone: zoneinfo unavailable, %r not verified" % tz["name"])
-        except Exception:  # ZoneInfoNotFoundError, ValueError (bad key)
+        except Exception:  # KeyError (unknown), ValueError (malformed)
             errors.append("timezone.name: %r is not a valid IANA timezone" % tz["name"])
     loc = prof.get("location")
     if isinstance(loc, dict) and isinstance(loc.get("country_iso2"), str) and not re.match(r"^[A-Z]{2}$", loc["country_iso2"]):

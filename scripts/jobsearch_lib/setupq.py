@@ -17,6 +17,7 @@ import tempfile
 from . import countries as countrymod
 from . import fx as fxmod
 from . import locality as localitymod
+from . import tz as tzmod
 from .paths import REPO_ROOT, UsageError, load_json_file, user_config_dir
 
 PROFILE = "candidate-profile.json"
@@ -237,12 +238,11 @@ def _iso2(value, table):
 def standard_offset_hours(name):
     """Standard-time UTC offset of an IANA zone (the smaller of the January and July offsets), or None when it cannot be resolved."""
     try:
-        from zoneinfo import ZoneInfo
-        zone = ZoneInfo(name)
+        zone = tzmod.zone(name)
         year = datetime.date.today().year
         offs = [datetime.datetime(year, m, 1, 12, tzinfo=zone).utcoffset() for m in (1, 7)]
         return min(o.total_seconds() for o in offs) / 3600.0
-    except Exception:  # ImportError (no zoneinfo), ZoneInfoNotFoundError, ValueError (bad key)
+    except Exception:  # ImportError (no zoneinfo), KeyError (unknown), ValueError (malformed)
         return None
 
 
@@ -573,8 +573,7 @@ def _timezone(v):
     off = standard_offset_hours(name)
     if off is None:
         try:
-            from zoneinfo import ZoneInfo
-            ZoneInfo(name)
+            tzmod.zone(name)
             known = True
         except ImportError:
             known = None
