@@ -2265,8 +2265,6 @@ def derived_known_answers(profile):
             add("location_and_work_mode", _P_LOC_MODE, "Based in %s. Open to both remote and hybrid work." % display, "location + work_preferences")
     if _nonempty(links.get("linkedin")) or gh:
         add("has_profile_link", _P_HAS_LINK, "Yes", "links", boolean=True)
-    if isinstance(year, int) and not isinstance(year, bool):
-        add("graduation_year", _P_GRAD_YEAR, str(year), "education (first entry)")
 
     stated_facts = profile.get("facts") if isinstance(profile.get("facts"), dict) else {}
     cr = merged_facts(profile).get("current_role")
@@ -3452,7 +3450,7 @@ def check_form(form, profile):
             if not (fa and fa[0] == "value") and cat not in ("third_party", "consent_declaration", "eeo", "external_task"):
                 fa = _topic_answer(label, nl, kind, options, yes_no, facts, profile, form) or fa
             if cat == "graduation_year" and not (fa and fa[0] == "value"):
-                kg = _match_known(nl, [e for e in known if e.get("derived") and str(e.get("key", "")).startswith("graduation_year")], kind, yes_no)
+                kg = _match_known(nl, [dict(e, derived=True) for e in known if str(e.get("key", "")).startswith("graduation_year")], kind, yes_no)
                 fa = ("value", kg["value"]) if kg else fa
             if fa and fa[0] == "value":
                 value = fa[1]

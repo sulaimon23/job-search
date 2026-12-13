@@ -115,8 +115,10 @@ class ShippedPatternsTests(FormCoverageBase):
     def test_graduation_year_needs_no_school_name(self):
         for iso in COUNTRIES:
             p = make_profile(iso)
-            for label in ("Graduation year", "Year of graduation", "Completion year"):
+            for label in ("Bachelor's degree graduation year", "Highest degree year of graduation", "Graduation year (BSc)"):
                 self.assertEqual(answer(p, label), "2018", (iso, label))
+            for label in ("Graduation year", "Year of graduation", "Completion year"):  # which degree? stays for the user
+                self.assertIsNone(answer(p, label), (iso, label))
             self.assertEqual(answer(p, "Bachelor's graduation year"), "2018")
             self.assertIsNone(answer(p, "Master's graduation year"))
             self.assertIsNone(answer(p, "Graduation Date or Anticipated Graduation Date", "date"))
@@ -454,7 +456,7 @@ REGRESSION = [
     ("Do you have a valid driving licence?", "radio", YN), ("Date of birth", "date", None), ("Phone Device Type", "select", ["Landline", "Mobile"]),
     ("Title", "select", ["Mr.", "Ms.", "Mrs.", "Dr."]), ("Given Name(s)", "text", None), ("Family Name", "text", None), ("Email ID", "text", None),
     ("Telephone Phone", "text", None), ("State of Residence", "text", None), ("What is your current country of residence?", "select", ["{HOME}", "Ghana", "Kenya"]),
-    ("Postal code", "text", None), ("Graduation year", "text", None), ("School name", "text", None), ("Degree", "select", ["Associate Degree", "Bachelor's Degree", "Master's Degree"]),
+    ("Postal code", "text", None), ("Bachelor's degree graduation year", "text", None), ("School name", "text", None), ("Degree", "select", ["Associate Degree", "Bachelor's Degree", "Master's Degree"]),
     ("Discipline/Field of Study", "text", None), ("What is your highest level of education?", "select", ["High School Diploma", "Bachelor's Degree", "Master's Degree"]),
     ("Do you now or in the future require visa sponsorship?", "radio", YN), ("Are you legally authorized to work in your country of residence?", "radio", YN),
     ("Are you legally authorized to work in the United States?", "radio", YN), ("Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?", "radio", YN),
