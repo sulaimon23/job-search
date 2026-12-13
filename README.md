@@ -41,7 +41,7 @@ Start Claude Code from inside the cloned folder. The skills in `.claude/` are fo
 
 ## Set up (once)
 
-1. Put your CV PDF(s) in the `cvs/` folder (create it if it is missing).
+1. Put your CV PDF(s) in the `cvs/` folder.
 2. Run `/job-search-setup`.
 
 Setup reads your CVs, then asks its questions in a few groups, once: where you live and will work, minimum pay, work authorization, the target roles, and the facts application forms keep asking. Only what a CV cannot tell is asked. Skip anything you do not want to answer. The answers are saved in `job-search-config/` on your computer. Run it again at any time: it asks only what is still missing.

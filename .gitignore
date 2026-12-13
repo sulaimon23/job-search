@@ -1,5 +1,4 @@
 # personal data: never commit these
-/cvs/
 /job-search-config/
 /.job-search-state/
 /job-search-tracker*
