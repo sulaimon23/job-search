@@ -10,7 +10,7 @@ from .countries import as_list
 
 # A role is "software" when its title names the discipline. "Engineer" alone is not enough (civil, mechanical, ...).
 SOFTWARE_RX = re.compile(
-    r"software|developer|programm|devops|\bsre\b|site\s+reliability|front[\s-]?end|back[\s-]?end|full[\s-]?stack|web\s+(engineer|dev)|"
+    r"software|(?<!business )(?<!property )(?<!curriculum )(?<!land )developer|programm|devops|\bsre\b|site\s+reliability|front[\s-]?end|back[\s-]?end|full[\s-]?stack|web\s+(engineer|dev)|"
     r"\bmobile\b|\b(ios|android)\b|cloud|platform\s+engineer|infrastructure|machine\s+learning|\bml\b|\bai\b|\bllm\b|data\s+(engineer|scientist)|"
     r"\bqa\b|sdet|security\s+engineer|embedded|firmware|\bcto\b|\bswe\b|application\s+engineer|solutions?\s+engineer|"
     r"(react|angular|vue|node|python|java|golang|rust|ruby|php|\.net)\s+(engineer|developer)|technical\s+lead|tech\s+lead", re.I)
@@ -24,6 +24,23 @@ GROUP_RX = (
 _SPLIT_RX = re.compile(r"\s+/\s+|\s+&\s+|\s+and\s+|;")
 
 
+_HEADLINE_RX = re.compile(r"\s*\|\s*|\s+/\s+|\s+[\u2013\u2014-]\s+")
+
+
+def headline_titles(headline):
+    """Job titles in a CV headline: "Senior Frontend Engineer, Angular, React, Cloud (AWS)" -> ["Senior Frontend Engineer"],
+    "AI Trainer & Evaluator / Software Engineer" -> both. The technologies listed after the title are not something to search
+    for. A part of one word ("Manager, Finance", "Nurse") is kept whole."""
+    out = []
+    for part in _HEADLINE_RX.split(_clean(headline)):
+        head = part.split(",")[0].strip()
+        if len(head.split()) < 2:
+            head = part.strip()
+        if head and (len(head.split()) > 1 or not out):
+            out.append(head)
+    return out
+
+
 def _clean(v):
     return " ".join(str(v).split())
 
@@ -35,7 +52,8 @@ def profile_roles(profile, selection=None):
     if roles:
         return roles, "target_roles"
     cvs = prof.get("cvs") if isinstance(prof.get("cvs"), dict) else {}
-    roles = _dedupe(_clean(v["title"]) for v in cvs.values() if isinstance(v, dict) and isinstance(v.get("title"), str) and v["title"].strip())
+    roles = _dedupe(t for v in cvs.values() if isinstance(v, dict) and isinstance(v.get("title"), str) and v["title"].strip()
+                    for t in headline_titles(v["title"]))
     if roles:
         return roles, "cv_titles"
     sel = selection.get("cvs") if isinstance(selection, dict) and isinstance(selection.get("cvs"), dict) else {}

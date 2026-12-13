@@ -435,5 +435,18 @@ class LocalDayWithoutTzDatabase(unittest.TestCase):
             db.LOCAL_TZ = old
 
 
+class HeadlineTitles(unittest.TestCase):
+    def test_only_the_title_is_searched_not_the_technologies(self):
+        for headline, want in (("Senior Frontend Engineer, Angular, React, Cloud (AWS)", ["Senior Frontend Engineer"]),
+                               ("AI Trainer & Evaluator / Software Engineer", ["AI Trainer & Evaluator", "Software Engineer"]),
+                               ("Data Analyst | SQL | Tableau", ["Data Analyst"]), ("Registered Nurse", ["Registered Nurse"]),
+                               ("Nurse", ["Nurse"]), ("Manager, Finance", ["Manager, Finance"])):
+            self.assertEqual(roles.headline_titles(headline), want, headline)
+
+    def test_business_developer_is_not_a_software_role(self):
+        self.assertFalse(roles.is_software({"target_roles": ["Business Developer"]}))
+        self.assertTrue(roles.is_software({"target_roles": ["Web Developer"]}))
+
+
 if __name__ == "__main__":
     unittest.main()
