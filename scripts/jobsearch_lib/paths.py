@@ -10,9 +10,19 @@ class UsageError(Exception):
     """Bad CLI input; maps to exit code 2."""
 
 
+class ConfigError(UsageError, ValueError):
+    """A JSON file that cannot be parsed. Also a ValueError, so callers that handle bad JSON themselves keep working."""
+
+
 def load_json_file(path):
     with open(str(path), "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        try:
+            return json.load(fh)
+        except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
+            hint = ""
+            if Path(path).parent.name == CONFIG_DIRNAME:
+                hint = "; fix that line or run /job-search-setup to rebuild the file"
+            raise ConfigError("cannot read %s: %s%s" % (path, exc, hint)) from exc
 
 
 def resolve_workspace(flag=None):

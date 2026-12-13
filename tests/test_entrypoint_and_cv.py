@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.helpers import REPO
+from tests.helpers import BaseCase, REPO
 from jobsearch_lib import cv  # noqa: E402
 
 
@@ -34,6 +34,18 @@ class TitleScreeningIsNotEngineeringOnly(unittest.TestCase):
     def test_technical_user_keeps_the_existing_screen(self):
         self.assertEqual(cv.title_off_discipline("Sales Manager", self.DEV), "names no engineering role")
         self.assertIsNone(cv.title_off_discipline("Software Engineer", self.DEV))
+
+
+class BrokenConfigFile(BaseCase):
+    def test_a_typo_in_the_profile_is_explained_without_a_trace(self):
+        path = os.path.join(self.env.ws, "job-search-config", "candidate-profile.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('{"identity": {,}}')
+        r = self.run_cli("profile", "brief", expect=2)
+        self.assertIn("candidate-profile.json", r["error"])
+        self.assertIn("/job-search-setup", r["error"])
+        self.assertNotIn("trace", r)
+        self.assertFalse(self.run_cli("config", "validate", expect=None)["ok"])
 
 
 if __name__ == "__main__":
