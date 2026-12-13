@@ -191,7 +191,7 @@
     "inspect_company_careers_page",
     "follow_apply_link"
    ],
-   "notes": "Search SWE, Frontend, Full Stack, Product, AI Engineer; inspect each company's own careers page for the real application."
+   "notes": "Search the given terms; inspect each company's own careers page for the real application."
   },
   {
    "id": "hackernews",
@@ -355,7 +355,7 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Search the candidate's home country, remote roles open to the home region, and country filters; frontend/React/Angular/SWE/full-stack/AI/cloud. Follow employer links to the original apply page."
+   "notes": "Search the candidate's home country, remote roles open to the home region, and country filters, with the given search terms. Follow employer links to the original apply page."
   },
   {
    "id": "freshtalent-africa",

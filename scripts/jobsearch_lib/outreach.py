@@ -45,7 +45,7 @@ def compose(profile, opportunity, contact_name=None):
     years = profile.get("years_experience")
     years = str(years) if isinstance(years, int) and not isinstance(years, bool) and years > 0 else "several"
     outreach = profile.get("outreach") if isinstance(profile.get("outreach"), dict) else {}
-    exp = _t(outreach.get("experience_line")) or "working in software development"
+    exp = _t(outreach.get("experience_line")) or "working in this field"
     links = [(k, v) for k, v in _links(profile) if v]
     resume = "I've attached my resume for you to have a look."
     if links:

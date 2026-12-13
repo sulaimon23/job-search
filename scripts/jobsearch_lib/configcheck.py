@@ -463,7 +463,7 @@ def _check_outreach(errors, warnings, outreach):
     if isinstance(outreach, dict) and "experience_line" in outreach and not (isinstance(line, str) and line.strip()):
         errors.append("outreach.experience_line: expected a non-empty string, got %r" % (line,))
     elif not (isinstance(line, str) and line.strip()):
-        warnings.append("outreach.experience_line: not set; the outreach email will say 'working in software development'")
+        warnings.append("outreach.experience_line: not set; the outreach email will say 'working in this field'")
 
 
 def _check_profile(workspace, prof, errors, warnings):

@@ -202,6 +202,7 @@ def _eligible_sources(conn, kind, include_blocked, locality, default_terms=None)
 def _next_payload(conn, row, default_terms, remaining):
     s = _src(row)
     terms = source_terms(s["search_terms"], default_terms)
+    s["search_terms"] = terms  # the registry's own terms would contradict the candidate's roles in the same payload
     queries = source_queries(conn, row, default_terms)[0]
     return {"found": True, "source": s, "last_page": s["last_page"], "resumed": s["status"] == "in_progress", "search_terms": terms,
             "queries": queries, "resume": queries[0] if queries else None,

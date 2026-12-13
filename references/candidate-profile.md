@@ -38,7 +38,7 @@ Work preferences and pay
 - `locality` (default worldwide): `scope` `worldwide|regions|countries`, `regions`, `countries` (ISO2), `include_home_country` (default true). Limits which boards are searched and which on-site roles are accepted.
 - `run_settings`: `max_parallel_browser_agents` (1 to 10, default 5), `emails_as_drafts` (default true: outreach emails are Gmail drafts).
 - `answers_policy.generate_narratives` (default false): essay-style questions are answered with short text written from the CV and the listing only (max 150 words, every answer stored for audit).
-- `outreach.experience_line`: finishes "I've spent the last N years ..." in the fixed outreach email (fallback "working in software development").
+- `outreach.experience_line`: finishes "I've spent the last N years ..." in the fixed outreach email (fallback "working in this field").
 
 CVs and history
 - `cvs`: `{key: {file, title, header_email}}`; keys must match `cv-selection.json`. `cv_tie_breaker`: the most general CV.
