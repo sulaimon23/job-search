@@ -6,8 +6,8 @@
    "category": "current_role",
    "legal": false,
    "patterns": [
-    "\\b(current|most\\s+recent|latest|present)\\s+(employer|company|organi[sz]ation)\\b",
-    "\\b(current|most\\s+recent|latest|present)\\s+(job\\s+)?(title|position|role)\\b"
+    "\\b(current|most\\s+recent|latest|present)(\\s*(/|or)\\s*(current|most\\s+recent|latest|present|previous|last))?\\s+(employer|company|organi[sz]ation)\\b",
+    "\\b(current|most\\s+recent|latest|present)(\\s*(/|or)\\s*(current|most\\s+recent|latest|present|previous|last))?\\s+(job\\s+)?(title|position|role)\\b"
    ]
   },
   {
@@ -292,7 +292,9 @@
     "\\bsalary\\s+(expectations?|requirements?)\\b",
     "\\bcompensation\\s+expectations?\\b",
     "\\bexpected\\s+(hourly|annual|monthly)\\b",
-    "\\b(hourly|day)\\s+rate\\b"
+    "\\b(hourly|day)\\s+rate\\b",
+    "\\b(what|which)\\s+(compensation|salary|pay|rate|remuneration)(\\s+range)?\\s+(are\\s+you|do\\s+you)\\s+(targeting|seeking|looking\\s+for|expecting|aiming\\s+for)\\b",
+    "\\b(compensation|salary|pay)(\\s+range)?\\s+(you\\s+are\\s+)?(targeting|seeking)\\b"
    ]
   },
   {

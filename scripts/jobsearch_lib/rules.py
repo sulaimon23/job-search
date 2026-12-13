@@ -858,7 +858,7 @@ _FIRST_CATEGORIES = ("applied_role", "current_role", "third_party")  # checked f
 
 # Only the bare "what is your current employer / job title" question is a current_role fact; "Current employer's address",
 # "Current role start date", "Why are you leaving your current role?" etc. are something else and must not be answered from it.
-_CR_PREFIX = r"(?:current|most\s+recent|latest|present)(?:\s*(?:/|or)\s*(?:current|most\s+recent|latest|present))?"
+_CR_PREFIX = r"(?:current|most\s+recent|latest|present)(?:\s*(?:/|or)\s*(?:current|most\s+recent|latest|present|previous|last))?"
 _CURRENT_ROLE_WHOLE_RX = re.compile(
     r"(?:(?:please\s+)?(?:list|state|name|enter|provide|specify|indicate)\s+|(?:what|who)\s+(?:is|was)\s+)?"  # "Please list your most recent employer here"
     r"(?:name\s+of\s+)?(?:the\s+|your\s+)?" + _CR_PREFIX + r"\s+(?:job\s+)?(?:employer|company|organi[sz]ation|title|position|role)(?:\s+(?:name|title))?"
@@ -1584,6 +1584,10 @@ def _fact_skill_years(nl, facts):
     if not techs:
         return ("unknown", "years_experience_technology", "technology not recognised in the label")
     if len(techs) > 1:
+        ys = [skills.get(t) for t in techs]
+        if (not re.search(r"\bor\b|/|\b(including|such\s+as|e\.?g|especially|particularly|and/or|each)\b", nl) and re.search(r"\b(and|&)\b|,", nl)
+                and all(isinstance(y, NUM_TYPES) and not isinstance(y, bool) for y in ys)):
+            return ("value", _num_text(min(ys)))  # "years with React and Next.js": the smaller figure holds for both
         return ("unknown", "skill_years:" + "+".join(techs), "several technologies in one field")
     v = skills.get(techs[0])
     if isinstance(v, bool) or not isinstance(v, NUM_TYPES):
@@ -2249,7 +2253,7 @@ _BACHELOR_PREFIX_RX = re.compile(r"^(?:b\.?\s?sc|b\.?\s?a|b\.?\s?b\.?\s?a|b\.?\s
 _P_FIRST = [r"(legal |given )?first name( \(legal\))?", r"given names?( ?\(s\))?", r"forename", r"given names?( ?\(s\))? ?- ?western script"]
 _P_LAST = [r"(legal )?(last|family) name( \(legal\))?", r"surname", r"(last|family) name ?- ?western script"]
 _P_PREFERRED = [r"preferred (first )?name"]
-_P_FULL = [r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"(please )?(state|enter|type|provide) (your )?(full )?(legal )?name", r"full (legal )?name \((legal|first name ?- ?last name|first and last)\)", r"(preferred )?first ?(&|and) ?(last name|surname)" r"name \(first and last\)",
+_P_FULL = [r"preferred (first ?(&|and) ?last|full) name", r"(full |legal |full legal |complete )?name", r"(candidate|applicant) name", r"(first and last|first & last) name", r"(please )?(state|enter|type|provide) (your )?(full )?(legal )?name", r"full (legal )?name \((legal|first name ?- ?last name|first and last)\)", r"(preferred )?first ?(&|and) ?(last name|surname)" r"name \(first and last\)",
            r"(first|given) name ?(&|and|\+|/) ?(last name|surname|family name)", r"name ?(&|and) ?surname"]
 _P_EMAIL = [r"(personal |contact |primary )?e-?mail( address| id)?", r"(confirm|re-?enter|repeat|verify) (your )?e-?mail( address)?"]
 _P_PHONE_CC = [r"(phone |mobile |telephone )?(number )?country (calling )?code", r"(phone )?dial(l)?ing code", r"phone prefix"]
@@ -2287,7 +2291,8 @@ _P_TIMEZONE = [r"(current |primary |preferred |home )?time ?zone( \([^)]*\))?", 
 _P_LINKEDIN = [r"(link to (your )?)?linked ?in( profile)?( url| link| address)?( ?- ?link)?( \([^)]*\))?", r"linked ?in profile url"]
 _P_GITHUB = [r"(link to (your )?)?git ?hub( profile| account)?( url| link| address)?( ?- ?link)?", r"(link to (your )?)?git ?hub profile url", r"(please )?(provide|share) (a )?link to (your )?git ?lab or git ?hub( profile)?"]
 _P_GITHUB_USER = [r"(your )?git ?hub (username|user ?name|handle)", r"git ?hub (username|handle)( \([^)]*\))?"]
-_P_GITHUB_OR_PORTFOLIO = [r"(link to (your )?)?git ?hub ?(/|or|&|and/or) ?(a |your |personal )?(portfolio|website|personal site|personal website)( url| link| address)?",
+_P_GITHUB_OR_PORTFOLIO = [r"(personal )?(website|web site|link|url|online presence)s? ?\((e\.?g\.?,? ?)?(git ?hub|git ?lab|stack ?overflow|linked ?in|portfolio|blog|personal)[^)]*\)",
+                          r"(link to (your )?)?git ?hub ?(/|or|&|and/or) ?(a |your |personal )?(portfolio|website|personal site|personal website)( url| link| address)?",
                           r"(link to (your )?)?(portfolio|personal website|website) ?(/|or|&|and/or) ?git ?hub( profile)?( url| link| address)?"]
 _P_PORTFOLIO = [r"(personal )?(website|web site|homepage|portfolio)( url| link| address)?", r"personal (site|url)",
                 r"(link to (your )?)?portfolio( website)?( url| link)?", r"portfolio ?(/|or|&) ?(personal )?website( url| link)?",
