@@ -16,7 +16,7 @@ You find vacancies and store them. You never apply and never fill a form. Do not
 
 1. Start at `unit.resume` (query and page), then go through `unit.queries` in order, each from its own `last_page`. Never restart a query at page 1 that has a `last_page`. Use the site's remote / worldwide filters, newest first.
 2. For each result page, in one `browser_batch`: `navigate`, then `get_page_text` (add `find` or `read_page` only when the links are not in the text).
-3. Store ALL engineering jobs of the page in one call. Do not open them, do not judge them: code and later units do that.
+3. Store every job of the page that is plausibly in the candidate's field (`JS profile brief`: `applies_as`, `target_titles`; run it once first) in one call, and leave out clearly unrelated professions. Do not open them, do not judge them: code and later units do that.
    `JS job add-batch --json '{"run_id":"..","source_id":"..","jobs":[{"url":"<link to this single job>","title":"..","employer":"..","location":"..","salary":"..","apply_url":"<only if shown>"}]}'`. Leave out what the card does not show.
 4. Save your place at once: `JS source update --id <source_id> --status in_progress --query "<query>" --last-page <N> --run-id <run_id>` (add `--exhausted` when there is no next page). Then the next page.
 5. Stop after 4 result pages, or when 25 new jobs are stored, or when every query is exhausted (`JS source update --id <source_id> --status done --note "<summary>" --run-id <run_id>`). A page with only known jobs: go on to the next page; two in a row: mark that query `--exhausted`.

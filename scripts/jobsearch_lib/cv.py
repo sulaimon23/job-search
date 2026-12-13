@@ -142,13 +142,30 @@ SPECIALTY_TITLES = (
 _SPECIALTY_RXS = tuple((name, re.compile(rx, re.I)) for name, rx in SPECIALTY_TITLES)
 
 
+_TECH_GATE = re.compile(r"engineer|developer|programmer|software|devops|\bsre\b|full[\s-]?stack|front[\s-]?end|back[\s-]?end|\bsdet\b|machine learning|\bllm\b|data scien", re.I)
+
+
+def _selection_is_technical(selection):
+    """True when the user's own CV keywords and title patterns mention technical work. The engineering and specialty word lists
+    below only make sense for such a user: for a nurse, teacher or accountant they would reject every title that no keyword
+    happens to match as "names no engineering role"."""
+    parts = []
+    for cfg in ((selection or {}).get("cvs") or {}).values():
+        if isinstance(cfg, dict):
+            parts.extend(str(p) for p in cfg.get("category_titles") or [])
+            parts.extend(str(p) for p in (cfg.get("evidence_keywords") or {}))
+    text = re.sub(r"\\[A-Za-z]", " ", " ".join(parts))  # drop regex classes such as \b and \s, keep the words
+    text = re.sub(r"[^A-Za-z0-9+#. ]", " ", text)
+    return _TECH_GATE.search(text) is not None
+
+
 def title_off_discipline(title, selection):
     """Why a vacancy title is outside the user's disciplines, or None. Judged from the title alone, so it is deliberately narrow:
     no category title or evidence keyword of any CV in cv-selection.json matches the title, AND the title either carries no
     engineering word at all or names a distinct specialty (security, QA, ML research, data, infrastructure, hardware, mobile,
     management, ...). A generic "Software Engineer, X" title is never rejected here: only its description can tell."""
     title = "" if title is None else str(title).strip()
-    if not title:
+    if not title or not _selection_is_technical(selection):
         return None
     try:
         scores, _d = score_cvs(title, "", None, selection=selection)

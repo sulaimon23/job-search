@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Read `references/orchestrator.md` (in the repo root, not in this skill's folder) once now and follow it for everything shared (CLI rules, preflight, Chrome and Gmail checks, tab recovery, dispatching, budget, end of run, evidence rules). `JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full.
 
-Mode: `emails`. Route: preflight, chrome_check, gmail_check, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: `formal_application`. Do NOT dispatch `job-pipeline` and never submit an ATS form; you may read existing opportunities (`opp list`, `opp outreach-candidates`). Preflight: `JS preflight --mode emails`.
+Mode: `emails`. Route: preflight, chrome_check, gmail_check, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: `formal_application`. Do NOT dispatch `job-pipeline` and never submit an ATS form; you may read existing opportunities (`opp list`, `opp outreach-candidates`). Preflight: `JS preflight --mode emails`. If preflight returns `setup_gaps.required` or `setup_gaps.important` non-empty, first ask those questions once, as in "Setup gaps" of the orchestrator rules (`setup questions`, AskUserQuestion with a skip choice, `setup answer` / `setup decline`, then `input resolve`), and only then continue.
 
 Discovery and outreach are interleaved: never search every source before emailing. First clear existing candidates (section 2), then search one source (section 1); as soon as it yields a candidate, run section 2 for it before searching again.
 

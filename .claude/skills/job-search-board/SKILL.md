@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Read `references/orchestrator.md` (in the repo root, not in this skill's folder) once now and follow it for everything shared (CLI rules, preflight, Chrome check, tab recovery, dispatching, budget, end of run, evidence rules). `JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full.
 
-Mode: `job-board`. Route: preflight, chrome_check, job_pipeline, audit, export, report. Forbidden: `send_email`, `followup_email`. Do NOT dispatch `hiring-signal-discovery` or `outreach`; send no email and do not open Gmail (skip the Gmail check). Preflight: `JS preflight --mode job-board`; also `JS input list` and note `total_jobs_waiting` (parked NEEDS_INPUT jobs; do not ask the user now).
+Mode: `job-board`. Route: preflight, chrome_check, job_pipeline, audit, export, report. Forbidden: `send_email`, `followup_email`. Do NOT dispatch `hiring-signal-discovery` or `outreach`; send no email and do not open Gmail (skip the Gmail check). Preflight: `JS preflight --mode job-board`; also `JS input list` and note `total_jobs_waiting` (parked NEEDS_INPUT jobs; do not ask the user now). If preflight returns `setup_gaps.required` or `setup_gaps.important` non-empty, first ask those questions once, as in "Setup gaps" of the orchestrator rules (`setup questions`, AskUserQuestion with a skip choice, `setup answer` / `setup decline`, then `input resolve`), and only then continue.
 
 ## job_pipeline
 

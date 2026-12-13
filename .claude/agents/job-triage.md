@@ -14,7 +14,7 @@ Run `python3 scripts/jobsearch.py ...` from the repo root, one command per Bash 
 
 1. `python3 scripts/jobsearch.py job triage-batch --unit <unit_id>` returns `candidate` (skills with years, `applies_as` = the professions of their CVs, `target_titles`, pay floor, `fit_cutoff`) and `jobs` (a digest of each post).
 2. Judge EVERY job of the page in ONE call:
-`python3 scripts/jobsearch.py job qualify-batch --mode <mode> --json '{"run_id":"..","unit_id":"..","jobs":[{"job_id":"..","fit":0.7,"why":"React/TS match, wants 5y","geo":{},"compensation":{}}, ...]}'`
+`python3 scripts/jobsearch.py job qualify-batch --mode <mode> --json '{"run_id":"..","unit_id":"..","jobs":[{"job_id":"..","fit":0.7,"why":"core skills match, wants 5y","geo":{},"compensation":{}}, ...]}'`
    A single quote inside the JSON is written `'\''`. The answer gives the verdicts and the next page. Fix only entries with `result:"error"`. Repeat until `jobs` is empty.
 3. Last command: `python3 scripts/jobsearch.py run handback --unit <unit_id>`. Then return the single line `done`.
 
