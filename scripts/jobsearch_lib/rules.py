@@ -1459,7 +1459,7 @@ def _skill_mention_rx(name):
 _CAP_HEAD = (r"(?:do you have|have you (?:got|had)|have you (?:used|worked with|built with)|"
              r"are you (?:experienced|proficient|familiar) with)")
 _CAP_MID = r"(?: (?:any|professional|hands-on|solid|strong))*(?: (?:experience|expertise))?(?: (?:with|using|in|building with))?"
-_CAP_TAIL = r"(?: (?:applications|apps|development|projects))?"
+_CAP_TAIL = r"(?: (?:applications|apps|development|projects))?(?: in production)?"
 _CAP_WHOLE_RX = re.compile(_CAP_HEAD + _CAP_MID + r" (?P<list>.+?)" + _CAP_TAIL)
 _CAP_NEGATION_RX = re.compile(r"\b(no|not|never|lack\w*|without|don't|dont|employed|worked\s+(?:for|at))\b|n't|[()]", re.I)
 _CAP_SEP_RX = re.compile(r"\s*(and/or|,|/|&|\band\b|\bor\b)\s*")
@@ -2073,7 +2073,7 @@ _P_PHONE = [r"((mobile|cell|contact|primary|personal) )?(phone|mobile|telephone|
             r"contact (phone )?(number|no\.?)", r"telephone phone", r"whatsapp( number)?", r"mobile phone( number)?", r"phone number (with|including) (the )?country code"]
 _P_CITY = [r"(current |home )?city", r"city of residence", r"city \(current\)",
            r"(which|what) city (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)"]
-_P_STATE = [r"(current )?(state|province)( ?/ ?(province|region|state))?( of residence)?", r"which (state|province) do you (reside|live) in"]
+_P_STATE = [r"(current )?(state|province)( ?/ ?(province|region|state))?( of residence)?", r"(which|what) (state|province) (do you|will you be)( currently)? (working|residing|living|reside|live)(/(working|residing|living))?( in)?"]
 _P_COUNTRY = [r"(current )?country( of residence)?", r"country \(current\)", r"residence country",
               r"(which|what) country (do you (currently )?(live|reside) in|are you (currently )?(based|located) in)",
               r"in which country do you (currently )?(live|reside)", r"country (where )?you (currently )?(live|reside)( in)?",
@@ -2087,7 +2087,7 @@ _P_LOCATION = [r"(what is )?(your )?current (working )?location", r"(please ente
                r"city(,| and) country", r"(current )?city(,| and|/)? ?country", r"current city and country",
                r"where are you (currently )?(based|located)", r"where do you (currently )?(live|reside)",
                r"where (are you|do you) (currently )?(based|located|live|living|reside|residing)( currently)?( \([^)]*\))?"]
-_P_CITY_STATE = [r"city,? ?(and|&)? ?state( ?/ ?region)?", r"location \((current )?city,? ?(and|&)? ?state\)", r"current location \(current city, state\)", r"where are you located \(city ?(&|and) ?state\)",
+_P_CITY_STATE = [r"city,? ?(and|&)? ?state( ?/ ?region)?", r"location \((current )?city,? ?(and|&)? ?state\)", r"(current )?location \((current )?city,? ?(and|&)? ?state\)", r"where are you located \(city ?(&|and) ?state\)",
                  r"(what )?city and state (do you (currently )?(reside|live)( in)?|that you are based out of)", r"if remote, what city ?/ ?state will you be working from", r"location \(city, state\)"]
 _P_WORK_FROM = [r"(what )?(location|country) (do you|will you) (intend|plan) to work (from|in)", r"from where do you (intend|plan) to work", r"anticipated work location( \(city, country\))?",
                 r"(what is )?the country which you would be working from( if offered the role)?", r"considering this is a remote role, from which country will you be working"]
@@ -2125,7 +2125,7 @@ _P_EDUCATION = [r"(highest|current) (level of )?(education|degree|qualification)
                 r"level of education", r"what is (your )?highest (level of education|degree|qualification)( attained| obtained| completed)?"]
 _P_SCHOOL = [r"(school|university|college|institution|educational institution|school ?/ ?university|university ?/ ?college|college ?/ ?university|school or university)( name)?",
              r"name of (your )?(school|university|college|institution)"]
-_P_DEGREE = [r"degree( name| title)?"]
+_P_DEGREE = [r"degree( name| title)?", r"(university )?major ?/ ?degree( attained)?"]
 _P_FIELD = [r"field of study", r"discipline ?/ ?field of study", r"major", r"discipline", r"area of study", r"major ?/ ?field of study", r"field of study ?/ ?major"]
 _P_HEAR = [r"how did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening)|the (job|role|position|opportunity))",
            r"where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
@@ -2724,7 +2724,7 @@ def _multi_skill_answer(nl, kind, options, facts):
 
 
 # ---- employment history
-_EMP_SUFFIX_RX = re.compile(r"\b(inc|ltd|llc|limited|corp|corporation|gmbh|ag|plc|co|company|sa|pty|bv|holdings|technologies|labs)\b\.?")
+_EMP_SUFFIX_RX = re.compile(r"\b(inc|ltd|llc|limited|corp|corporation|gmbh|ag|plc|co|company|sa|pty|bv|holdings)\b\.?")
 _WORKED_RX = re.compile(r"(?:have\s+you|did\s+you)\s+(?:ever\s+|previously\s+|before\s+)*(?:worked|been\s+employed|consulted|interned|freelanced|contracted)"
                         r"(?:\s+(?:at|for|with|by))?(?:\s+or\s+(?:consulted|worked|been\s+employed|interned)(?:\s+(?:at|for|with|by))?)?\s+(?P<e>[a-z0-9 &.'-]+?)"
                         r"(?:\s+(?:in\s+the\s+past|before|previously))?"
@@ -2756,7 +2756,7 @@ def _employment_answer(nl, facts):
 
 # ---- salary (current)
 _CUR_SAL_RX = re.compile(r"(?:what\s+(?:is|are)\s+)?(?:(?:your|my)\s+)?(?:current|present|latest|most\s+recent)\s+(?:(?:gross|net|annual|monthly|yearly|base|total|take-home)\s+)*"
-                         r"(?:salary|pay|compensation|remuneration|earnings)(?:\s*(?:per|/)\s*(?:month|year|annum))?(?:\s*\([^)]*\))?")
+                         r"(?:salary|pay|compensation|remuneration|earnings)(?:\s+in\s+[a-z]{3})?(?:\s*(?:per|/)\s*(?:month|year|annum))?(?:\s*\([^)]*\))?")
 
 
 def _current_salary_answer(label, nl, kind, options, facts, form):
@@ -2893,7 +2893,7 @@ def _personal_answer(label, nl, kind, options, facts, profile, yes_no):
     if _NONCOMP_RX.fullmatch(core) and yes_no:
         return _yn(_bool_fact(facts, "restrictive_agreements"))
     if "background check" in core and yes_no and not re.search(r"\b(convicted|ever|record)\b", core) and re.search(
-            r"are\s+you\s+(?:okay|ok|comfortable|willing|fine|able)\s+(?:with\s+(?:this|that)|to\s+undergo)\s*$|by\s+selecting\s+.?yes.?\s*,?\s*you\s+(?:acknowledge|consent|agree)", core):
+            r"are\s+you\s+(?:okay|ok|comfortable|willing|fine|able)\s+(?:with\s+(?:this|that|an?|the)\b|to\s+(?:undergo|complete|submit))|by\s+selecting\s+.?yes.?\s*,?\s*you\s+(?:acknowledge|consent|agree)", core):
         return _yn(_bool_fact(facts, "background_check_ok"))
     ident = (profile or {}).get("identity") if isinstance((profile or {}).get("identity"), dict) else {}
     if options and not yes_no and re.fullmatch(r"(?:personal\s+|courtesy\s+)?(?:title|salutation|prefix)", core):
