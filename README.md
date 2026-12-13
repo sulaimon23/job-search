@@ -1,5 +1,8 @@
 # job-search
 
+[![CI](https://github.com/sulaimon23/job-search/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sulaimon23/job-search/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A Claude Code project that searches for jobs, applies to the ones that fit you, and writes to hiring contacts. It works for any profession and any country. You give it your CV and answer a few questions once. Claude then drives your own Chrome browser: it opens job boards and employer pages, fills application forms from your CV and profile, and records everything in a local database and a spreadsheet.
 
 It is not a service. Everything runs on your computer, inside your own Claude Code session and your own browser logins.
@@ -106,4 +109,4 @@ This removes outdated copies of the built-in form rules from your profile and ke
 | No emails were sent | Expected: they are drafts by default. Look in Gmail Drafts. |
 | Nothing new happens, or the session stopped | A usage limit may be reached. Run the same command later. It resumes. |
 
-More in [docs/USAGE.md](docs/USAGE.md). Command reference: [docs/CLI.md](docs/CLI.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). MIT license.
+More in [docs/USAGE.md](docs/USAGE.md). Command reference: [docs/CLI.md](docs/CLI.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). MIT license.

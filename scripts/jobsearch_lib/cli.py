@@ -1,6 +1,5 @@
 """argparse CLI: every command prints exactly one JSON object to stdout."""
 import argparse
-import io
 import json
 import os
 import sys

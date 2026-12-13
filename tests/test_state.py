@@ -2,12 +2,11 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
 
-from tests.helpers import BaseCase, Env, REPO, T0, CV_FILES
+from tests.helpers import BaseCase, Env, REPO, T0
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 

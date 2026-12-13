@@ -5,7 +5,6 @@ Policy is never re-implemented here: the structured facts are mapped onto the in
 compensation) and ``jobflow.qualify``. A card is rejected only on a clear verdict (see REJECT_CODES); anything unverified,
 ambiguous or unreadable stays a candidate."""
 import datetime
-import json
 import re
 import time
 from urllib.parse import urlsplit, urlunsplit
@@ -13,7 +12,6 @@ from urllib.parse import urlsplit, urlunsplit
 from . import cv as cvmod
 from . import fx as fxmod
 from . import db, fetch, jobflow, locality as localitymod, ops, registry, roles as roles_mod, rules
-from .canon import canonical_url
 from .countries import country_iso2
 from .paths import UsageError
 

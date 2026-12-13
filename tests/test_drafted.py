@@ -1,7 +1,7 @@
 """DRAFTED outreach state: emails saved as Gmail drafts (run_settings.emails_as_drafts)."""
 import unittest
 
-from tests.helpers import BaseCase, T0
+from tests.helpers import BaseCase
 from tests.test_state import send
 
 

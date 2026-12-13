@@ -1,6 +1,5 @@
 """Form answers across countries and facts: table-driven positives, negatives and a regression list of ordinary real-world labels.
 Profiles are fictional; no unknown_patterns / known_answers are needed (the shipped registry/form-patterns.json supplies the generic ones)."""
-import copy
 import json
 import os
 import unittest
