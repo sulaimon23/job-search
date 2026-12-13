@@ -1182,7 +1182,8 @@ _TECH_ALIASES = {"node": "node.js", "nodejs": "node.js", "node js": "node.js", "
                  "back end": "backend", "back-end": "backend",
                  "amazon web services": "aws", "mongo": "mongodb", "postgres": "postgresql", "expressjs": "express", "express.js": "express",
                  "tailwind": "tailwind css", "tailwindcss": "tailwind css", "rxjs": "rxjs", "web sockets": "websockets", "web socket": "websockets",
-                 "rest": "rest api", "restful api": "rest api", "restful apis": "rest api", "rest apis": "rest api"}
+                 "rest": "rest api", "golang": "go", "k8s": "kubernetes", "google cloud": "gcp", "google cloud platform": "gcp", "microsoft azure": "azure",
+                 "vue.js": "vue", "vuejs": "vue", "rails": "ruby on rails", "csharp": "c#", "c sharp": "c#", "dotnet": ".net", "restful api": "rest api", "restful apis": "rest api", "rest apis": "rest api"}
 _TECH_TRAIL_RX = re.compile(r"\s+(development|developer|engineering|programming|framework|library|language|experience|professionally|commercially|"
                             r"in production|production|environments?|projects?|applications?|apps?|stack|ecosystem|products?|services|technologies|tools|software|focused)$")
 _TECH_GENERIC_RX = re.compile(r"^(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|web|hands|active|relevant|practical|real-world|industry|commercial)\b")
@@ -1921,6 +1922,9 @@ def merged_facts(profile):
     ty = finite_number(profile.get("years_experience"))
     if ty is not None:
         out["_total_years"] = ty
+    exp = [e for e in profile.get("experience") or [] if isinstance(e, dict)]
+    out["_cv_techs"] = sorted({_norm_tech(t.strip().lower()) for e in exp for t in e.get("technologies") or [] if isinstance(t, str) and t.strip()})
+    out["_employers"] = [e["name"] for e in exp if isinstance(e.get("name"), str) and e["name"].strip()]
     return out
 
 
@@ -2320,6 +2324,760 @@ def effective_known_answers(profile):
     return merge_known_answers(profile.get("known_answers", []), derived + shipped)
 
 
+# ---------------------------------------------------------------- topic answers: whole-question templates over the stated facts
+# Every helper returns ("value", text_or_list) | ("unknown", question_key, why) | None (= no fact applies, the field stays as it was).
+# A template must match the WHOLE normalised question; negations, third parties and compound wording match nothing.
+_LEAD_RX = re.compile(r"^(?:(?:please|kindly)\s+|(?:just\s+)?to\s+confirm\s*,?\s*|at\s+the\s+time\s+of\s+(?:application|applying)\s*,?\s*|"
+                      r"if\s+(?:you\s+are\s+)?(?:hired|selected|offered(?:\s+the\s+(?:job|role|position))?|successful)\s*,?\s*)+")
+
+
+def _lead(nl):
+    return _LEAD_RX.sub("", nl).strip()
+
+
+def _bool_fact(facts, key):
+    v = (facts or {}).get(key)
+    return v if isinstance(v, bool) else None
+
+
+def _yn(v):
+    return ("value", "Yes" if v else "No") if isinstance(v, bool) else None
+
+
+def _today():
+    m = _YM_RX.match(os.environ.get("JOBSEARCH_TODAY", ""))
+    return datetime.date(int(m.group(1)), int(m.group(2)), 15) if m else datetime.date.today()
+
+
+# ---- languages
+_LANGS = ("english", "french", "german", "spanish", "portuguese", "italian", "dutch", "russian", "chinese", "mandarin", "cantonese", "japanese", "korean",
+          "arabic", "hindi", "urdu", "bengali", "yoruba", "igbo", "hausa", "swahili", "turkish", "polish", "ukrainian", "greek", "hebrew", "thai",
+          "vietnamese", "indonesian", "malay", "tagalog", "swedish", "norwegian", "danish", "finnish", "czech", "romanian", "hungarian", "afrikaans",
+          "tamil", "telugu", "marathi", "punjabi", "persian", "farsi", "amharic", "zulu")
+_LANG_ALT = "(?:%s)" % "|".join(sorted(_LANGS, key=len, reverse=True))
+_LEVEL_WORDS = {"native": 6, "fluent": 5, "professional": 4, "intermediate": 3, "basic": 2}
+_CEFR = {"a1": 1, "a2": 2, "b1": 3, "b2": 4, "c1": 5, "c2": 6}
+_LEVEL_MODS = r"(?:(?:conversational|spoken|written|professional|current|business|overall|verbal)\s+)*"
+
+
+def _languages(facts):
+    out = {}
+    for e in as_list((facts or {}).get("languages")):
+        if not isinstance(e, dict) or not isinstance(e.get("name"), str) or not e["name"].strip():
+            continue
+        rank = _CEFR.get(str(e.get("cefr") or "").strip().lower()) or _LEVEL_WORDS.get(str(e.get("level") or "").strip().lower())
+        rating = e.get("rating_10")
+        out[e["name"].strip().lower()] = {"name": e["name"].strip(), "rank": rank, "level": str(e.get("level") or "").strip().lower(),
+                                          "cefr": str(e.get("cefr") or "").strip().upper(),
+                                          "rating": rating if isinstance(rating, NUM_TYPES) and not isinstance(rating, bool) else None}
+    return out
+
+
+def _option_level(text):
+    t = str(text).lower()
+    m = re.search(r"\b([abc][12])\b", t)
+    if m:
+        return _CEFR[m.group(1)]
+    if re.search(r"\b(none|no knowledge|do not speak|don.?t speak|not at all)\b", t):
+        return 0
+    if re.search(r"native|bilingual|mother[- ]tongue|first language|mastery", t):
+        return 6
+    if re.search(r"upper[- ]intermediate", t):
+        return 4
+    if re.search(r"pre[- ]intermediate|elementary|beginner|basic|limited", t):
+        return 2
+    if re.search(r"fluen|advanced|proficient|full professional", t):
+        return 5
+    if re.search(r"professional|working proficiency", t):
+        return 4
+    if re.search(r"intermediate|conversational", t):
+        return 3
+    return None
+
+
+def _pick_level_option(rank, options):
+    scored = [(o, _option_level(o)) for o in options]
+    ok = [(o, r) for o, r in scored if r is not None and 0 < r <= rank]
+    if not ok:
+        return None
+    best = max(r for _o, r in ok)
+    hits = [o for o, r in ok if r == best]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _lang_in(text):
+    found = [l for l in _LANGS if re.search(r"\b%s\b" % l, text)]
+    return found[0] if len(found) == 1 else None
+
+
+_FLUENT_RX = re.compile(r"(?P<v>are\s+you\s+(?:fluent|proficient|conversational)|do\s+you\s+speak|can\s+you\s+(?:speak|communicate|work|converse)|"
+                        r"are\s+you\s+able\s+to\s+(?:speak|communicate|work))(?:\s*\([^)]*\))?(?:\s+(?:in|with))?\s+(?:the\s+)?(?P<l>%s)(?:\s+language)?(?:\s*\([^)]*\))?" % _LANG_ALT)
+_LEVEL_Q_RXS = tuple(re.compile(t % (_LEVEL_MODS, _LANG_ALT)) for t in (
+    r"(?:what\s+is\s+|how\s+would\s+you\s+(?:rate|describe)\s+)?(?:the\s+)?(?:(?:your|my)\s+)?%s(?P<l>%s)(?:\s+language)?\s+(?:level|proficiency|fluency|skills?|ability)(?:\s+level)?(?:\s*\([^)]*\))?",
+    r"(?:what\s+is\s+|how\s+would\s+you\s+rate\s+|please\s+rate\s+)(?:(?:your|my)\s+)?(?:level\s+of\s+|proficiency\s+(?:in|with)\s+)%s(?P<l>%s)(?:\s+language)?",
+    r"(?:how\s+would\s+you\s+(?:rate|describe)\s+)(?:(?:your|my)\s+)?%s(?P<l>%s)(?:\s+language)?(?:\s+(?:fluency|proficiency|level))?",
+))
+_SCALE_RX = re.compile(r"on\s+a\s+scale\s+(?:of|from)\s+(\d+)\s*(?:to|-|–)\s*(\d+)\b.*?\b(?:rate|rating)\b.*?\b(?P<l>%s)\b" % _LANG_ALT)
+_WHICH_LANG_RX = re.compile(r"(?:which|what)\s+(?:other\s+|additional\s+|foreign\s+)?languages?\s*(?:\(s\))?\s+(?:do\s+you|can\s+you|are\s+you)\s+"
+                            r"(?:speak|work\s+in|fluent\s+in|know|communicate\s+in|proficient\s+in)(?:\s+(?:professionally|fluently|natively|currently))?"
+                            r"(?:\s+at\s+a\s+(?:professional|fluent|native)\s+level)?")
+
+
+def _lang_answer(label, nl, kind, options, yes_no, facts):
+    langs = _languages(facts)
+    if not langs and not (facts or {}).get("languages_complete"):
+        return None
+    complete = (facts or {}).get("languages_complete") is True
+    core = re.sub(r"\s*\((?:select|check|choose)[^)]*\)", "", _lead(nl)).strip()
+    # compound "English fluency is required, are you fluent in English? Which languages can you work in?"
+    parts = [x.strip(" ?!.⚑⚐:") for x in re.split(r"\?", core) if x.strip(" ?!.⚑⚐:")]
+    if len(parts) == 2 and not options:
+        head = re.sub(r"^[^,?]*\b(?:required|essential|a\s+must)\b[^,?]*,\s*", "", parts[0])
+        a, b = _lang_answer(head, head, "text", [], True, facts), _lang_answer(parts[1], parts[1], "text", [], False, facts)
+        if a and b and a[0] == b[0] == "value" and a[1] == "Yes":
+            return ("value", "Yes. Languages I can work in: %s" % b[1])
+        return None
+    m = _FLUENT_RX.fullmatch(core)
+    if m and yes_no:
+        lang = m.group("l")
+        need = 5 if re.search(r"fluent|proficient", m.group("v")) else 4 if "work" in m.group("v") else 3
+        e = langs.get(lang)
+        if e is None:
+            return ("value", "No") if complete else None
+        if e["rank"] is None:
+            return None
+        if e["rank"] >= need:
+            return ("value", "Yes")
+        return ("value", "No") if e["rank"] <= 3 and need >= 4 or e["rank"] < need - 0 and e["rank"] <= 2 else None
+    for rx in _LEVEL_Q_RXS:
+        m = rx.fullmatch(core)
+        if m:
+            e = langs.get(m.group("l"))
+            if e is None:
+                if complete and options and any(_option_level(o) == 0 for o in options):
+                    return ("value", next(o for o in options if _option_level(o) == 0))
+                return None
+            if e["rank"] is None:
+                return None
+            if options:
+                o = _pick_level_option(e["rank"], options)
+                return ("value", o) if o is not None else None
+            return ("value", "%s%s" % (e["level"].capitalize() or "Fluent", " (%s)" % e["cefr"] if e["cefr"] else ""))
+    m = _SCALE_RX.search(core)
+    if m and not yes_no:
+        e = langs.get(m.group("l"))
+        if e and e["rating"] is not None and int(m.group(1)) in (0, 1) and int(m.group(2)) == 10 and 0 <= e["rating"] <= 10:
+            return ("value", _num_text(e["rating"]))
+        return None
+    if _WHICH_LANG_RX.fullmatch(core) and not yes_no:
+        thr = 4 if re.search(r"professional", core) else 3
+        have = [e for e in langs.values() if e["rank"] is not None and e["rank"] >= thr]
+        if not options:
+            return ("value", ", ".join(e["name"] for e in have)) if have else None
+        picked = []
+        for e in have:
+            hit = [o for o in options if re.search(r"\b%s\b" % re.escape(e["name"].lower()), str(o).lower())]
+            ok = [(o, _option_level(o)) for o in hit]
+            ok = [(o, r) for o, r in ok if r is None or r <= e["rank"]]
+            if ok:
+                best = max((r or 0) for _o, r in ok)
+                picked += [o for o, r in ok if (r or 0) == best][:1]
+        if picked:
+            return ("value", picked)
+        if complete:
+            none = [o for o in options if re.search(r"\b(neither|none|no\s+other|n/a)\b", str(o).lower())]
+            if len(none) == 1:
+                return ("value", [none[0]])
+        return None
+    if yes_no is False and options and re.fullmatch(r"(?:are\s+you\s+)?(?:fluent|proficient)\s+in", core):
+        names = {o: _lang_in(str(o).lower()) for o in options}
+        fl = [o for o, n in names.items() if n and n in langs and langs[n]["rank"] is not None and langs[n]["rank"] >= 5]
+        named = [o for o, n in names.items() if n]
+        if len(fl) == 1 and len(named) == 2 and complete:
+            return ("value", fl[0])
+        if len(fl) == len(named) and len(named) == 2:
+            both = [o for o in options if re.fullmatch(r"both", str(o).strip(), re.I)]
+            return ("value", both[0]) if both else None
+        if not fl and complete:
+            none = [o for o in options if re.fullmatch(r"none|neither", str(o).strip(), re.I)]
+            return ("value", none[0]) if len(none) == 1 else None
+    return None
+
+
+# ---- skills (skills_complete)
+_TECH_VOCAB = frozenset(w.replace("_", " ") for w in (
+    "go rust java kotlin swift ruby php c++ c# scala elixir haskell perl dart julia lua cobol matlab angular vue svelte django flask fastapi ruby_on_rails laravel spring "
+    "spring_boot nestjs .net flutter react_native symfony kubernetes terraform ansible puppet chef jenkins azure_devops gcp azure helm bazel pulumi openshift kafka flink "
+    "spark airflow snowflake bigquery elasticsearch opensearch solr mongodb redis cassandra dynamodb mysql oracle graphql grpc togaf salesforce sap tensorflow pytorch").split())
+_TECH_IMPLIED = {"typescript": {"javascript"}, "react": {"javascript", "frontend", "html", "css"}, "next.js": {"react", "javascript", "frontend"},
+                 "node.js": {"javascript", "backend"}, "postgresql": {"sql"}, "mysql": {"sql"}, "aws": {"cloud"}}
+
+
+def _tokens_of(t):
+    return set(re.findall(r"[a-z0-9#+.]+", t.lower()))
+
+
+def _tech_state(tech, facts):
+    """("known", years|None) | ("absent", None) | ("maybe", None). "absent" needs facts.skills_complete and a specific tool nothing stated implies."""
+    sm = _skill_map(facts)
+    if tech in sm:
+        return "known", sm[tech]
+    if tech in set(facts.get("_cv_techs") or []):
+        return "known", None
+    if facts.get("skills_complete") is not True or tech not in _TECH_VOCAB:
+        return "maybe", None
+    known = set(sm) | set(facts.get("_cv_techs") or [])
+    tt = _tokens_of(tech)
+    for k in known:
+        if tt & _tokens_of(k) or tech in _TECH_IMPLIED.get(k, ()) or k in _TECH_IMPLIED.get(tech, ()):
+            return "maybe", None
+    return "absent", None
+
+
+def _split_tech_list(raw):
+    """(items, mode) of a technology list: mode "any" (or/slash/"or similar"), "all" (and/commas) or None (mixed)."""
+    raw = re.sub(r"\s+", " ", raw).strip(" .,;:!?*")
+    or_tail = bool(re.search(r"[,\s]+(?:or|and)\s+(?:similar|equivalent|comparable|other\b)[^,]*$|[,\s]+etc\.?$", raw))
+    raw = re.sub(r"[,\s]+(?:or|and)\s+(?:similar|equivalent|comparable|other\b)[^,]*$|[,\s]+etc\.?$", "", raw)
+    raw = re.sub(r"\([^)]*\)", " ", raw)
+    parts = re.split(r"\s*(and/or|/|,|&|\band\b|\bor\b)\s*", raw)
+    items = [_norm_tech(i) for i in parts[0::2] if i.strip()]
+    seps = {x.strip() for x in parts[1::2]}
+    anyish = bool(seps & {"or", "and/or", "/"}) or or_tail
+    allish = bool(seps & {"and", "&"})
+    if anyish and allish:
+        return items, None
+    return items, ("any" if anyish else "all")
+
+
+_THRESH_STMT_RX = re.compile(
+    r"(?:(?:do|did)\s+you\s+have\s+|have\s+you\s+(?:got\s+|had\s+)?)?(?:at\s+least\s+|a\s+minimum\s+of\s+|minimum\s+(?:of\s+)?|more\s+than\s+|over\s+)?"
+    r"(?P<n>\d+(?:\.\d+)?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)\s+(?:of\s+|over\s+)?(?:(?:professional|relevant|total|overall|work(?:ing)?|commercial|industry|full-time|hands-on|practical)\s+)*"
+    r"(?P<rest>.*)")
+_GENERIC_REST_RX = re.compile(r"(?:(?:software\s+(?:engineering|development)|programming|development|engineering|web\s+development)\s+)?experience"
+                              r"(?:\s+(?:in|as|with)\s+(?:(?:a|an|the)\s+)?(?:software\s+(?:engineer(?:ing)?|developer|development)|programming(?:\s+languages?)?|"
+                              r"one\s+or\s+more\s+programming\s+languages|industry|web\s+development))?(?:\s*\((?:e\.?g\.?|for\s+example)[^)]*\))?")
+_BUILD_REST_RX = re.compile(r"experience\s+(?:building|developing|working\s+with|using|with|in|writing|shipping)\s+(?P<l>.+)")
+
+
+def _fact_skill_threshold_v2(nl, facts):
+    """"N years of experience in <skills>" (a question or a bare requirement): Yes when the stated skills with years meet it under the wording's
+    own and/or logic; No only when skills_complete says the skill is absent or a stated figure is below N; otherwise None."""
+    core = _lead(nl)
+    m = _THRESH_STMT_RX.fullmatch(core)
+    if not m or re.search(r"\b(manag|lead|led|supervis|mentor)\w*", core):
+        return None
+    need, rest = float(m.group("n")), m.group("rest").strip()
+    if _GENERIC_REST_RX.fullmatch(rest):
+        ty = finite_number(facts.get("_total_years"))
+        if ty is None:
+            return None
+        return ("value", "Yes") if ty >= need else ("value", "No") if ty < need else None
+    b = _BUILD_REST_RX.fullmatch(rest)
+    if not b:
+        return None
+    lst = b.group("l")
+    lst = re.sub(r"^(?:(?:production|professional|modern|web|complex|commercial|interactive)\s+)*(?:web\s+)?(?:applications?|apps?|software|systems?|websites?|services?)\s+(?:using|with|in|on)\s+", "", lst)
+    items, mode = _split_tech_list(lst)
+    items = [_TECH_TRAIL_RX.sub("", i).strip() for i in items]
+    if not items or mode is None or any(len(i.split()) > 3 for i in items):
+        return None
+    states = [_tech_state(i, facts) for i in items]
+
+    def meets(s):
+        return s[0] == "known" and s[1] is not None and s[1] >= need
+
+    def below(s):
+        return s[0] == "absent" or (s[0] == "known" and s[1] is not None and s[1] < need)
+    if mode == "any":
+        return ("value", "Yes") if any(meets(s) for s in states) else ("value", "No") if all(below(s) for s in states) else None
+    return ("value", "Yes") if all(meets(s) for s in states) else ("value", "No") if any(below(s) for s in states) else None
+
+
+def _fact_skill_years_complete(nl, facts):
+    techs = _label_techs(nl)
+    if len(techs) == 1 and _tech_state(techs[0], facts)[0] == "absent":
+        return ("value", "0")
+    return None
+
+
+def _fact_capability_complete(label, nl, facts):
+    """With skills_complete: "do you have experience with A and B" is No when a listed item is a specific tool nothing stated covers."""
+    text = re.sub(r"\s+", " ", str(label)).strip().rstrip("?").rstrip()
+    if "?" in text or _CAP_NEGATION_RX.search(text):
+        return None
+    m = _CAP_WHOLE_RX.fullmatch(text.lower())
+    if not m:
+        return None
+    items, mode = _split_tech_list(m.group("list"))
+    items = [i[len(g):] if i.startswith(g) else i for i in items for g in [next((g for g in _CAP_GENERIC_PREFIX if i.startswith(g)), "")]]
+    if not items or mode is None:
+        return None
+    st = [_tech_state(i, facts)[0] for i in items]
+    if mode == "all":
+        return ("value", "Yes") if all(s == "known" for s in st) else ("value", "No") if "absent" in st else None
+    return ("value", "Yes") if "known" in st else ("value", "No") if all(s == "absent" for s in st) else None
+
+
+_MULTI_Q_RX = re.compile(r"(?:which|what)\s+(?:of\s+)?(?:the\s+|these\s+)?(?:following\s+)?(?:[\w/ -]{0,50}?\s)?(?:have\s+you|do\s+you)\s+"
+                         r"(?:used|built\s+with|worked\s+with|used\s+professionally|used\s+in\s+production|deployed\s+to|have\s+(?:hands[- ]on\s+)?experience\s+with)"
+                         r"(?:\s+(?:professionally|in\s+production|hands[- ]on))?"
+                         r"|(?:please\s+)?select\s+all\s+(?:of\s+)?the\s+[\w/ -]{0,40}\s+you\s+have\s+(?:hands[- ]on\s+)?(?:used|experience\s+with)(?:\s+professionally)?")
+
+
+def _multi_skill_answer(nl, kind, options, facts):
+    core = re.sub(r"\s*\((?:select|check|choose)[^)]*\)|\?.*$|\.\s.*$", "", _lead(nl)).strip()
+    if kind not in ("checkbox", "multiselect") or not options or "most" in core or not _MULTI_Q_RX.fullmatch(core) or _CAP_NEGATION_RX.search(core):
+        return None
+    picked = []
+    for o in options:
+        if re.match(r"(?:none|other|neither)\b", str(o).strip(), re.I):
+            continue
+        cands = [c for c in re.split(r"\s*[/,]\s*|\s+or\s+|\s*[()]\s*", str(o)) if c.strip()]
+        if any(_tech_state(_norm_tech(c), facts)[0] == "known" for c in cands):
+            picked.append(o)
+    if picked:
+        return ("value", picked)
+    if facts.get("skills_complete") is True:
+        none = [o for o in options if re.match(r"none\b", str(o).strip(), re.I)]
+        if len(none) == 1:
+            return ("value", [none[0]])
+    return None
+
+
+# ---- employment history
+_EMP_SUFFIX_RX = re.compile(r"\b(inc|ltd|llc|limited|corp|corporation|gmbh|ag|plc|co|company|sa|pty|bv|holdings|technologies|labs)\b\.?")
+_WORKED_RX = re.compile(r"(?:have\s+you|did\s+you)\s+(?:ever\s+|previously\s+|before\s+)*(?:worked|been\s+employed|consulted|interned|freelanced|contracted)"
+                        r"(?:\s+(?:at|for|with|by))?(?:\s+or\s+(?:consulted|worked|been\s+employed|interned)(?:\s+(?:at|for|with|by))?)?\s+(?P<e>[a-z0-9 &.'-]+?)"
+                        r"(?:\s+(?:in\s+the\s+past|before|previously))?"
+                        r"(?:\s+in\s+an?\s+(?:full[- ]time|part[- ]time|contractor|intern|contract)(?:,?\s*(?:or\s+)?(?:full[- ]time|part[- ]time|contractor|intern))*\s+capacity)?"
+                        r"(?:\s+or\s+any\s+of\s+its\s+(?:entities|subsidiaries|affiliates))?(?:;?\s*or\s+by\s+an\s+agency\s+representing\s+(?P<e2>[a-z0-9 &.'-]+))?")
+
+
+def _emp_key(x):
+    return re.sub(r"\s+", " ", _EMP_SUFFIX_RX.sub(" ", re.sub(r"[^a-z0-9 ]+", " ", str(x).lower()))).strip()
+
+
+def _employment_answer(nl, facts):
+    core = _lead(nl)
+    m = _WORKED_RX.fullmatch(core)
+    if not m or re.search(r"\b(us|our|this|any|a|an)\b", m.group("e")):
+        return None
+    if m.group("e2") and _emp_key(m.group("e2")) != _emp_key(m.group("e")):
+        return None
+    asked = _emp_key(m.group("e"))
+    names = [_emp_key(n) for n in facts.get("_employers") or []]
+    if not asked:
+        return None
+    if asked in names:
+        return ("value", "Yes")
+    if facts.get("employment_history_complete") is True and not any(set(asked.split()) & set(n.split()) for n in names):
+        return ("value", "No")
+    return None
+
+
+# ---- salary (current)
+_CUR_SAL_RX = re.compile(r"(?:what\s+(?:is|are)\s+)?(?:(?:your|my)\s+)?(?:current|present|latest|most\s+recent)\s+(?:(?:gross|net|annual|monthly|yearly|base|total|take-home)\s+)*"
+                         r"(?:salary|pay|compensation|remuneration|earnings)(?:\s*(?:per|/)\s*(?:month|year|annum))?(?:\s*\([^)]*\))?")
+
+
+def _current_salary_answer(label, nl, kind, options, facts, form):
+    comp = facts.get("current_compensation")
+    if not isinstance(comp, dict) or yes_no_like(nl, options) or not _CUR_SAL_RX.fullmatch(nl):
+        return None
+    if re.search(r"\bnet\b|take-home", nl) and str(comp.get("basis") or "") != "net":
+        return None
+    return _fact_expected_salary(label, options, {"expected_compensation": comp}, form, kind)
+
+
+def yes_no_like(nl, options):
+    return _is_yes_no(nl, options)
+
+
+# ---- education and results
+_FTE_RX = re.compile(r"(?:are\s+you\s+)?(?:currently\s+)?(?:in|enrolled\s+in|attending|pursuing)\s+(?:a\s+|any\s+)?(?P<ft>full[- ]time\s+)?(?:education|school|university|college|studies|a\s+degree|degree\s+programme|course)"
+                     r"|(?:are\s+you\s+)?currently\s+(?:a\s+)?(?P<ft2>full[- ]time\s+)?students?")
+_SUBJ = {"maths": "mathematics", "math": "mathematics"}
+
+
+def _education_answer(nl, kind, options, facts, yes_no):
+    core = _lead(nl)
+    m = _FTE_RX.fullmatch(core)
+    v = _bool_fact(facts, "in_full_time_education")
+    if m and yes_no and v is not None:
+        full = bool(m.group("ft") or m.group("ft2"))
+        return _yn(v) if (full or v is True) else None
+    if re.fullmatch(r"(?:what\s+(?:was|is)\s+)?(?:(?:your|my)\s+)?(?:bachelor'?s?|undergraduate|first|university|degree|highest\s+degree)(?:\s+(?:university|degree))*\s+(?:result|classification|grade|class|gpa|cgpa|honou?rs)"
+                    r"(?:,?\s+or\s+expected\s+(?:result|grade|classification)(?:\s+if\s+you\s+have\s+not\s+yet\s+graduated)?)?", core) and not yes_no:
+        dr = facts.get("degree_result")
+        if isinstance(dr, str) and dr.strip():
+            if re.search(r"gpa", core) and not re.match(r"gpa", dr, re.I):
+                return None
+            return ("value", re.sub(r"^gpa\s*", "", dr.strip(), flags=re.I) if re.search(r"gpa", core) else dr.strip())
+        return None
+    m = (re.fullmatch(r"how\s+did\s+you\s+perform\s+in\s+(?P<s>[\w ]+?)\s+at\s+(?:high\s+)?school", core) or
+         re.fullmatch(r"(?P<s>[\w ]+?)\s+(?:performance|grade|result)s?(?:\s+at\s+(?:high\s+)?school)?", core))
+    sr = facts.get("school_results")
+    if m and isinstance(sr, dict) and not yes_no:
+        subj = _SUBJ.get(m.group("s").strip(), m.group("s").strip())
+        for k, v in sr.items():
+            if _SUBJ.get(str(k).strip().lower(), str(k).strip().lower()) == subj and isinstance(v, str) and v.strip():
+                return ("value", v.strip())
+    return None
+
+
+# ---- date of birth and age
+def _age(facts):
+    dob = facts.get("date_of_birth")
+    if not isinstance(dob, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dob):
+        return None, None
+    try:
+        d = datetime.date(int(dob[:4]), int(dob[5:7]), int(dob[8:]))
+    except ValueError:
+        return None, None
+    t = _today()
+    return t.year - d.year - ((t.month, t.day) < (d.month, d.day)), d
+
+
+_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+_AGE_OVER_RX = re.compile(r"(?:are|am)\s+you\s+(?:currently\s+)?(?:(?:at\s+least|over|above|older\s+than|more\s+than)\s+(?:the\s+age\s+of\s+)?(?P<a>\d{2})(?:\s+years?(?:\s+(?:old|of\s+age))?)?|(?P<b>\d{2})\+(?:\s+years?(?:\s+(?:old|of\s+age))?)?)")
+
+
+def _dob_answer(nl, kind, options, facts, yes_no):
+    core = _lead(nl)
+    age, d = _age(facts)
+    over18 = _bool_fact(facts, "over_18")
+    m = _AGE_OVER_RX.fullmatch(core)
+    if m and yes_no:
+        n = int(m.group("a") or m.group("b"))
+        if age is not None:
+            return _yn(age >= n)
+        return ("value", "Yes") if over18 is True and n <= 18 else None
+    if re.fullmatch(r"are\s+you\s+at\s+least\s+the\s+minimum\s+legal\s+age\s+required\s+to\s+(?:perform|do|work)\s+this\s+job(?:\s+in\s+the\s+location\s+where\s+the\s+position\s+is\s+based)?", core):
+        return ("value", "Yes") if (age is not None and age >= 18) or over18 is True else None
+    if d is None:
+        return None
+    m = re.fullmatch(r"(?:date\s+of\s+birth|dob|birth\s?date|birthday)(?:\s*[-–:]\s*(?P<p>day|month|year))?(?:\s*\((?P<f>dd/mm/yyyy|mm/dd/yyyy|yyyy-mm-dd|dd-mm-yyyy|dd\.mm\.yyyy)\))?", core)
+    if m:
+        part, fmt = m.group("p"), m.group("f")
+        if part == "day":
+            return ("value", str(d.day))
+        if part == "month":
+            return ("value", _MONTHS[d.month - 1].capitalize())
+        if part == "year":
+            return ("value", str(d.year))
+        if fmt:
+            return ("value", fmt.replace("dd", "%02d" % d.day).replace("mm", "%02d" % d.month).replace("yyyy", "%04d" % d.year))
+        return ("value", d.isoformat())
+    if re.fullmatch(r"(?:what\s+is\s+)?(?:your\s+)?age(?:\s+(?:range|group|bracket))?|how\s+old\s+are\s+you", core) and age is not None:
+        if options:
+            for o in options:
+                t = str(o).lower()
+                mm = re.fullmatch(r"(\d+)\s*(?:-|–|to)\s*(\d+)", t.strip())
+                lo = re.fullmatch(r"(\d+)\s*(?:or\s+(?:younger|under|less)|and\s+under|-)", t.strip()) or re.fullmatch(r"(?:under|below|less\s+than)\s+(\d+)", t.strip())
+                hi = re.fullmatch(r"(\d+)\s*(?:\+|or\s+(?:older|over|above|more))", t.strip())
+                if (mm and int(mm.group(1)) <= age <= int(mm.group(2))) or (hi and age >= int(hi.group(1))) or (lo and "or" in t and age <= int(lo.group(1))):
+                    return ("value", o)
+            return None
+        return ("value", str(age))
+    return None
+
+
+# ---- small legal / personal facts
+_CONV_RX = re.compile(r"(?:have\s+you\s+(?:ever\s+)?been|are\s+you|were\s+you)\s+(?:ever\s+)?(?:convicted|found\s+guilty|charged|arrested|sentenced)(?:\s+(?:of|for|with|in))?"
+                      r"(?:\s+(?:an?|any))?(?:\s+(?:felony|felonies|crime|crimes|criminal\s+offen[cs]es?|misdemeanou?rs?|offen[cs]es?|criminal))?(?:\s+or\s+(?:felony|misdemeanou?r|crime))?"
+                      r"|do\s+you\s+have\s+(?:an?|any)\s+(?:criminal\s+(?:record|convictions?|history)|convictions?)")
+_CLEAR_RX = re.compile(r"do\s+you\s+(?:currently\s+)?(?:hold|have|possess)\s+(?:an?\s+)?(?:active\s+|current\s+|valid\s+)?(?:[a-z.]+\s+)?(?:security\s+)?clearance")
+_DRIVE_RX = re.compile(r"do\s+you\s+(?:currently\s+)?(?:have|hold|possess)\s+(?:an?\s+)?(?:valid\s+|full\s+)?driv(?:er|ing)(?:'?s)?\s+licen[cs]e")
+_BGCHK_RX = re.compile(r"(?:.*\bbackground\s+checks?\b.*?)(?:are\s+you\s+(?:okay|ok|comfortable|willing|fine|able)\s+(?:with\s+(?:this|that)|to\s+(?:undergo|complete|submit\s+to)\s+(?:a\s+|this\s+)?(?:background\s+check)?)|by\s+selecting\s+.?yes.?\s*,?\s*you\s+(?:acknowledge|consent|agree).*)")
+_NONCOMP_RX = re.compile(r"(?:are\s+you|have\s+you\s+ever\s+been)\s+(?:currently\s+)?(?:subject\s+to|bound\s+by|party\s+to)(?:\s+any)?\s+(?:non-?\s?compete|non-?competition|non-?solicit\w*|restrictive\s+covenants?|post-?\s?employment\s+restrictions?)"
+                         r"(?:\s+(?:or|and)\s+(?:non-?\s?compete|non-?competition|non-?solicit\w*|restrictive\s+covenants?))*(?:\s+(?:agreements?|clauses?|restrictions?|obligations?|covenants?))?"
+                         r"(?:\s+with\s+(?:your\s+|any\s+)?(?:current|former|previous|prior|past)(?:\s+or\s+(?:former|past|previous))?\s+employers?)?")
+_HONORIFICS = {"mr", "mrs", "ms", "miss", "mx", "dr", "prof", "sir", "madam", "mister"}
+
+
+def _pick_by_prefix(word, options):
+    hits = [o for o in options if re.sub(r"[^a-z]", "", str(o).lower()) == word]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _personal_answer(label, nl, kind, options, facts, profile, yes_no):
+    core = _lead(nl)
+    if _CONV_RX.fullmatch(core) and yes_no:
+        return _yn(_bool_fact(facts, "criminal_record"))
+    if _CLEAR_RX.fullmatch(core) and yes_no:
+        sc = facts.get("security_clearance")
+        if isinstance(sc, str) and sc.strip():
+            return ("value", "No") if sc.strip().lower() in ("none", "no", "n/a") else ("value", "Yes")
+        return None
+    if _DRIVE_RX.fullmatch(core) and yes_no:
+        return _yn(_bool_fact(facts, "drivers_license"))
+    if _NONCOMP_RX.fullmatch(core) and yes_no:
+        return _yn(_bool_fact(facts, "restrictive_agreements"))
+    if "background check" in core and yes_no and not re.search(r"\b(convicted|ever|record)\b", core) and re.search(
+            r"are\s+you\s+(?:okay|ok|comfortable|willing|fine|able)\s+(?:with\s+(?:this|that)|to\s+undergo)\s*$|by\s+selecting\s+.?yes.?\s*,?\s*you\s+(?:acknowledge|consent|agree)", core):
+        return _yn(_bool_fact(facts, "background_check_ok"))
+    ident = (profile or {}).get("identity") if isinstance((profile or {}).get("identity"), dict) else {}
+    if options and not yes_no and re.fullmatch(r"(?:personal\s+|courtesy\s+)?(?:title|salutation|prefix)", core):
+        opts = [o for o in options if not re.match(r"(?:please\s+)?select|choose|--", str(o).strip(), re.I)]
+        if opts and all(re.sub(r"[^a-z]", "", str(o).lower()) in _HONORIFICS | {"other", "none", "prefernottosay"} for o in opts):
+            h = _nonempty(ident.get("honorific"))
+            return ("value", _pick_by_prefix(re.sub(r"[^a-z]", "", h.lower()), options) or "") if h and _pick_by_prefix(re.sub(r"[^a-z]", "", h.lower()), options) else None
+        return None
+    if options and not yes_no and re.fullmatch(r"(?:phone\s+|telephone\s+|device\s+|phone\s+device\s+)type|type\s+of\s+(?:phone|number)|(?:phone|number)\s+type", core) and _nonempty(ident.get("phone")):
+        want = (_nonempty(ident.get("phone_type")) or "Mobile").lower()
+        rx = re.compile(r"mobile|cell" if want in ("mobile", "cell") else re.escape(want))
+        hits = [o for o in options if rx.search(str(o).lower())]
+        return ("value", hits[0]) if len(hits) == 1 else None
+    tools = facts.get("ai_tools")
+    if isinstance(tools, list) and not ai_declaration(label):
+        names = [t.strip() for t in tools if isinstance(t, str) and t.strip()]
+        if re.fullmatch(r"(?:which|what)\s+ai\s+(?:coding\s+)?(?:tools?|assistants?)\s+do\s+you\s+(?:use|currently\s+use)(?:\s+(?:regularly|daily|most|day[- ]to[- ]day))?", core) and not yes_no and not options and names:
+            return ("value", ", ".join(names))
+        if re.fullmatch(r"do\s+you\s+(?:currently\s+)?use\s+ai\s+(?:coding\s+)?(?:tools?|assistants?)(?:\s*\([^)]*\))?(?:\s+(?:regularly|daily|as\s+a\s+regular\s+part\s+of\s+your\s+(?:engineering\s+)?workflow))?", core):
+            if yes_no:
+                return _yn(bool(names))
+    return None
+
+
+# ---- experience topics
+_TOPIC_RXS = (
+    ("startup", r"(?:have\s+you|do\s+you)\s+(?:ever\s+)?(?:worked|work|experience)\s+(?:at|in|for|with)\s+(?:an?\s+)?(?:early[- ]stage\s+)?(?:startups?|start-ups?|early[- ]stage\s+compan(?:y|ies)|high[- ]growth\s+compan(?:y|ies)|startup\s+or\s+high[- ]growth\s+company)(?:\s*\([^)]*\))?"),
+    ("distributed_team", r"(?:have\s+you|do\s+you)\s+(?:ever\s+)?(?:worked|work)\s+(?:on|in|with)\s+(?:an?\s+)?(?:globally\s+|geographically\s+|fully\s+)?distributed\s+(?:engineering\s+)?teams?"),
+    ("on_call_rotation", r"have\s+you\s+(?:ever\s+)?been\s+(?:part\s+of|on)\s+an?\s+on-?\s?call\s+rotation"),
+    ("people_management", r"do\s+you\s+have\s+(?:any\s+)?(?:previous|prior)?\s*(?:people\s+)?management\s+experience|have\s+you\s+(?:ever\s+)?managed\s+(?:a\s+team|people|engineers)"),
+    ("technical_leadership", r"do\s+you\s+have\s+(?:any\s+)?(?:experience\s+(?:in|as)\s+)?(?:a\s+)?(?:technical|tech)\s+leadership(?:\s+(?:role|experience))?"),
+    ("llm_in_production", r"have\s+you\s+(?:ever\s+)?shipped\s+an?\s+(?:llm|generative\s+ai|ai)(?:\s+or\s+(?:llm|generative\s+ai|ai))?(?:\s+system)?\s+to\s+production(?:,?\s+used\s+by\s+real\s+users(?:\s+and\s+not\s+just\s+a\s+prototype)?)?"),
+    ("open_source", r"have\s+you\s+(?:ever\s+)?contributed\s+to\s+(?:any\s+)?open[- ]source(?:\s+projects?)?|do\s+you\s+have\s+(?:any\s+)?open[- ]source\s+contributions"),
+    ("customer_facing", r"do\s+you\s+have\s+(?:any\s+)?(?:professional\s+)?experience\s+in\s+customer[- ]facing(?:\s+(?:technical\s+)?roles?)?"),
+    ("compliance_environments", r"have\s+you\s+supported\s+compliance[- ]driven\s+environments(?:\s*\([^)]*\))?"),
+    ("fintech", r"do\s+you\s+have\s+(?:any\s+)?(?:professional\s+)?experience\s+in\s+fintech(?:,\s*payments)?(?:,?\s*or\s+financial\s+services(?:\s+engineering)?)?"),
+    ("remote_work", r"do\s+you\s+have\s+(?:any\s+)?(?:prior\s+|previous\s+)?experience\s+(?:working\s+remotely|in\s+a\s+remote\s+(?:environment|setting|role))"),
+)
+_TOPIC_COMPILED = tuple((k, re.compile(rx)) for k, rx in _TOPIC_RXS)
+
+
+def _topic_experience(nl, facts, yes_no):
+    et = facts.get("experience_topics")
+    if not isinstance(et, dict) or not yes_no:
+        return None
+    core = _lead(nl)
+    for key, rx in _TOPIC_COMPILED:
+        if rx.fullmatch(core):
+            return _yn(et.get(key)) if isinstance(et.get(key), bool) else None
+    return None
+
+
+# ---- availability, working arrangements
+_EMP_TYPE_Q = re.compile(r"(?:are\s+you|would\s+you\s+be)\s+(?:okay|ok|comfortable|open|willing|happy|fine)\s+(?:with|to)(?:\s+(?:working|work))?(?:\s+(?:on|as))?\s+(?:an?\s+|the\s+)?"
+                         r"(?:(?:\d+(?:\s*-\s*\d+)?[- ]months?|fixed[- ]term|temporary|short[- ]term)\s+)?(?P<t>contract|contractor|freelance|part[- ]time|permanent|full[- ]time|internship)"
+                         r"(?:\s+(?:role|position|basis|engagement|arrangement|work))?(?:\s+with\s+(?:high\s+potential\s+to\s+be\s+extended|possible\s+extension))?")
+_EMP_TYPE_MAP = {"contract": "contract", "contractor": "contract", "freelance": "freelance", "part-time": "part_time", "part time": "part_time",
+                 "permanent": "permanent", "full-time": "permanent", "full time": "permanent", "internship": "internship"}
+_EVENTS_RX = re.compile(r"we\s+require\s+all\s+(?:colleagues|employees|team\s+members)\s+to\s+meet\s+in\s+person\s+[\w -]{1,40}\s+times\s+a\s+year,?\s+at\s+(?:internal\s+)?(?:company|team)\s+events?[\w ,.-]{0,60}\.\s*"
+                        r"(?:would|will|are)\s+you\s+(?:be\s+)?(?:able|willing)(?:\s+to\s+(?:meet|attend|travel))?(?:\s+this\s+requirement)?")
+_ONCALL_RX = re.compile(r"(?:this\s+role\s+requires\s+participation\s+in\s+an?\s+on-?\s?call\s+rotation[\w ,.-]{0,80}\.\s*(?:are\s+you|would\s+you\s+be)\s+(?:willing\s+and\s+able|willing|able)\s+to\s+meet\s+this\s+requirement)"
+                        r"|(?:are\s+you|would\s+you\s+be)\s+(?:willing|able|open)(?:\s+and\s+(?:willing|able))?\s+to\s+(?:participate\s+in|join|take\s+part\s+in)\s+(?:an?\s+|the\s+)?(?:[\w ]{0,30})?on-?\s?call(?:\s+rotation)?(?:\s+as\s+part\s+of\s+this\s+role)?")
+_REGION_WORDS = (("europe", r"european|europe|cet|cest|emea|gmt|uk"), ("americas", r"americas?|north\s+america(?:n)?|latam|us|u\.s\.|est|edt|pst|pdt|pt|et|cst|mst|pacific|eastern|central"),
+                 ("africa", r"african?|africa"), ("asia", r"asian?|asia|apac"), ("oceania", r"oceania|australian?|aest"))
+_REGION_ALT = "|".join("(?P<%s>%s)" % (k, v) for k, v in _REGION_WORDS)
+_TZ_REGION_RXS = (
+    re.compile(r"are\s+you\s+in\s+(?:an?\s+|the\s+)?(?:%s)\s+time\s?zone" % _REGION_ALT),
+)
+_OVERLAP_RXS = (
+    re.compile(r"(?:are|would)\s+you\s+(?:be\s+)?(?:able|willing|comfortable|available|open)(?:\s+and\s+(?:able|willing))?\s+to\s+(?:work|overlap)(?:\s+(?:with|in|during))?(?:\s+at\s+least\s+\d+\s+hours?(?:\s+(?:of\s+overlap\s+)?with)?)?(?:\s+the)?\s+(?:%s)(?:\s+(?:time\s?zone|business\s+hours|working\s+hours|hours))?" % _REGION_ALT),
+    re.compile(r"can\s+you\s+(?:work|overlap)\s+(?:in|during|with)\s+(?:the\s+)?(?:%s)(?:\s+(?:time\s?zone|business\s+hours|working\s+hours|hours))?" % _REGION_ALT),
+    re.compile(r"are\s+you\s+able\s+to\s+overlap\s+(?:at\s+least|for)\s+\d+\s+hours?\s+with\s+(?:the\s+)?(?:%s)(?:\s+(?:time\s?zone|business\s+hours|working\s+hours|hours))?" % _REGION_ALT),
+)
+_REGION_OFFSETS = {"europe": (-1, 3), "americas": (-10, -3), "africa": (-1, 4), "asia": (4, 12), "oceania": (8, 13)}
+
+
+def _region_of(m):
+    return next(k for k, _ in _REGION_WORDS if m.group(k))
+
+
+def _arrangement_answer(nl, kind, options, facts, profile, yes_no, form):
+    core = _lead(nl)
+    ok = facts.get("employment_types_ok")
+    m = _EMP_TYPE_Q.fullmatch(core)
+    if m and yes_no and isinstance(ok, list) and ok:
+        t = _EMP_TYPE_MAP.get(m.group("t").replace("-", "-"))
+        return _yn(t in [str(x).strip().lower().replace("-", "_") for x in ok]) if t else None
+    if _EVENTS_RX.fullmatch(core) and yes_no:
+        return _yn(_bool_fact(facts, "attend_events_ok"))
+    if _ONCALL_RX.fullmatch(core) and yes_no:
+        return _yn(_bool_fact(facts, "on_call_ok"))
+    for rx in _TZ_REGION_RXS:
+        m = rx.fullmatch(core)
+        if m and yes_no:
+            off = profile_timezone(profile)[2]
+            lo, hi = _REGION_OFFSETS[_region_of(m)]
+            if off is None:
+                return None
+            return ("value", "Yes") if lo <= off <= hi else ("value", "No") if off < lo - 1 or off > hi + 1 else None
+    for rx in _OVERLAP_RXS:
+        m = rx.fullmatch(core)
+        if m and yes_no and isinstance(facts.get("overlap_regions_ok"), list):
+            return _yn(_region_of(m) in [str(x).strip().lower() for x in facts["overlap_regions_ok"]])
+    if options and not yes_no and re.fullmatch(r"(?:preferred\s+|desired\s+)?(?:work(?:ing)?\s+(?:type|mode|model|arrangement|setup)|work\s+preference)", core):
+        wp = (profile or {}).get("work_preferences") if isinstance((profile or {}).get("work_preferences"), dict) else {}
+        acc = []
+        for o in options:
+            t = str(o).lower()
+            if re.search(r"remote", t) and wp.get("fully_remote") is True and not re.search(r"hybrid|office|on-?site", t):
+                acc.append(o)
+            elif re.search(r"hybrid", t) and wp.get("hybrid") is True:
+                acc.append(o)
+        return ("value", acc[0]) if len(acc) == 1 else None
+    return None
+
+
+# ---- work authorization / sponsorship grammar (country-aware)
+_V_VOCAB = frozenset("""do does will would you your are am is have has need needs require requires required requiring sponsor sponsors sponsorship sponsored sponsoring sponsorded visa visas
+immigration employment employer employ work working to for in within the a an and or of any at if hired selected offered case order status authorization authorisation
+authorized authorised legally lawfully eligible permitted entitled allowed fully right permit permits without with be can upon hire proof provide e.g eg lawful
+restrictions restriction limitations country location located based where reside live residence current home currently for-any-employer
+""".split())
+_V_HEDGES = (
+    r"\b(?:now|currently)\s*,?\s*or\s+(?:will\s+you\s+)?(?:at\s+(?:any|some)\s+(?:point|time)\s+)?(?:in\s+the\s+)?future\b",
+    r"\bcurrently\s+need\s*,?\s*or\s+will\s+you\s+someday\s+require\b",
+    r"\bat\s+(?:any|some)\s+(?:point|time)(?:\s+in\s+the\s+future)?\b", r"\bin\s+the\s+future\b", r"\bnow\b",
+)
+_V_JOB_RX = re.compile(r"(?:the\s+)?(?:country|location)\s+(?:of\s+employment|(?:where|in\s+which)\s+(?:this|the)\s+(?:role|position|job)\s+(?:is|will\s+be)\s+(?:based|located|worked|performed))")
+_V_HOME_RX = re.compile(r"(?:in\s+)?(?:your\s+)?(?:current\s+|home\s+)?(?:location|country\s+of\s+(?:current\s+|legal\s+)?residence|country)\b|where\s+you\s+(?:currently\s+)?(?:live|reside|are\s+(?:based|located))"
+                        r"|(?:the\s+)?country\s+(?:where|in\s+which)\s+you\s+(?:currently\s+)?(?:live|reside|are\s+(?:based|located))")
+
+
+def _visa_intent(label):
+    """("sponsor"|"auth", countries:set of ISO2, markers:set of "job"/"home") for a plain sponsorship / work-authorization question, else None.
+    Every word must be known grammar, a country, or an employer name (a capitalised word); anything else (negations, other people, visa classes) is refused."""
+    t = re.sub(r"\((?:e\.?g\.?|i\.e\.|this\s+includes|including|for\s+example)[^)]*\)", " ", label, flags=re.I)
+    t = re.sub(r"\([^)]*(?:h-?1b|opt|tn\b|e-3|o-1|visa)[^)]*\)", " ", t, flags=re.I)
+    t = _lead(re.sub(r"\s+", " ", t.strip().rstrip("?.! ").lower()))
+    t = re.sub(r"^(?:at\s+the\s+time\s+of\s+(?:application|hire),?\s*)", "", t)
+    for h in _V_HEDGES:
+        t = re.sub(h, " ", t, flags=re.I)
+    t = re.sub(r"\s*,\s*", " ", t)
+    markers = set()
+    if _V_JOB_RX.search(t):
+        markers.add("job")
+        t = _V_JOB_RX.sub(" ", t)
+    if _V_HOME_RX.search(t):
+        markers.add("home")
+        t = _V_HOME_RX.sub(" ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not re.match(r"(?:do|does|will|would|are|am|is|have|has|if)\b", t) or not re.search(r"\b(?:you|your)\b", t):
+        return None
+    toks = re.findall(r"[a-z0-9.'&+-]+", t)
+    countries, i, unknown = set(), 0, []
+    orig = re.findall(r"[A-Za-z0-9.'&+-]+", re.sub(r"\([^)]*\)", " ", label))
+    while i < len(toks):
+        for n in (4, 3, 2, 1):
+            chunk = toks[i:i + n]
+            if len(chunk) < n:
+                continue
+            iso = _cbn(" ".join(chunk))
+            if iso and not (n == 1 and chunk[0] == "us" and not any(o in ("US", "U.S.") for o in orig)):
+                countries.add(iso)
+                i += n
+                break
+        else:
+            w = toks[i]
+            if w not in _V_VOCAB:
+                unknown.append(w)
+            i += 1
+    names = [w for w in unknown if any(o.lower() == w and o[:1].isupper() for o in orig[1:])]
+    if len(unknown) != len(names) or len(names) > 3 or (names and not re.search(r"\b(?:for|at|with)\b", t) and not re.search(r"require\s+" + re.escape(names[0]), t)):
+        return None
+    words = set(toks)
+    spons = bool(words & {"sponsor", "sponsors", "sponsorship", "sponsored", "sponsoring", "sponsorded"})
+    needs = bool(words & {"require", "requires", "required", "requiring", "need", "needs"})
+    auth = bool(words & {"authorized", "authorised", "authorization", "authorisation", "eligible", "permitted", "entitled", "allowed", "right", "lawful", "lawfully", "legally"})
+    first = toks[0] if toks else ""
+    if first in ("do", "does", "will", "would") and needs:
+        kind = "sponsor" if (spons or words & {"visa", "permit", "authorization", "authorisation", "immigration"}) else None
+    elif first in ("are", "am", "is") and words & {"requiring"}:
+        kind = "sponsor" if spons else None
+    elif auth and not needs or (auth and "without" in words):
+        kind = "auth"
+    else:
+        kind = None
+    if kind is None:
+        return None
+    return kind, countries, markers, ("without" in words and spons)
+
+
+def _visa_answer(label, yes_no, facts, form, profile):
+    wa = facts.get("work_authorization")
+    if not yes_no or not isinstance(wa, dict) or not isinstance(wa.get("countries"), list):
+        return None
+    it = _visa_intent(label)
+    if not it:
+        return None
+    kind, countries, markers, combined = it
+    listed, complete = _listed_countries(wa), wa.get("complete") is True
+    cs = set(countries)
+    if "job" in markers or (not cs and "home" not in markers):
+        jc = _job_country_iso(form)
+        if not jc:
+            return None
+        cs.add(jc)
+    if "home" in markers:
+        home = _home_iso(profile)
+        if not home:
+            return None
+        cs.add(home)
+    if not cs:
+        return None
+    inside = {c for c in cs if c in listed}
+    if kind == "auth" and not combined:
+        if len(cs) != 1:
+            return None
+        return ("value", "Yes") if inside else ("value", "No") if complete else None
+    if not complete:
+        return None
+    if kind == "auth":
+        return ("value", "Yes") if len(cs) == 1 and inside else ("value", "No") if len(cs) == 1 else None
+    if inside == cs:
+        return ("value", "No")
+    return ("value", "Yes") if not inside else None
+
+
+def _visa_status_answer(nl, facts, form):
+    st = (facts.get("work_authorization") or {}).get("status") if isinstance(facts.get("work_authorization"), dict) else None
+    if re.fullmatch(r"(?:visa|work\s+authori[sz]ation|immigration|work\s+permit|employment\s+eligibility)\s+status", nl) and isinstance(st, str) and st.strip():
+        jc = _job_country_iso(form)
+        if jc and jc in _listed_countries(facts.get("work_authorization")):
+            return ("value", st.strip())
+    return None
+
+
+def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
+    """First matching topic template over the stated facts, or None."""
+    facts = facts or {}
+    fns = (lambda: _lang_answer(label, nl, kind, options, yes_no, facts),
+           lambda: _multi_skill_answer(nl, kind, options, facts),
+           lambda: _fact_skill_threshold_v2(nl, facts) if yes_no else None,
+           lambda: _fact_capability_complete(label, nl, facts) if yes_no and facts.get("skills_complete") is True else None,
+           lambda: _fact_skill_years_complete(nl, facts) if not yes_no and facts.get("skills_complete") is True else None,
+           lambda: _employment_answer(nl, facts) if yes_no else None,
+           lambda: _current_salary_answer(label, nl, kind, options, facts, form),
+           lambda: _education_answer(nl, kind, options, facts, yes_no),
+           lambda: _dob_answer(nl, kind, options, facts, yes_no),
+           lambda: _personal_answer(label, nl, kind, options, facts, profile, yes_no),
+           lambda: _topic_experience(nl, facts, yes_no),
+           lambda: _arrangement_answer(nl, kind, options, facts, profile, yes_no, form),
+           lambda: _visa_answer(label, yes_no, facts, form, profile),
+           lambda: _visa_status_answer(nl, facts, form))
+    if kind in ("declaration", "file") or ai_declaration(label):
+        return None
+    for fn in fns:
+        r = fn()
+        if r is not None:
+            return r
+    return None
+
+
 _OBLIGATION_RX = re.compile(r"non-?\s?(compete|solicit)|\b(former|previous|current|prior|past|another|other)\s+(employer|company)|"
                             r"^\s*(do|did)\s+you\s+(currently\s+)?have\b|\bhave\s+you\s+(ever\s+)?(signed|entered|been|had)\b|"
                             r"\b(subject\s+to|bound\s+by|party\s+to)\b.*\b(agreement|restrict|contract|covenant|obligation)", re.I)
@@ -2558,9 +3316,16 @@ def check_form(form, profile):
                 detail.append(entry)
                 continue
             fa = _fact_answer(cat, label, nl, kind, options, facts, form, profile)
+            if not (fa and fa[0] == "value") and cat not in ("third_party", "consent_declaration", "eeo", "external_task"):
+                fa = _topic_answer(label, nl, kind, options, yes_no, facts, profile, form) or fa
+            if cat == "graduation_year" and not (fa and fa[0] == "value"):
+                kg = _match_known(nl, [e for e in known if e.get("derived") and str(e.get("key", "")).startswith("graduation_year")], kind, yes_no)
+                fa = ("value", kg["value"]) if kg else fa
             if fa and fa[0] == "value":
                 value = fa[1]
-                if choice:
+                if choice and isinstance(value, list):
+                    picked = value if options and all(v in options for v in value) else None
+                elif choice:
                     picked = _pick_option(value, options) if options else None
                     if picked is None and options and cat == "timezone_commitment":
                         picked = _pick_timezone_option(tz_name, tz_off, options)
@@ -2584,9 +3349,19 @@ def check_form(form, profile):
             if not k and kind not in ("declaration", "file") and yes_no and facts:
                 # yes/no capability question ("Do you write tests using Jest alongside Playwright or Cypress?") answered from facts.skills
                 fa = _fact_skill_capability(label, nl, facts)
+            if not k and not fa and kind not in ("declaration", "file"):
+                fa = _topic_answer(label, nl, kind, options, yes_no, facts, profile, form)
             if fa and fa[0] == "value":
                 value = fa[1]
-                if choice:
+                if choice and isinstance(value, list):
+                    picked = value if options and all(v in options for v in value) else None
+                    if picked is None:
+                        legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
+                                                 "profile fact answer %r is not among the field's options" % (value,), "skill_capability:options") or legal_hit
+                        detail.append(entry)
+                        continue
+                    value = picked
+                elif choice:
                     picked = (_pick_option(value, options) or _pick_yes_no_option(value, options)) if options else None
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
@@ -2595,7 +3370,7 @@ def check_form(form, profile):
                         continue
                     value = picked
                 answers[label] = value
-                entry.update(status="answered", value=value, category="skill_capability", source="profile facts (facts.skills)")
+                entry.update(status="answered", value=value, category="skill_capability", source="profile facts")
             elif not k and _link_answer(nl, kind, options, profile):
                 answers[label] = _link_answer(nl, kind, options, profile)
                 entry.update(status="answered", value=answers[label], category="links", source="profile links")
