@@ -108,6 +108,7 @@
     "\\bprivacy\\b",
     "\\bterms\\b",
     "\\bcertify\\b",
+    "\\bconfirm\\s+(that\\s+)?(all\\s+)?(of\\s+)?(the\\s+|my\\s+)?(information|details|answers|statements)\\b",
     "\\battest",
     "\\bdeclar(e|ation)\\b",
     "\\bgdpr\\b",

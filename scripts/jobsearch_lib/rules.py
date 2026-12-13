@@ -1363,7 +1363,7 @@ _CONSENT_SCOPE_RX = re.compile(
     r"\b(?:accura\w+|truth\w*|complete\w*|true|correct)\b.{0,40}\b(?:information|answers?|details|application|statements?|responses?|submission|resume|cv)\b", re.I)
 # A fact about the candidate or a working condition inside the same sentence: agreeing to it is the candidate's own decision.
 _CONSENT_FACT_RX = re.compile(
-    r"\blicen[cs]e\w*|\bcertificat(?:e|ion)s?\b|\bcitizen|\bnational(?:ity)?\b|\bright\s+to\s+work\b|\b(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+work\b|\bwork\s+(?:authori[sz]ation|permit)\b|"
+    r"\b(?:i|you)\s+(?:currently\s+)?(?:hold|possess|own)\b|\bpassport\b|\bregistration\b|\bregistered\b|\blicen[cs]e\w*|\bcertificat(?:e|ion)s?\b|\bcitizen|\bnational(?:ity)?\b|\bright\s+to\s+work\b|\b(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+work\b|\bwork\s+(?:authori[sz]ation|permit)\b|"
     r"\bsponsor|\bvisa\b|\bconvict|\bfelony|\bcriminal\b|\barrest|\bexperience\b|\byears\s+of\b|\bdegree\b|\bdiploma\b|\brelocat|\btravel\b|\bsalar|\bpay\b|\bpaid\b|\bwages?\b|\bcompensation\b|\bhourly\b|"
     r"\bper\s+hour\b|\bhours\b|\bweekends?\b|\bshifts?\b|\bovertime\b|\bholidays?\b|\bon-?call\b|\bdrug|\bmedical|\bvaccin|\bcredit\s+(?:check|report|history)|\barbitrat|\bat-?will\b|"
     r"\bnon-?\s?(?:compete|solicit\w*|disclosure)\b|\brelatives?\b|\bfamily\b|\bclearance\b|\brecord(?:ed|ing|ings)?\b|\bsms\b|\btext\s+messages?\b|\bwhatsapp\b|\bmarketing\b|\bnewsletters?\b|\bpromotion\w*|"
@@ -3780,6 +3780,7 @@ authorized authorised legally lawfully eligible permitted entitled allowed fully
 restrictions restriction limitations country location located based where reside live residence current home currently for-any-employer
 """.split())
 _V_HEDGES = (
+    r"\b(?:either\s+)?now\s+or\s+at\s+a\s+later\s+(?:date|time|stage)\b",
     r"\b(?:now|currently)\s*,?\s*or\s+(?:will\s+you\s+)?(?:at\s+(?:any|some)\s+(?:point|time)\s+)?(?:in\s+the\s+)?future\b",
     r"\bcurrently\s+need\s*,?\s*or\s+will\s+you\s+someday\s+require\b",
     r"\bat\s+(?:any|some)\s+(?:point|time)(?:\s+in\s+the\s+future)?\b", r"\bin\s+the\s+future\b", r"\bnow\b",
@@ -3803,6 +3804,8 @@ def _visa_intent(label):
     t = re.sub(r"\([^)]*(?:h-?1b|opt|tn\b|e-3|o-1|visa)[^)]*\)", " ", t, flags=re.I)
     t = _lead(re.sub(r"\s+", " ", t.strip().rstrip("?.! ").lower()))
     t = re.sub(r"^(?:at\s+the\s+time\s+of\s+(?:application|hire),?\s*)", "", t)
+    if re.search(r"\bwithout\s+(?:needing\s+|requiring\s+)?(?:(?:a\s+)?visa|(?:any\s+|visa\s+|employer\s+)?sponsorship)$", t):
+        t = re.sub(r"^can\s+you\s+(?:legally\s+|lawfully\s+)?work\b", "are you authorized to work", t)
     for h in _V_HEDGES:
         t = re.sub(h, lambda m: " require " if "require" in m.group(0) else " ", t, flags=re.I)
     t = re.sub(r"\s+", " ", re.sub(r"\s*,\s*", " ", t))
@@ -3894,7 +3897,7 @@ def _visa_answer(label, yes_no, facts, form, profile):
     if kind == "auth" and not combined:
         if len(cs) != 1:
             return None
-        if inside and re.search(r"\b(based|located|live|reside)\b", label, re.I):
+        if inside and re.search(r"\b(based|located|live|reside)\b", _V_HOME_RX.sub(" ", _V_JOB_RX.sub(" ", label.lower()))):
             return None  # "based in X and authorised in X": the location half is not a work-authorisation fact
         if inside and _UNRESTRICTED_RX.search(nl) and not _settled(facts, next(iter(inside))):
             return None
@@ -4088,6 +4091,22 @@ def restricted_residence_no(label, profile):
     return bool(r and r[0] == "value" and r[1] == "No")
 
 
+_HAS_DEGREE_RX = re.compile(r"(?:do\s+you\s+)?(?:currently\s+)?(?:have|hold|possess|completed)\s+(?:a|an|your)\s+(?:(?:completed|university)\s+)?"
+                            r"(?P<l>bachelor'?s?|master'?s?|doctorate|doctoral|ph\.?\s?d|associate'?s?)(?:\s+degree)?(?P<up>\s+or\s+(?:higher|above))?")
+
+
+def _has_degree_answer(nl, yes_no, profile):
+    """"Do you have a Bachelor's degree (or higher)?": Yes when a finished one is listed. Never No, the list may leave one out; a named subject
+    or "or equivalent experience" is left to the candidate."""
+    m = _HAS_DEGREE_RX.fullmatch(_lead(nl)) if yes_no else None
+    level = _degree_level("phd" if m.group("l").startswith("doctora") else m.group("l") + " degree") if m else None
+    edu = (profile or {}).get("education")
+    if not level or not isinstance(edu, list):
+        return None
+    ranks = [lv[1] for lv in (_degree_level(e.get("qualification") or "") for e in edu if isinstance(e, dict) and _finished(e)) if lv]
+    return ("value", "Yes") if any(x == level[1] or (m.group("up") and x > level[1]) for x in ranks) else None
+
+
 def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
     """First matching topic template over the stated facts, or None."""
     facts = facts or {}
@@ -4102,6 +4121,7 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
            lambda: _salary_unit_answer(nl, options, facts),
            lambda: _current_salary_answer(label, nl, kind, options, facts, form),
            lambda: _education_answer(nl, kind, options, facts, yes_no),
+           lambda: _has_degree_answer(nl, yes_no, profile),
            lambda: _dob_answer(nl, kind, options, facts, yes_no),
            lambda: _personal_answer(label, nl, kind, options, facts, profile, yes_no),
            lambda: _topic_experience(nl, facts, yes_no),

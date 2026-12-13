@@ -197,6 +197,23 @@ class LegalTruthTests(TruthBase):
                       "I certify that my answers are true and complete. I understand that false information may result in termination of employment."):
             self.check(p, label, "Yes", options=None, kind="checkbox")
 
+    def test_confirming_accuracy_but_no_other_fact(self):
+        p = make_profile("GB")
+        for label in ("By submitting this application, I confirm that the information given is true and complete.", "I confirm that the information I have provided is accurate"):
+            self.check(p, label, "Yes")
+        for label in ("I confirm the details of my nursing registration are correct", "Please confirm that all information is correct and that you hold a US passport",
+                      "I certify that my answers are true and that I possess a forklift permit", "I confirm my answers will be used in court"):
+            self.check(p, label, NO)
+
+    def test_common_wordings_about_working_without_sponsorship(self):
+        for country, can, needs in (("GB", "Yes", "No"), ("US", "No", "Yes")):
+            p = make_profile("GB")
+            place = {"GB": "the United Kingdom", "US": "the United States"}[country]
+            self.check(p, "Can you work in %s without sponsorship?" % place, can, job_country=country)
+            self.check(p, "Do you require sponsorship either now or at a later date?", needs, job_country=country)
+            self.check(p, "Are you currently authorised to work in the country where this job is based?", can, job_country=country)
+            self.check(p, "Can you work in %s without supervision?" % place, NO, job_country=country)
+
     def test_background_check_consent_follows_the_stated_fact(self):
         label = "Do you consent to a background check?"
         self.check(make_profile("GB", background_check_ok=True), label, "Yes")
@@ -357,6 +374,14 @@ class EducationTruthTests(TruthBase):
         self.check(education(("Master Electrician", 2012)), q, NO, self.LEVELS)
         self.check(education(("Master of Arts in History", 2012)), q, "Master's degree", self.LEVELS)
         self.check(education(("BSc Computer Science", 2012)), q, "Bachelor's degree", self.LEVELS)
+
+    def test_having_a_degree(self):
+        bsc, msc = education(("BSc Biology", 2012)), education(("MSc Biology", 2014))
+        self.check(bsc, "Do you have a Bachelor's degree?", "Yes")
+        self.check(msc, "Do you have a bachelor's degree or higher?", "Yes")
+        for p, label in ((msc, "Do you have a Bachelor's degree?"), (bsc, "Do you have a Master's degree?"), (bsc, "Do you have a Bachelor's degree in Computer Science?"),
+                         (bsc, "Do you not have a Bachelor's degree?"), (education(("BSc Biology", 2099)), "Do you have a Bachelor's degree?")):
+            self.check(p, label, NO)
 
     def test_an_unfinished_degree_is_not_the_highest_one(self):
         for entry in (("BSc Computer Science", 2099), ("BSc Computer Science (incomplete)", 2019)):
