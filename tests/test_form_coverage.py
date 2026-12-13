@@ -433,8 +433,8 @@ class FactTopicTests(FormCoverageBase):
 
     def test_working_arrangement_select(self):
         p = make_profile("GB")
-        self.assertEqual(answer(p, "Preferred work type", "radio", ["Onsite (Office)", "Hybrid"]), "Hybrid")
-        self.assertIsNone(answer(p, "Preferred work type", "radio", ["Onsite (Office)", "Hybrid", "Remote"]))
+        self.assertIsNone(answer(p, "Preferred work type", "radio", ["Onsite (Office)", "Hybrid"]))  # superseded: fully remote and no remote option
+        self.assertEqual(answer(p, "Preferred work type", "radio", ["Onsite (Office)", "Hybrid", "Remote"]), "Remote")
 
 
 REGRESSION = [
@@ -474,6 +474,152 @@ REGRESSION = [
     ("Please share your LinkedIn Profile URL.", "text", None), ("Are you subject to non-compete agreements with your current employer?", "radio", YN),
     ("Do you hold an active security clearance?", "radio", YN), ("Last Name", "text", None),
 ]
+
+
+class SecondPassTests(FormCoverageBase):
+    def check_geo(self, p, label):
+        code, d = run(p, label, "select", YN)
+        return rules._location_bound_form(d["fields"], {}, p)
+
+    def test_date_fields_get_iso_dates(self):
+        p = make_profile("NG")
+        today = rules._today().isoformat()
+        for want, avail in ((today, {"earliest_start": "Immediately"}), (today, {"earliest_start": "ASAP"}), (today, {"earliest_start": "none"}),
+                            ("2099-03-01", {"earliest_start": "2099-03-01"}), ("2099-03-01", {"earliest_start": "March 1, 2099"})):
+            q = make_profile("NG", availability=avail)
+            self.assertEqual(answer(q, "Potential Start Date", "date"), want, avail)
+        self.assertIsNone(answer(make_profile("NG", availability={"earliest_start": "after my handover"}), "Potential Start Date", "date"))
+        self.assertEqual(answer(p, "Potential Start Date", "text"), "Immediately")  # a text field keeps the stated words
+
+    def test_notice_period_buckets(self):
+        opts = ["Immediately", "Less than 2 weeks", "Up to 4 weeks", "5-8 weeks", "More than 8 weeks"]
+        for notice, want in (("2 weeks", "Up to 4 weeks"), ("none", "Immediately"), ("1 week", "Less than 2 weeks"), ("6 weeks", "5-8 weeks"), ("30 days", None)):
+            p = make_profile("NG", availability={"notice_period": notice, "earliest_start": "Immediately"})
+            self.assertEqual(answer(p, "Notice period", "select", opts), want, notice)
+        self.assertEqual(answer(make_profile("NG", availability={"notice_period": "1 month"}), "Notice period", "select", ["Up to 2 weeks", "1 month", "2 months"]), "1 month")
+        self.assertIsNone(answer(make_profile("NG", availability={"notice_period": "negotiable"}), "Notice period", "select", opts))
+
+    def test_over_is_strict_and_at_least_inclusive(self):
+        p = make_profile("NG")  # 7 years in total, React 5
+        for label, want in (("Do you have at least 7 years of experience?", "Yes"), ("Do you have 7+ years of experience?", "Yes"), ("Do you have more than 6 years of experience?", "Yes"),
+                            ("Do you have over 7 years of experience?", None), ("Do you have more than 7 years of experience?", None),
+                            ("Do you have more than 5 years of experience in React?", None), ("Do you have at least 5 years of experience in React?", "Yes"),
+                            ("Do you have more than 4 years of experience in React?", "Yes"), ("Do you have more than 9 years of experience?", "No")):
+            self.assertEqual(answer(p, label, "select", YN), want, label)
+
+    def test_preferred_work_type_follows_the_work_preferences(self):
+        p = make_profile("NG")
+        self.assertEqual(answer(p, "Preferred work type", "select", ["Remote", "Hybrid", "On-site"]), "Remote")
+        self.assertIsNone(answer(p, "Preferred work type", "select", ["Onsite (Office)", "Hybrid"]))  # fully remote, no remote option: not a hybrid answer
+        q = make_profile("NG")
+        q["work_preferences"].update(fully_remote=False, hybrid=True)
+        self.assertEqual(answer(q, "Preferred work type", "select", ["Remote", "Hybrid", "On-site"]), "Hybrid")
+        q["work_preferences"].update(hybrid=False)
+        self.assertIsNone(answer(q, "Preferred work type", "select", ["Remote", "Hybrid", "On-site"]))
+
+    def test_nysc_status_wording(self):
+        for st, want in (("exempted", "Exempt"), ("completed", "Completed"), ("not_completed", "Yet to Serve")):
+            p = make_profile("NG", local_eligibility={"nysc_status": st})
+            for opts in (["Completed", "Yet to Serve", "Exempt", "Other"], ["Select option", "Completed", "Yet to Serve", "Exempt", "Other"]):
+                self.assertEqual(answer(p, "What is your NYSC status?", "select", opts), want, (st, opts))
+        p = make_profile("NG", local_eligibility={"nysc_status": "not_completed"})
+        self.assertIsNone(answer(p, "What is your NYSC status?", "select", ["Completed", "Ongoing", "Yet to Serve", "Exempt"]))  # serving or not yet: ask
+        self.assertIsNone(answer(p, "What is your NYSC certificate number?", "text"))
+
+    def test_residence_in_other_places_is_a_certain_no(self):
+        p = make_profile("NG")
+        for label in ("Are you located in Poland?", "Do you reside in the United States or Canada?", "Are you based in the U.S., Canada, or Mexico?",
+                      "Are you located in Europe?", "Do you live in California?", "Are you based in the EU?"):
+            self.assertEqual(answer(p, label, "select", YN), "No", label)
+        for label in ("Do you currently live in Nigeria?", "Are you located in Africa?", "Are you located in Nigeria or Kenya?"):
+            self.assertEqual(answer(p, label, "select", YN), "Yes", label)
+        for label in ("Do you currently live in Poland or plan to?", "Are you willing to relocate to Poland?", "Do you live in Georgia?",
+                      "Do you live in Warsaw?", "Are you not located in Poland?"):
+            self.assertNotEqual(answer(p, label, "select", YN), "No", label)
+        us = make_profile("US")
+        self.assertEqual(answer(us, "Are you based in the U.S., Canada, or Mexico?", "select", YN), "Yes")
+        self.assertEqual(answer(us, "Are you located in North America?", "select", YN), "Yes")
+        self.assertIsNone(answer(us, "Do you live in California?", "select", YN))  # which US state is the home one is not asked of the profile here
+
+    def test_restricted_residence_closes_the_job(self):
+        ng, us = make_profile("NG"), make_profile("US")
+        for label in ("This role is open to candidates in the US or Canada. Do you currently live there?",
+                      "This role is open to candidates in the US or Canada. Do you currently live there? If no, please stop here",
+                      "Candidates must currently live in the US. Do you currently live in the US?"):
+            self.assertEqual(self.check_geo(ng, label)[0], "SKIPPED_GEO_RESTRICTED", label)
+            self.assertEqual(self.check_geo(us, label), (None, []), label)
+        self.assertEqual(self.check_geo(ng, "Are you located in Poland?"), (None, []))  # a plain question restricts nothing
+
+    def test_citizenship_and_residence_status_no(self):
+        p = make_profile("NG", nationality="Nigerian")
+        for label in ("Are you a US citizen?", "Are you a citizen of the United States?", "Do you currently hold a valid residence status in Japan?"):
+            self.assertEqual(answer(p, label, "select", YN), "No", label)
+        self.assertIsNone(answer(p, "Are you a Nigerian citizen?", "select", YN))
+        self.assertIsNone(answer(make_profile("NG", nationality="Nigerian", work_authorization={"countries": ["NG"], "complete": False}),
+                                 "Are you a US citizen?", "select", YN))
+        self.assertIsNone(answer(make_profile("NG", nationality="Nigerian", work_authorization={"countries": ["NG", "US"], "complete": True}), "Are you a US citizen?", "select", YN))
+        self.assertIsNone(answer(make_profile("NG", nationality=None), "Are you a US citizen?", "select", YN))
+        self.assertIsNone(answer(make_profile("NG", nationality="Nigerian/American"), "Are you a US citizen?", "select", YN))
+        self.assertIsNone(answer(make_profile("NG", nationality="Nigerian", work_authorization={"countries": ["NG", "JP"], "complete": True}),
+                                 "Do you currently hold a valid residence status in Japan?", "select", YN))
+
+    def test_compound_experience_needs_the_named_domain(self):
+        p = make_profile("NG")
+        stem = "Do you have at least %d years of professional software engineering experience, including %s?"
+        for n, tail, want in ((5, "substantial frontend development", "Yes"), (5, "building production web applications", "Yes"), (7, "substantial frontend development", "Yes"),
+                              (8, "substantial frontend development", None), (5, "substantial mobile development", None), (5, "hands-on devops", None)):
+            self.assertEqual(answer(p, stem % (n, tail), "select", YN), want, (n, tail))
+        weak = make_profile("NG", skills=[{"name": "Python", "years": 2}], skill_years={})
+        weak["experience"] = [{"name": "Example Corp", "kind": "employment", "title": "Engineer", "start": "2015-01", "end": "present", "technologies": ["Python"]}]
+        self.assertIsNone(answer(weak, stem % (5, "substantial frontend development"), "select", YN))
+
+    def test_salary_currency_and_period_selects(self):
+        p = make_profile("US")
+        self.assertEqual(answer(p, "Expected Salary? currency", "select", ["EUR", "USD", "GBP"]), "USD")
+        self.assertEqual(answer(p, "Expected Salary? period", "select", ["Hourly", "Monthly", "Yearly"]), "Monthly")
+        self.assertEqual(answer(p, "Current Salary? currency", "select", ["US Dollar ($)", "Euro"]), "US Dollar ($)")
+        self.assertEqual(answer(p, "Current Salary? period", "select", ["Per Month", "Per Year"]), "Per Month")
+        self.assertIsNone(answer(p, "Expected Salary? currency", "select", ["EUR", "GBP"]))
+        self.assertIsNone(answer(p, "Expected Salary? period", "select", ["Weekly", "Daily"]))
+        self.assertIsNone(answer(make_profile("US", current_compensation=None), "Current Salary? currency", "select", ["USD", "EUR"]))
+
+    def test_text_labels(self):
+        p = make_profile("US")
+        for label, want in (("Who is your current or previous employer?", "Example Corp"), ("Preferred First & Last Name", "Jordan Rivera"),
+                            ("Location (City, State)", "Austin, Texas"), ("Current location (City & State)", "Austin, Texas"),
+                            ("City and state that you are based out of", "Austin, Texas"),
+                            ("What compensation are you targeting?", "4000 USD per month"), ("What salary range are you targeting?", "4000 USD per month"),
+                            ("Website (GitHub, Stack Overflow, ...)", "https://candidate.example.com/"),
+                            ("How many years of experience do you have with React and TypeScript", "5"),
+                            ("How many years of experience do you have with React and Node.js", "5")):
+            self.assertEqual(answer(p, label), want, label)
+        self.assertIsNone(answer(p, "Who was your previous employer?"))
+        self.assertIsNone(answer(p, "How many years of experience do you have with React or Node.js"))
+        self.assertIsNone(answer(p, "How many years of experience do you have with React and Rust"))
+        nostate = make_profile("US")
+        nostate["location"].pop("state")
+        self.assertIsNone(answer(nostate, "Location (City, State)"))
+
+    def test_self_rating_none_option(self):
+        p = make_profile("US")
+        zero = ["0 (no experience)", "1", "2", "3", "4 (advanced)", "5 (expert)"]
+        self.assertEqual(answer(p, "On a scale from 0 to 5, how would you rate yourself in Rust?", "select", zero), "0 (no experience)")
+        self.assertEqual(answer(p, "How would you rate your hands-on Go experience?", "select", ["1) No practical experience", "2) Foundational", "3) Working"]),
+                         "1) No practical experience")
+        self.assertIsNone(answer(p, "On a scale from 0 to 5, how would you rate yourself in Python?", "select", zero))  # listed: the level is the user's
+        self.assertIsNone(answer(make_profile("US", skills_complete=False), "On a scale from 0 to 5, how would you rate yourself in Rust?", "select", zero))
+        self.assertIsNone(answer(p, "On a scale from 0 to 5, how would you rate yourself in Rust?", "select", ["1", "2", "3"]))
+
+    def test_generate_allowlist(self):
+        p = make_profile("US")
+        p["answers_policy"]["generate_narratives"] = True
+        for label in ("Why Mercury?", "What about this role at Acme aligns with what you're looking for?", "Whats something you disagree with about how most companies build software",
+                      "What specifically about this role or Acme's mission makes it a fit for you right now (200 words max)"):
+            code, d = run(p, label, "textarea")
+            self.assertEqual(d["fields"][0]["status"], "generate", label)
+        for label in ("Why now?", "Why do you want to leave your current job?", "Why Braintrust? (DO NOT use AI; 1-2 informal sentences is ideal)", "Do you agree to the terms?"):
+            code, d = run(p, label, "textarea")
+            self.assertNotEqual(d["fields"][0]["status"], "generate", label)
 
 
 class RegressionListTests(FormCoverageBase):

@@ -278,7 +278,7 @@ class ProfileKnowledgeTests(BaseCase):
                  "City": "Lagos", "Country": "Nigeria", "Where are you based?": "Lagos, Nigeria", "LinkedIn Profile": "https://www.linkedin.com/in/jane-doe-example/",
                  "GitHub": "https://github.com/janedoe-example", "Portfolio / Website": "https://janedoe.example.com/", "Are you willing to relocate?": "Yes",
                  "Are you open to working remotely?": "Yes", "Highest level of education": "BSc Computer Science, Example University",
-                 "How did you hear about us?": "<SOURCE>", "Do you currently reside in Nigeria?": "Yes", "Time zone": "Africa/Lagos (UTC+1, WAT)"}
+                 "How did you hear about us?": "<SOURCE>", "Do you currently reside in Nigeria?": "Yes", "Do you currently reside in Germany?": "No", "Time zone": "Africa/Lagos (UTC+1, WAT)"}
         for label, value in known.items():
             r = self.label(label)
             self.assertEqual(list(r["answers"].values()), [value], (label, r["answers"], r["unknown_fields"]))
@@ -287,7 +287,7 @@ class ProfileKnowledgeTests(BaseCase):
                    "Security clearance level", "Have you ever been convicted of a crime?", "Please provide two references",
                    "Current salary", "Degree classification", "What was your GPA?", "Graduation year",
                    "Year of graduation", "Graduation year (Associate degree)", "Master's graduation year", "Example University graduation date", "Did you graduate from Example University?",
-                   "Date of birth", "Ethnicity", "Disability status", "Years of experience with Terraform", "Do you currently reside in Germany?",
+                   "Date of birth", "Ethnicity", "Disability status", "Years of experience with Terraform",
                    "List your certifications"]
         for label in unknown:
             r = self.label(label)
