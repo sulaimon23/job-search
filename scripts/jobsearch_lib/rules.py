@@ -2022,7 +2022,7 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
     if cat == "date_of_birth_age":
         return ("value", "Yes") if yes_no and facts.get("over_18") is True and _OVER18_RX.fullmatch(nl) else None
     if cat == "expected_salary":
-        return None if yes_no else _fact_expected_salary(label, options, facts, form, kind)
+        return None if yes_no else (_salary_unit_answer(nl, options, facts) or _fact_expected_salary(label, options, facts, form, kind))
     if cat == "availability_notice":
         return None if yes_no else _fact_availability(nl, facts, kind)
     if cat == "years_experience_technology":
@@ -2984,6 +2984,42 @@ _CUR_SAL_RX = re.compile(r"(?:what\s+(?:is|are)\s+)?(?:(?:your|my)\s+)?(?:curren
                          r"(?:salary|pay|compensation|remuneration|earnings)(?:\s+in\s+[a-z]{3})?(?:\s*(?:per|/)\s*(?:month|year|annum))?(?:\s*\([^)]*\))?")
 
 
+_SALARY_UNIT_RX = re.compile(r"(?:(?:your|my)\s+)?(?P<w>(?:(?:expected|desired|target|current|present|base|annual|monthly|gross|net|total)\s+)*(?:salary|compensation|pay|remuneration|ctc))"
+                             r"(?:\s+expectations?)?\s*[?:\-\u2013(]*\s*(?P<u>currency|period|frequency|pay\s+period|payment\s+period|time\s*frame|basis|unit)\)?")
+_PERIOD_WORD_RXS = (("year", re.compile(r"\b(?:year|yearly|annual|annually|annum|yr|p\.?a\.?)\b", re.I)), ("month", re.compile(r"\b(?:month|monthly|mo)\b", re.I)),
+                    ("hour", re.compile(r"\b(?:hour|hourly|hr)\b", re.I)))
+
+
+def _salary_unit_answer(nl, options, facts):
+    """The currency / pay-period sibling select of a salary question ("Expected salary? currency"), from the stated amount's own unit."""
+    m = _SALARY_UNIT_RX.fullmatch(_lead(nl))
+    if not m:
+        return None
+    cur = bool(re.match(r"(?:current|present)\b", m.group("w")))
+    comp = facts.get("current_compensation" if cur else "expected_compensation")
+    if not isinstance(comp, dict):
+        return None
+    if re.search(r"\b(?:net|gross)\b", m.group("w")) and str(comp.get("basis") or "") not in ("net", "gross") :
+        return None
+    if re.match(r"currency", m.group("u")):
+        ccy = str(comp.get("currency") or "").upper()
+        if not re.fullmatch(r"[A-Z]{3}", ccy):
+            return None
+        if not options:
+            return ("value", ccy)
+        hits = [o for o in options if _currencies_in(str(o)) == {ccy}]
+        if len(hits) != 1:
+            hits = [o for o in options if re.match(r"%s\b" % ccy, str(o).strip(), re.I)]
+        return ("value", hits[0]) if len(hits) == 1 else None
+    per = comp.get("period")
+    if per not in ("month", "year", "hour"):
+        return None
+    if not options:
+        return ("value", {"month": "Monthly", "year": "Yearly", "hour": "Hourly"}[per])
+    hits = [o for o in options if {n for n, rx in _PERIOD_WORD_RXS if rx.search(str(o))} == {per}]
+    return ("value", hits[0]) if len(hits) == 1 else None
+
+
 def _current_salary_answer(label, nl, kind, options, facts, form):
     comp = facts.get("current_compensation")
     if not isinstance(comp, dict) or yes_no_like(nl, options) or not _CUR_SAL_RX.fullmatch(nl):
@@ -3512,6 +3548,7 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
            lambda: _fact_capability_complete(label, nl, facts) if yes_no and facts.get("skills_complete") is True else None,
            lambda: _fact_skill_years_complete(nl, facts) if not yes_no and facts.get("skills_complete") is True else None,
            lambda: _employment_answer(nl, facts) if yes_no else None,
+           lambda: _salary_unit_answer(nl, options, facts),
            lambda: _current_salary_answer(label, nl, kind, options, facts, form),
            lambda: _education_answer(nl, kind, options, facts, yes_no),
            lambda: _dob_answer(nl, kind, options, facts, yes_no),
