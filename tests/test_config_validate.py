@@ -320,7 +320,6 @@ class ConfigValidateTests(unittest.TestCase):
         self.assertFails("is not an email address")
 
     def test_new_profile_keys_valid_and_invalid(self):
-        good = {"honorific": "Dr"}
         def ok(o):
             o["target_roles"] = ["Data Engineer"]
             o["work_preferences"].update(apply_if_sponsorship_needed=True, apply_if_office_abroad=False)

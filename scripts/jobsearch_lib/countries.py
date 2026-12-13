@@ -52,7 +52,7 @@ ALIASES = {
     "emiratos arabes unidos": "AE", "vereinigte arabische emirate": "AE", "arabie saoudite": "SA", "arabia saudita": "SA", "saudi arabia": "SA",
     "singapour": "SG", "singapur": "SG", "coree du sud": "KR", "corea del sur": "KR", "sudkorea": "KR", "hanguk": "KR", "nouvelle zelande": "NZ",
     "neuseeland": "NZ", "nueva zelanda": "NZ", "nova zelandia": "NZ", "australie": "AU", "australien": "AU", "kanada": "CA", "russie": "RU",
-    "russland": "RU", "rusia": "RU", "russia": "RU", "ukraine": "UA", "ucrania": "UA", "ucrania ": "UA", "rumanien": "RO", "roumanie": "RO", "rumania": "RO",
+    "russland": "RU", "rusia": "RU", "ukraine": "UA", "ucrania": "UA", "ucrania ": "UA", "rumanien": "RO", "roumanie": "RO", "rumania": "RO",
     "ungarn": "HU", "hongrie": "HU", "hungria": "HU", "cote divoire": "CI", "elfenbeinkuste": "CI", "costa do marfim": "CI", "costa de marfil": "CI",
     "nigeria": "NG", "nigerie": "NG", "ghana": "GH", "maroc": "MA", "marokko": "MA", "marruecos": "MA", "tunisie": "TN", "tunesien": "TN",
     "argelia": "DZ", "algerie": "DZ", "algerien": "DZ", "cameroun": "CM", "kamerun": "CM", "senegal": "SN", "ethiopie": "ET", "athiopien": "ET",

@@ -1,5 +1,4 @@
 """setup questions / answer / decline / status / scaffold and config migrate."""
-import copy
 import io
 import json
 import os
