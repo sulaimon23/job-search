@@ -1,4 +1,5 @@
 """Locality setting: which countries/regions the candidate is willing to work in (profile ``locality``)."""
+from . import roles
 from .countries import as_list, country_iso2
 from .paths import REPO_ROOT, load_json_file
 
@@ -43,7 +44,8 @@ def resolve(profile, region_of):
     """
     prof = profile if isinstance(profile, dict) else {}
     loc = prof.get("locality")
-    out = {"worldwide": True, "countries": set(), "regions": set(), "source_regions": set(), "region_of": region_of}
+    out = {"worldwide": True, "countries": set(), "regions": set(), "source_regions": set(), "region_of": region_of,
+           "software": roles.is_software(prof)}
     if not isinstance(loc, dict):
         return out
     scope = str(loc.get("scope") or "worldwide").strip().lower()

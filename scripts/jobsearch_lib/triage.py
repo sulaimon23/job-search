@@ -43,7 +43,7 @@ def profile_brief(workspace, registry_dir=None):
             "skill_years": {k: v for k, v in skills[:30]}, "other_skills": [n for n in named if rules._norm_tech(n) not in years][:30],
             "experience": [_s(e.get("name"))[:90] for e in prof.get("experience") or [] if isinstance(e, dict)][:10],
             "applies_as": [_s(v.get("title")) for v in (prof.get("cvs") or {}).values() if isinstance(v, dict) and _s(v.get("title"))],
-            "target_titles": registry.default_search_terms(registry_dir) if registry_dir else [],
+            "target_titles": list(registry.default_search_terms(registry_dir, workspace)) if registry_dir else [],
             "cvs": {k: (v or {}).get("file") for k, v in (prof.get("cvs") or {}).items() if isinstance(v, dict)},
             "education": [_s(e.get("qualification")) for e in prof.get("education") or [] if isinstance(e, dict)][:2],
             "relocates": wp.get("relocation") is True, "fit_cutoff": rules.min_technical_fit(prof),
@@ -147,7 +147,7 @@ def triage_batch(ctx, unit_id):
                  "candidate": {k: v for k, v in profile_brief(ctx.workspace, ctx.registry_dir).items() if k not in ("name", "email", "cvs")}}, **out)
 
 
-_GEO_KEYS = ("work_mode", "role_country", "accepted_countries", "accepted_regions", "excluded_countries", "requires_residence_in", "residence_requirement_quote",
+_GEO_KEYS = ("work_mode", "role_country", "accepted_countries", "accepted_regions", "excluded_countries", "requires_residence_in", "residence_requirement_quote", "sponsorship_refusal_quote",
              "requires_existing_work_authorization", "visa_sponsorship", "relocation_support", "explicit_worldwide", "timezone_utc_min", "timezone_utc_max",
              "region_includes_home_country_explicitly")
 

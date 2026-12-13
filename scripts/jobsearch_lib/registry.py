@@ -1,5 +1,8 @@
 """Registry loading and DB seeding (init)."""
-from . import db
+import re
+from urllib.parse import quote, quote_plus
+
+from . import cv, db, roles as roles_mod
 from .paths import load_json_file, REPO_ROOT
 
 REQUIRED = ["job-sources.json", "outreach-sources.json", "countries.json"]
@@ -34,15 +37,118 @@ def load_search_terms(registry_dir):
     return data or {}
 
 
-def default_search_terms(registry_dir):
-    st = load_search_terms(registry_dir)
-    titles = st.get("titles") or {}
-    out = []
+class TermList(list):
+    """Search terms plus where they came from: ``from_profile`` (derived from the candidate's roles), ``explicit`` (the candidate
+    wrote ``target_roles``) and ``software`` (the candidate has a software role, or names none)."""
+    from_profile = False
+    explicit = False
+    software = True
+
+
+def registry_titles(registry_dir):
+    """The registry's built-in (software) title groups: {group: [titles]}."""
+    titles = load_search_terms(registry_dir).get("titles")
+    return titles if isinstance(titles, dict) else {}
+
+
+def default_search_terms(registry_dir, workspace=None):
+    """Search terms for every source without terms of its own. With a ``workspace`` whose profile names roles they come from the
+    profile (roles.profile_roles) plus, for a software role, the registry's synonyms for it; otherwise the registry's software list."""
+    groups = registry_titles(registry_dir)
+    prof = sel = None
+    if workspace is not None:
+        try:
+            prof = cv.load_profile(workspace)
+        except (OSError, ValueError):
+            prof = None
+        try:
+            sel = cv.load_selection(workspace)
+        except (OSError, ValueError):
+            sel = None
+    roles, source = roles_mod.profile_roles(prof, sel)
+    out = TermList()
+    if roles:
+        out.from_profile = True
+        out.explicit = source == "target_roles"
+        out.software = roles_mod.is_software(prof, sel)
+        seen = set()
+
+        def add(t):
+            if t.lower() not in seen:
+                seen.add(t.lower())
+                out.append(t)
+        for r in roles:
+            for t in roles_mod.role_variants(r):
+                add(t)
+        for r in roles:  # registry synonyms only for the software roles the candidate has
+            if not roles_mod.SOFTWARE_RX.search(r):
+                continue
+            for key, rx in roles_mod.GROUP_RX:
+                if rx.search(r):
+                    for t in groups.get(key, []):
+                        add(t)
+        return out
     for k in ("general", "frontend", "ai", "devops"):
-        for t in titles.get(k, []):
+        for t in groups.get(k, []):
             if t not in out:
                 out.append(t)
     return out
+
+
+# Registry languages -> the countries whose job boards use them (registry/search-terms.json local_language_terms)
+LANGUAGE_COUNTRIES = {"de": ("DE", "AT", "CH", "LI", "LU"), "fr": ("FR", "BE", "CH", "LU", "MC", "CA"), "es": ("ES", "MX", "AR", "CL", "CO", "PE", "UY", "EC", "VE"),
+                      "pt": ("PT", "BR", "AO", "MZ"), "pl": ("PL",), "cs": ("CZ",), "it": ("IT", "SM", "CH"), "nl": ("NL", "BE", "SR"), "ja": ("JP",)}
+
+
+def local_language_terms(registry_dir, iso2, workspace=None):
+    """Local-language job titles for a country. They translate the registry's software titles, so a candidate who has no software
+    role gets none (the agent translates the candidate's own roles instead). {} when nothing applies."""
+    iso2 = str(iso2 or "").upper()
+    if workspace is not None:
+        try:
+            prof = cv.load_profile(workspace)
+        except (OSError, ValueError):
+            prof = None
+        if not roles_mod.is_software(prof):
+            return {}
+    terms = load_search_terms(registry_dir).get("local_language_terms")
+    if not isinstance(terms, dict):
+        return {}
+    return {lang: list(v) for lang, v in terms.items() if iso2 in LANGUAGE_COUNTRIES.get(lang, ()) and isinstance(v, list)}
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40] or "role"
+
+
+def _outreach_profile(workspace, registry_dir, os_):
+    """(technical candidate?, {"linkedin": [...], "google": [...]} searches built from the candidate's roles). No workspace or no
+    profile: technical, nothing built (the registry's own searches as they are)."""
+    built = {"linkedin": [], "google": []}
+    if workspace is None:
+        return True, built
+    try:
+        prof = cv.load_profile(workspace)
+    except (OSError, ValueError):
+        return True, built
+    try:
+        sel = cv.load_selection(workspace)
+    except (OSError, ValueError):
+        sel = None
+    roles, source = roles_mod.profile_roles(prof, sel)
+    sw = roles_mod.is_software(prof, sel)
+    if not roles or (sw and source != "target_roles"):
+        return sw, built  # a software candidate's CV titles are covered by the curated searches
+    tpl = os_.get("role_searches") if isinstance(os_.get("role_searches"), dict) else {}
+    for role in roles[:4]:
+        slug = _slug(role)
+        for n, t in enumerate(tpl.get("linkedin") or []):
+            text = t.replace("{role}", role)
+            built["linkedin"].append({"id": "li-role-%s-%d" % (slug, n + 1), "label": text, "url": "https://www.linkedin.com/search/results/content/?keywords=%s&origin=GLOBAL_SEARCH_HEADER" % quote(text)})
+        for n, t in enumerate(tpl.get("google") or []):
+            text = t.replace("{role}", role)
+            built["google"].append({"id": "g-role-%s-%d" % (slug, n + 1), "label": "Google: " + text, "url": "https://www.google.com/search?q=" + quote_plus(text)})
+    return sw, built
 
 
 def _upsert_source(conn, seq, sid, name, kind, region, country, urls, terms, actions, notes, extra):
@@ -89,8 +195,9 @@ def _prune_removed_sources(conn, keep_ids):
     return deleted, marked
 
 
-def seed(conn, registry_dir):
-    """Seed sources/countries. Never resets progress. Returns (counts, errors)."""
+def seed(conn, registry_dir, workspace=None):
+    """Seed sources/countries. Never resets progress. Returns (counts, errors). With a ``workspace`` the outreach searches follow the
+    candidate's roles (see role_outreach); without one every registry search is seeded as before."""
     errors = []
     counts = {"job_sources": 0, "outreach_sources": 0, "countries": 0}
     missing = []
@@ -128,6 +235,9 @@ def seed(conn, registry_dir):
                                {k: v for k, v in s.items() if k not in JOB_SOURCE_KNOWN})
                 counts["job_sources"] += 1
         if os_ is not None:
+            sw, built = _outreach_profile(workspace, registry_dir, os_)
+            os_ = dict(os_, linkedin_post_searches=[x for x in os_.get("linkedin_post_searches") or [] if sw or "software" not in (x.get("professions") or ())] + built["linkedin"],
+                       google_searches=[x for x in os_.get("google_searches") or [] if sw or "software" not in (x.get("professions") or ())] + built["google"])
             for s in os_.get("linkedin_post_searches") or []:
                 seq += 1
                 keep.add(s["id"])
@@ -150,6 +260,10 @@ def seed(conn, registry_dir):
                 _upsert_source(conn, seq, s["id"], s.get("name") or s["id"], "email_tool", "global", None, s.get("urls"), [], [], "", {})
                 counts["outreach_sources"] += 1
             patterns = {k: os_.get(k, []) for k in ("google_query_patterns", "people_query_patterns", "contact_roles_priority")}
+            if sw:  # engineering searches and the engineering contact list belong to technical candidates
+                patterns["google_query_patterns"] = patterns["google_query_patterns"] + os_.get("google_query_patterns_software", [])
+                patterns["people_query_patterns"] = patterns["people_query_patterns"] + os_.get("people_query_patterns_software", [])
+                patterns["contact_roles_priority"] = os_.get("contact_roles_priority_technical") or patterns["contact_roles_priority"]
             conn.execute("INSERT INTO meta(key,value) VALUES('outreach_patterns',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                          (db.jdump(patterns),))
         if prune and js is not None and os_ is not None:  # prune only when both source registries were read and well-formed

@@ -11,7 +11,8 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from . import cv as cvmod
-from . import db, fetch, jobflow, locality as localitymod, ops, registry, rules
+from . import fx as fxmod
+from . import db, fetch, jobflow, locality as localitymod, ops, registry, roles as roles_mod, rules
 from .canon import canonical_url
 from .countries import country_iso2
 from .paths import UsageError
@@ -117,10 +118,7 @@ def comp_from_posting(posting):
     for src, dst in (("minValue", "min_amount"), ("maxValue", "max_amount")):
         v = val.get(src)
         if isinstance(v, str):
-            try:
-                v = float(v.replace(",", ""))
-            except ValueError:
-                v = None
+            v = fxmod.parse_amount(v)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
             out[dst] = v
     if not out and isinstance(val.get("value"), (int, float)) and not isinstance(val.get("value"), bool) and val["value"] > 0:
@@ -161,7 +159,10 @@ def closed_reason(posting, now=None):
 def off_discipline(ctx, title):
     """cv.title_off_discipline against the workspace's cv-selection.json (None when it cannot be read)."""
     try:
-        return cvmod.title_off_discipline(title, cvmod.load_selection(ctx.workspace))
+        sel = cvmod.load_selection(ctx.workspace)
+        if not roles_mod.is_software(cvmod.load_profile(ctx.workspace), sel):
+            return None  # the check knows software titles only: for any other profession the description decides
+        return cvmod.title_off_discipline(title, sel)
     except (OSError, ValueError):
         return None
 

@@ -174,6 +174,7 @@ def finite_number(v):
 
 
 _TZ_RX = re.compile(r"^\s*(?:utc|gmt)?\s*([+-]?\d{1,2}(?:\.\d+)?)\s*$", re.I)
+_TZ_HM_RX = re.compile(r"^\s*(?:utc|gmt)?\s*([+-])?(\d{1,2}):(\d{2})\s*$", re.I)  # "UTC+05:30"
 
 
 def tz_offset(v):
@@ -182,6 +183,9 @@ def tz_offset(v):
     if f is None and isinstance(v, str):
         m = _TZ_RX.match(v)
         f = float(m.group(1)) if m else None
+        hm = None if m else _TZ_HM_RX.match(v)
+        if hm and int(hm.group(3)) < 60:
+            f = (-1 if hm.group(1) == "-" else 1) * (int(hm.group(2)) + int(hm.group(3)) / 60.0)
     if f is None or not -14.0 <= f <= 14.0:
         return None
     return f
@@ -295,7 +299,7 @@ def _resolvable_area(v):
     return t in KNOWN_AREA_NAMES or bool(country_iso2(v))
 
 
-def home_from_profile(profile, subregion_of=None, region_of=None):
+def home_from_profile(profile, subregion_of=None, region_of=None, now=None):
     """Home-country facts for the geography check, read from the candidate profile (location/timezone).
 
     The home region comes from ``location.region`` when it is one of the registry regions, else from the country registry.
@@ -309,17 +313,43 @@ def home_from_profile(profile, subregion_of=None, region_of=None):
     region = str(loc.get("region") or "").strip().lower()
     if region not in localitymod.REGIONS:
         region = (region_of if region_of is not None else _default_regions()).get(iso2 or "", "")
-    offset = tz_offset(tzc.get("utc_offset_hours")) if tzc.get("utc_offset_hours") is not None else None
-    if offset is None and tzc.get("name"):
-        try:
-            import datetime
-            from zoneinfo import ZoneInfo
-            offset = datetime.datetime.now(ZoneInfo(str(tzc["name"]))).utcoffset().total_seconds() / 3600.0
-        except Exception:
-            offset = None
+    offset = zone_offset(tzc.get("name"), now)
+    if offset is None and tzc.get("utc_offset_hours") is not None:
+        offset = tz_offset(tzc.get("utc_offset_hours"))
     accept, excl = _home_region_names(region, iso2, subregion_of if subregion_of is not None else _default_subregions())
+    authorized, listed, status = _authorized_countries(profile, iso2)
+    wp = (profile or {}).get("work_preferences") if isinstance((profile or {}).get("work_preferences"), dict) else {}
     return {"iso2": iso2, "country": loc.get("country") or iso2 or "the candidate's country", "region": region or None,
-            "regions": accept, "exclusion_regions": excl, "utc_offset": offset}
+            "regions": accept, "exclusion_regions": excl, "utc_offset": offset, "authorized": authorized, "authorization_listed": listed,
+            "authorization_status": status, "apply_if_sponsorship_needed": wp.get("apply_if_sponsorship_needed") is True}
+
+
+def zone_offset(name, now=None):
+    """Current UTC offset in hours of an IANA zone ("America/New_York" is -5 in winter, -4 in summer), None when it cannot be
+    resolved (no zoneinfo, or no tz database as on Windows without the tzdata package). Never raises."""
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        when = now if now is not None else datetime.datetime.now(datetime.timezone.utc)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+        return when.astimezone(ZoneInfo(name.strip())).utcoffset().total_seconds() / 3600.0
+    except Exception:
+        return None
+
+
+def _authorized_countries(profile, home_iso):
+    """({ISO2 the candidate may work in}, listed, status text). ``listed`` is true when the profile states the list
+    (facts.work_authorization.countries): then only those countries count. Without a stated list the candidate's own country
+    counts, because someone living and working in a country is, absent anything saying otherwise, entitled to work there; it
+    is the only country assumed. An empty stated list means no country."""
+    facts = (profile or {}).get("facts") if isinstance((profile or {}).get("facts"), dict) else {}
+    wa = facts.get("work_authorization") if isinstance(facts.get("work_authorization"), dict) else {}
+    status = wa.get("status") if isinstance(wa.get("status"), str) else ""
+    if isinstance(wa.get("countries"), list):
+        return {c for c in (country_iso2(x) for x in wa["countries"]) if c}, True, status
+    return ({home_iso} if home_iso else set()), False, status
 
 
 def _mentions_home(values, home, key="regions"):
@@ -466,6 +496,13 @@ def verify_geo_evidence(geo, text):
     if text and is_restrictive(g, "requires_existing_work_authorization") and not _auth_sentence(text):
         g["requires_existing_work_authorization"] = False
         notes.append("work-authorization requirement ignored: no sentence of the post requires it")
+    if text:
+        refusal = next((x for x in _sentences(text) if not x.rstrip().endswith("?") and _WORK_AUTH_TEXT_RX.search(x) and _NO_SPONSOR_RX.search(x)), "")
+        if refusal:
+            g["sponsorship_refusal_quote"] = refusal.strip()[:300]
+        elif g.get("sponsorship_refusal_quote"):
+            g.pop("sponsorship_refusal_quote", None)
+            notes.append("sponsorship refusal ignored: no sentence of the post refuses sponsorship")
     if text and as_list(g.get("excluded_countries")):
         named = _named_exclusion(g["excluded_countries"], text)
         if len(named) < len(as_list(g["excluded_countries"])):
@@ -482,6 +519,45 @@ def accepts_relocation(profile):
     """``work_preferences.relocation`` is exactly true: the candidate will move for a hybrid/onsite role abroad."""
     wp = (profile or {}).get("work_preferences")
     return isinstance(wp, dict) and wp.get("relocation") is True
+
+
+_RESIDENCE_WORDS_RX = re.compile(r"\bresid|\blive\b|\bliving\b|\bbased\b|\blocated\b|\bhome\s+base\b|\bperform|\bphysically\b", re.I)
+_CITIZEN_RX = re.compile(r"citizen|national|passport", re.I)
+
+
+def _covers(home, entries):
+    """True when the candidate may work in one of ``entries`` (country names/codes, or EU/EEA). A bloc counts when the candidate is
+    authorised in a member state and the stated status is not a mere permit: a citizen of a member state may work anywhere in
+    the bloc, the holder of a national work permit may not."""
+    auth = home.get("authorized") or set()
+    status = home.get("authorization_status") or ""
+    for v in as_list(entries):
+        t = str(v).strip().lower()
+        members = ISO_SET_ALIASES.get(t)
+        if members is not None:
+            if auth & members and (not status or _CITIZEN_RX.search(status) or "eu" in status.lower()):
+                return True
+        elif t not in KNOWN_AREA_NAMES and country_iso2(v) in auth:
+            return True
+    return False
+
+
+def _auth_concerned(g, role_country):
+    """The countries a work-authorization requirement is about: where residence is required, else the role's country, else the accepted ones."""
+    req = as_list(g.get("requires_residence_in"))
+    if req:
+        return req
+    rc = g.get("role_country") or g.get("country") or role_country
+    if rc:
+        return [rc]
+    return as_list(g.get("accepted_countries"))
+
+
+def sponsorship_refused(g):
+    """The post's own words refusing sponsorship, else "". ``geo.sponsorship_refusal_quote`` must read as a refusal."""
+    q = g.get("sponsorship_refusal_quote") if isinstance(g, dict) else None
+    q = q.strip()[:300] if isinstance(q, str) else ""
+    return q if q and _NO_SPONSOR_RX.search(q) else ""
 
 
 def check_geography(geo, home=None, locality_res=None, role_country=None, lenient=False, relocate=False):
@@ -518,11 +594,21 @@ def _check_geography(geo, home=None, locality_res=None, role_country=None):
         # A country shown on the listing ("Remote - US", "Cairo, Egypt") is not a restriction: without the post's own words
         # requiring applicants to be in (or the work to be performed in) that country, it only names where the role is.
         req = []
-    if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")):
+    auth_quote = bool(req) and bool(_WORK_AUTH_TEXT_RX.search(quote)) and not _RESIDENCE_WORDS_RX.search(quote)
+    if req and not _mentions_home(req, home) and not (relocation and mode in ("hybrid", "onsite")) and not (auth_quote and _covers(home, req)):
         return "SKIPPED_GEO_RESTRICTED", ["residence in %s required (post says: %s); candidate resides in %s"
                                           % (",".join(str(x) for x in req), quote, home["iso2"] or name)]
     if is_restrictive(g, "requires_existing_work_authorization"):
-        return "SKIPPED_WORK_AUTH_REQUIRED", ["existing work authorization in the hiring country is required"]
+        concerned = _auth_concerned(g, role_country)
+        if concerned and _covers(home, concerned):
+            pass  # the candidate may already work in the country the post is about
+        elif home["apply_if_sponsorship_needed"] and not sponsorship_refused(g):
+            pass  # work_preferences.apply_if_sponsorship_needed: only the post's own refusal to sponsor ends the job
+        else:
+            why = sponsorship_refused(g)
+            return "SKIPPED_WORK_AUTH_REQUIRED", ["existing work authorization in %s is required%s; the candidate is authorised in %s" % (
+                ",".join(str(x) for x in concerned) or "the hiring country", " and the post refuses sponsorship (%s)" % why if why else "",
+                ",".join(sorted(home["authorized"])) or "no stated country")]
     if _mentions_home(g.get("excluded_countries"), home, "exclusion_regions"):
         return "SKIPPED_GEO_RESTRICTED", ["%s (or its region) is explicitly excluded" % name]
     unresolved = [str(v) for v in as_list(g.get("excluded_countries")) if not _resolvable_area(v)]
@@ -595,11 +681,17 @@ def resolve_floor(profile, fx_fn):
     r = fx_fn(amount, cur, per)
     m = r.get("monthly_usd")
     if finite_number(m) is None:
-        return dict(out, monthly_usd=None, error=r.get("error", "fx unavailable"))
+        m = r.get("monthly_usd_approx")  # no verified rate: an approximate floor, which never decides a close call (APPROX_BAND)
+        if finite_number(m) is None:
+            return dict(out, monthly_usd=None, error=r.get("error", "fx unavailable"))
+        out["approximate"] = True
     out["monthly_usd"] = float(m)
     if per == "hour":
         out["hourly_usd"] = float(m) / fxmod.monthly_local(1, "hour")
     return out
+
+
+APPROX_BAND = 0.30  # an approximate (fallback) exchange rate never decides within +-30% of the pay floor
 
 
 def check_compensation(comp, floor, fx_fn):
@@ -651,6 +743,9 @@ def check_compensation(comp, floor, fx_fn):
         else:
             r = fx_fn(amount, cur, per)
         m = r.get("monthly_usd")
+        if finite_number(m) is None and finite_number(r.get("monthly_usd_approx")) is not None:
+            m = r["monthly_usd"] = r["monthly_usd_approx"]  # approximate rate (fresh clone, offline): see _too_close
+            r = dict(r, approximate=True)
         if finite_number(m) is None:
             r = dict(r, monthly_usd=None)
         elif hourly:
@@ -659,6 +754,10 @@ def check_compensation(comp, floor, fx_fn):
 
     def value(r):
         return r["hourly_usd"] if hourly else r["monthly_usd"]
+
+    def too_close(r, floor_value):
+        """An approximate rate decides only a clear pass or a clear miss: near the floor the job waits for a verified rate."""
+        return bool(r.get("approximate") or floor.get("approximate")) and abs(value(r) / floor_value - 1.0) <= APPROX_BAND
     if floor["monthly_usd"] is None:
         return unv, ["cannot verify the salary floor %s (%s)" % (floor["label"], floor["error"])], info
     fl = floor["hourly_usd"] if hourly else floor["monthly_usd"]
@@ -668,6 +767,8 @@ def check_compensation(comp, floor, fx_fn):
         info["requires_accepting_monthly_usd"] = r.get("monthly_usd")
         if r.get("monthly_usd") is None:
             return unv, ["cannot verify the amount the candidate must accept (%s)" % r.get("error", "fx unavailable")], info
+        if too_close(r, fl):
+            return unv, ["no verified exchange rate for %s and the amount to be accepted is within %d%% of the floor" % (cur, APPROX_BAND * 100)], info
         if value(r) < fl:
             return "SKIPPED_BELOW_MIN_COMPENSATION", ["amount to be accepted is %.2f %s, below the floor of %s" % (value(r), unit, fl_txt)], info
     basis_key = "min_amount"
@@ -686,6 +787,9 @@ def check_compensation(comp, floor, fx_fn):
     info["floor_monthly_usd"] = floor["monthly_usd"]
     if hourly:
         info.update({"hourly_usd": r["hourly_usd"], "floor_hourly_usd": fl, "compared": "hourly"})
+    if too_close(r, fl):
+        return unv, ["no verified exchange rate for %s and the %s (about %.0f %s) is within %d%% of the floor %s: cannot decide offline"
+                     % (cur, word, value(r), unit, APPROX_BAND * 100, fl_txt)], info
     if value(r) < fl:
         return "SKIPPED_BELOW_MIN_COMPENSATION", ["%s %.2f %s is below the floor of %s" % (word, value(r), unit, fl_txt)], info
     return None, ["%s %.2f %s meets the floor of %s" % (word, value(r), unit, fl_txt)], info
