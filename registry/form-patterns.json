@@ -1,0 +1,421 @@
+{
+ "version": 1,
+ "_readme": "Generic form-field patterns shipped with the engine. unknown_patterns are searched anywhere in the normalised label (category order below; applied_role, current_role and third_party always first); a profile's own unknown_patterns/known_answers are optional additions merged on top. No school, employer or country names belong here.",
+ "unknown_patterns": [
+  {
+   "category": "current_role",
+   "legal": false,
+   "patterns": [
+    "\\b(current|most\\s+recent|latest|present)\\s+(employer|company|organi[sz]ation)\\b",
+    "\\b(current|most\\s+recent|latest|present)\\s+(job\\s+)?(title|position|role)\\b"
+   ]
+  },
+  {
+   "category": "third_party",
+   "legal": false,
+   "patterns": [
+    "\\breferr(er|ers|er's|ee|ees)\\b",
+    "\\breferee",
+    "\\bwho\\s+referred\\b",
+    "\\breferral('s)?\\s+(name|email|e-mail|phone|contact|linkedin)\\b",
+    "\\brecruiter",
+    "\\bhiring\\s+manager",
+    "\\bmanager",
+    "\\bsupervisor",
+    "\\bemployer",
+    "\\bcompany('s)?\\b",
+    "\\bemergency\\b",
+    "\\bnext\\s+of\\s+kin\\b",
+    "\\b(spouse|guardian|parent|parents|relative|colleague|contact\\s+person)\\b",
+    "\\bposting\\b",
+    "\\bjob\\s+(post|ad|advert|advertisement|listing)\\b",
+    "\\bsaw\\s+(this|the)\\s+(job|role|position|opening|vacancy|ad)\\b",
+    "\\bjob\\s+location\\b",
+    "\\b(job|posting|vacancy|role|position)\\s+(url|link)\\b",
+    "\\bapplying\\s+(for|to)\\b",
+    "\\boffice\\b",
+    "\\bprevious\\b",
+    "\\bformer\\b",
+    "\\bpast\\s+(employer|role|job|position)",
+    "\\bwork\\s+location\\b",
+    "\\bpreferred\\s+(\\w+\\s+)?location\\b",
+    "\\blocation\\s+(preference|you\\s+are\\s+applying)",
+    "\\b(which|what)\\s+location\\b"
+   ]
+  },
+  {
+   "category": "external_task",
+   "legal": false,
+   "patterns": [
+    "\\btake[\\s-]?home\\b",
+    "\\bhave\\s+you\\s+(completed|taken|done|finished|submitted)\\b.{0,60}\\b(assessment|test|quiz|assignment|challenge|exercise)\\b",
+    "\\bconfirm\\s+(that\\s+)?(you\\s+)?(have\\s+)?completed\\b",
+    "\\bloom\\b",
+    "\\bvideo\\s+(recording|introduction|pitch|submission|response)\\b",
+    "\\brecord(ing)?\\b.{0,40}\\bvideo\\b",
+    "\\blink\\s+to\\s+(your\\s+)?(completed\\s+)?(assignment|project\\s+submission)\\b"
+   ]
+  },
+  {
+   "category": "local_eligibility",
+   "legal": true,
+   "patterns": [
+    "\\bnysc\\b",
+    "\\bnational\\s+youth\\s+service\\b",
+    "\\bnimc\\b",
+    "\\bnational\\s+identi(ty|fication)\\s+(number|slip|card)\\b"
+   ]
+  },
+  {
+   "category": "cover_letter",
+   "legal": false,
+   "patterns": [
+    "\\bcover\\s*letter\\b",
+    "\\bmotivation\\s+letter\\b",
+    "\\bletter\\s+of\\s+(motivation|interest)\\b"
+   ]
+  },
+  {
+   "category": "contact_preference",
+   "legal": false,
+   "patterns": [
+    "\\bopt[\\s-]?(in|out)\\b",
+    "\\btext\\s+messages?\\b",
+    "\\bsms\\b",
+    "\\bmarketing\\b",
+    "\\bnewsletter",
+    "\\bsubscri",
+    "\\b(contact|contacting|call|calling|text|texting|email|e-mail|emailing|message|reach)\\s+(you|me)\\b",
+    "\\bmay\\s+we\\b",
+    "\\bcan\\s+we\\s+(contact|email|call|text|reach)",
+    "\\bokay\\s+with\\s+us\\b",
+    "\\bok\\s+with\\s+us\\b",
+    "\\bpermission\\b",
+    "\\b(email|e-mail|communication|contact)\\s+preference",
+    "\\bother\\s+(roles|opportunities|positions|jobs)\\b",
+    "\\bwhatsapp\\s+(updates|messages)\\b",
+    "\\bfuture\\s+(roles|opportunities|openings)\\b"
+   ]
+  },
+  {
+   "category": "consent_declaration",
+   "legal": true,
+   "patterns": [
+    "\\bconsent",
+    "\\bagree\\b",
+    "\\bagreement\\b",
+    "\\backnowledg",
+    "\\bprivacy\\b",
+    "\\bterms\\b",
+    "\\bcertify\\b",
+    "\\battest",
+    "\\bdeclar(e|ation)\\b",
+    "\\bgdpr\\b",
+    "\\bdata\\s+(processing|protection|retention)\\b"
+   ]
+  },
+  {
+   "category": "timezone_commitment",
+   "legal": false,
+   "patterns": [
+    "\\boverlap",
+    "\\b(est|edt|pst|pdt|cst|cdt|mst|mdt|cet|cest|bst|aest|ist|sgt|jst)\\b",
+    "\\b(pacific|eastern|central|mountain)\\s+(standard\\s+)?time\\b",
+    "\\b(can|could|are|will|would|do)\\s+you\\b.{0,50}\\btime\\s*-?zones?\\b",
+    "\\btime\\s*-?zones?\\b.{0,40}\\b(work|overlap|available|able|commit|willing|hours|flexib)",
+    "\\b(work|working|available|availability)\\b.{0,40}\\b(business|working|office|core)\\s+hours\\b"
+   ]
+  },
+  {
+   "category": "languages",
+   "legal": false,
+   "patterns": [
+    "\\bfluen(t|cy)\\b",
+    "\\blanguages?\\b.{0,40}\\b(speak|spoken|proficien\\w*|fluen\\w*|level|work\\s+in)\\b",
+    "\\b(speak|spoken)\\s+(english|french|german|spanish|portuguese)\\b",
+    "\\b(english|french|german|spanish|portuguese|italian|dutch|japanese|mandarin|chinese|arabic|hindi|russian|korean)\\b.{0,30}\\b(level|proficiency|fluency|skills?)\\b",
+    "\\bcefr\\b"
+   ]
+  },
+  {
+   "category": "employment_type",
+   "legal": false,
+   "patterns": [
+    "\\b(okay|ok|comfortable|open|willing|happy|fine)\\s+(with|to)\\b.{0,40}\\b(contract|contractor|part[- ]time|freelance|permanent|full[- ]time|fixed[- ]term)\\b",
+    "\\b\\d+(\\s*-\\s*\\d+)?[- ]months?\\s+contract\\b",
+    "\\bfixed[- ]term\\b"
+   ]
+  },
+  {
+   "category": "company_events",
+   "legal": false,
+   "patterns": [
+    "\\b(company|team|internal|annual)\\s+(events?|offsites?|retreats?|gatherings?|meetups?|summits?)\\b",
+    "\\bmeet\\s+in\\s+person\\b"
+   ]
+  },
+  {
+   "category": "on_call",
+   "legal": false,
+   "patterns": [
+    "\\bon[- ]?call\\b"
+   ]
+  },
+  {
+   "category": "non_compete",
+   "legal": true,
+   "patterns": [
+    "\\bnon-?\\s?(compete|competition|solicit\\w*)\\b",
+    "\\brestrictive\\s+covenants?\\b",
+    "\\bpost-?\\s?employment\\s+restrictions?\\b"
+   ]
+  },
+  {
+   "category": "drivers_license",
+   "legal": false,
+   "patterns": [
+    "\\bdriv(er|ing)'?s?\\s+licen[sc]e\\b",
+    "\\bdriving\\s+permit\\b"
+   ]
+  },
+  {
+   "category": "education_status",
+   "legal": false,
+   "patterns": [
+    "\\benrolled\\b",
+    "\\bcurrently\\s+(studying|a\\s+student|attending|pursuing|in\\s+school)",
+    "\\bstudent\\b",
+    "\\bdid\\s+you\\s+(attend|graduate|complete|study|finish)",
+    "\\bhave\\s+you\\s+(attended|completed|graduated|studied|obtained|earned|finished)",
+    "\\b(high|secondary|primary)\\s+school\\b",
+    "\\bdo\\s+you\\s+have\\s+an?\\s+(degree|bachelor|master|phd|diploma|university)",
+    "\\bdegree\\s+(in|of)\\b",
+    "\\b(computer\\s+science|cs|stem|engineering|technical|related)\\s+(degree|field)\\b",
+    "\\b(bachelor|master|phd|doctorate|mba|bsc|msc)('?s)?\\s+(degree\\s+)?(in|of)\\b"
+   ]
+  },
+  {
+   "category": "work_authorization",
+   "legal": true,
+   "patterns": [
+    "\\b(legally\\s+)?(authori[sz]ed|eligible|entitled|permitted|allowed)\\s+to\\s+work\\b",
+    "\\bright\\s+to\\s+work\\b",
+    "\\bwork\\s+(authori[sz]ation|permit|eligibility|rights)\\b",
+    "\\bemployment\\s+(authori[sz]ation|eligibility)\\b",
+    "\\blegal(ly)?\\s+(able|permitted)\\s+to\\s+work"
+   ]
+  },
+  {
+   "category": "visa_sponsorship",
+   "legal": true,
+   "patterns": [
+    "\\bsponsor(ship|ed)?\\b",
+    "\\bvisa\\b",
+    "\\bimmigration\\b",
+    "\\bresidence\\s+permit\\b"
+   ]
+  },
+  {
+   "category": "security_clearance",
+   "legal": true,
+   "patterns": [
+    "\\b(security\\s+)?clearance\\b"
+   ]
+  },
+  {
+   "category": "criminal_record",
+   "legal": true,
+   "patterns": [
+    "\\bcriminal\\b",
+    "\\bconvict(ed|ions?)\\b",
+    "\\bfelony\\b",
+    "\\bbackground\\s+check\\b"
+   ]
+  },
+  {
+   "category": "nationality_citizenship",
+   "legal": false,
+   "patterns": [
+    "\\bnationalit(y|ies)\\b",
+    "\\bcitizen(ship)?\\b"
+   ]
+  },
+  {
+   "category": "passport_identity",
+   "legal": false,
+   "patterns": [
+    "\\bpassport\\b",
+    "\\bnational\\s+id\\b",
+    "\\bid\\s+number\\b",
+    "\\bsocial\\s+security\\b",
+    "\\bssn\\b",
+    "\\btax\\s+id\\b"
+   ]
+  },
+  {
+   "category": "references",
+   "legal": false,
+   "patterns": [
+    "\\breferences?\\b(?!\\s+(number|code|id)\\b)",
+    "\\breferees?\\b"
+   ]
+  },
+  {
+   "category": "availability_notice",
+   "legal": false,
+   "patterns": [
+    "\\bnotice\\s+period\\b",
+    "\\bstart\\s+date\\b",
+    "\\bearliest\\s+start",
+    "\\bavailab(le|ility)\\s+(date|to\\s+start)",
+    "\\bwhen\\s+(can|could)\\s+you\\s+(start|join)",
+    "\\bavailable\\s+from\\b",
+    "\\bdate\\s+available\\b",
+    "\\bhow\\s+soon\\b"
+   ]
+  },
+  {
+   "category": "current_salary",
+   "legal": false,
+   "patterns": [
+    "\\bcurrent\\s+(salary|compensation|pay|ctc|remuneration|package|earnings?)\\b",
+    "\\bpresent\\s+salary\\b",
+    "\\bsalary\\s+history\\b",
+    "\\bcurrent\\s+annual\\b"
+   ]
+  },
+  {
+   "category": "expected_salary",
+   "legal": false,
+   "patterns": [
+    "\\b(expected|desired|target|required|preferred)\\s+(base\\s+)?(salary|compensation|pay|rate|remuneration|ctc)\\b",
+    "\\bsalary\\s+(expectations?|requirements?)\\b",
+    "\\bcompensation\\s+expectations?\\b",
+    "\\bexpected\\s+(hourly|annual|monthly)\\b",
+    "\\b(hourly|day)\\s+rate\\b"
+   ]
+  },
+  {
+   "category": "degree_classification_gpa",
+   "legal": false,
+   "patterns": [
+    "\\bgpa\\b",
+    "\\bcgpa\\b",
+    "\\bgrade\\s+point\\b",
+    "\\bdegree\\s+(classification|class|result|grade)\\b",
+    "\\bclass\\s+of\\s+degree\\b",
+    "\\bfinal\\s+grade\\b"
+   ]
+  },
+  {
+   "category": "graduation_year",
+   "legal": false,
+   "patterns": [
+    "\\bgraduat(ed|ion|e)\\b",
+    "\\byear\\s+of\\s+(graduation|completion)\\b",
+    "\\bcompletion\\s+(year|date)\\b",
+    "\\byear\\s+(you\\s+)?(graduated|completed)\\b",
+    "\\bend\\s+year\\b"
+   ]
+  },
+  {
+   "category": "date_of_birth_age",
+   "legal": false,
+   "patterns": [
+    "\\bdate\\s+of\\s+birth\\b",
+    "\\bdob\\b",
+    "\\bbirth\\s*date\\b",
+    "\\bbirthday\\b",
+    "\\bhow\\s+old\\b",
+    "\\bage\\b"
+   ]
+  },
+  {
+   "category": "eeo",
+   "legal": false,
+   "patterns": [
+    "\\bgender\\b",
+    "\\bsex\\b",
+    "\\bpronouns?\\b",
+    "\\bethnic",
+    "\\brace\\b",
+    "\\bracial\\b",
+    "\\bveteran\\b",
+    "\\bdisabilit",
+    "\\bhispanic",
+    "\\blatino",
+    "\\bsexual\\s+orientation\\b",
+    "\\bself[- ]?identif",
+    "\\btransgender\\b",
+    "\\bmilitary\\s+(status|service)\\b",
+    "\\bprotected\\s+class"
+   ]
+  },
+  {
+   "category": "years_experience_technology",
+   "legal": false,
+   "patterns": [
+    "\\byears?\\b.{0,50}\\bexperience\\b.{0,40}\\b(with|using|in|on|working\\s+with)\\s+(?!(software|professional|total|overall|web|full|front|back|engineering|development|programming|the\\s+(industry|field)|this\\s+(field|industry|role)|your\\s+(career|field)|a\\s+professional|tech|it)\\b)[a-z0-9.#+]",
+    "\\byears?\\s+of\\s+(?!(professional|software|total|overall|relevant|work|working|commercial|industry|engineering|development|experience|web)\\b)[a-z0-9.#+/-]{2,}(\\s+[a-z0-9.#+/-]+){0,2}\\s+experience\\b",
+    "\\bexperience\\b.{0,30}\\b(with|in|using)\\b.{0,40}\\(?\\byears?\\b"
+   ]
+  },
+  {
+   "category": "certifications",
+   "legal": false,
+   "patterns": [
+    "\\bcertifications?\\b",
+    "\\blicen[sc]es?\\b",
+    "\\bprofessional\\s+certif"
+   ]
+  },
+  {
+   "category": "total_experience_qualified",
+   "legal": false,
+   "patterns": [
+    "\\byears?\\b.{0,60}\\b(outside|abroad|international|managing|leading|lead|management|leadership|remote|remotely|startup|enterprise|agency|freelanc(?:e|ing)|contract|consult)",
+    "\\b(managing|leading)\\s+(teams?|people|engineers)\\b"
+   ]
+  },
+  {
+   "category": "narrative",
+   "legal": false,
+   "patterns": [
+    "\\bdescribe\\b",
+    "\\btell\\s+us\\s+about\\b",
+    "\\bwhy\\s+(do\\s+you\\s+want|are\\s+you\\s+interested|are\\s+you\\s+applying|would\\s+you\\s+like)\\b",
+    "\\bwhat\\s+(interests|excites|motivates|attracts)\\s+you\\b",
+    "\\bwhat\\s+makes\\s+you\\b",
+    "\\bquestions\\s+for\\s+us\\b",
+    "\\banything\\s+else\\s+(you['’]d\\s+like|you\\s+would\\s+like|you\\s+want|to\\s+add)",
+    "\\bwalk\\s+us\\s+through\\b",
+    "\\bshare\\s+(an|a)\\s+(example|story|time)\\b"
+   ]
+  }
+ ],
+ "known_answers": [
+  {
+   "key": "how_did_you_hear",
+   "patterns": [
+    "how did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening)|the (job|role|position|opportunity))",
+    "where did you (hear|find out|learn) about (us|this (job|role|position|opportunity|vacancy|opening))",
+    "how did you find us",
+    "(referral|application|candidate) source",
+    "source"
+   ],
+   "value": "<SOURCE>",
+   "source": "placeholder: the name of the job source"
+  },
+  {
+   "key": "resume_cv",
+   "patterns": [
+    "((upload|attach) )?(your )?(resume|résumé|cv|curriculum vitae)( ?(/|or) ?(resume|résumé|cv))?( (file|upload|document))?( \\([^)]*\\))?"
+   ],
+   "value": "<CV>",
+   "source": "placeholder: the selected CV file",
+   "kinds": [
+    "file"
+   ]
+  }
+ ]
+}

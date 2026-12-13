@@ -4,13 +4,14 @@ import difflib
 import math
 import os
 import re
+import unicodedata
 from functools import lru_cache
 from urllib.parse import urlsplit, parse_qsl, unquote
 
 from . import fx as fxmod
 from . import locality as localitymod
 from .countries import as_list, country_by_name, country_iso2, norm_country
-from .paths import UsageError
+from .paths import REPO_ROOT, UsageError, load_json_file
 
 SKIP_CODES = [
     "SKIPPED_EXCLUDED_PLATFORM", "SKIPPED_LOGIN_REQUIRED", "SKIPPED_ACCOUNT_CREATION_REQUIRED", "SKIPPED_CAPTCHA_OR_VERIFICATION",
@@ -1236,9 +1237,17 @@ def _label_techs(nl):
     return [x for x in (_norm_tech(t) for t in parts) if x]
 
 
+_UNSURE_RX = re.compile(r"^(not\s+sure|unsure|maybe|n/?a|not\s+applicable|i\s+(do\s?n.?t|don.?t)\s+know)$", re.I)
+
+
+def _yn_option(o):
+    t = str(o).strip().lower()
+    return t in YES_NO or bool(DECLINE_RX.search(t)) or bool(_UNSURE_RX.match(t))
+
+
 def _is_yes_no(nl, options):
     if options:
-        return len(options) >= 2 and all(str(o).strip().lower() in YES_NO or DECLINE_RX.search(str(o)) for o in options)
+        return len(options) >= 2 and all(_yn_option(o) for o in options)
     return bool(QUESTION_RX.match(nl))
 
 
@@ -1438,6 +1447,35 @@ def _fact_skill_capability(label, nl, facts):
     return ("value", "Yes") if all(resolved) else None
 
 
+# Names a candidate meets on a form that registry/countries.json does not carry (native spellings, short forms).
+_NATIVE_COUNTRY_NAMES = {"usa": "US", "deutschland": "DE", "brasil": "BR", "nippon": "JP", "nihon": "JP", "bharat": "IN", "espana": "ES", "italia": "IT",
+                         "osterreich": "AT", "schweiz": "CH", "suisse": "CH", "nederland": "NL", "belgie": "BE", "belgique": "BE", "polska": "PL",
+                         "sverige": "SE", "norge": "NO", "danmark": "DK", "suomi": "FI", "hellas": "GR", "eire": "IE", "mexico": "MX", "republica dominicana": "DO"}
+
+
+def _cbn(raw):
+    """country_by_name plus the native spellings above ("Deutschland", "Brasil", "USA")."""
+    iso = country_by_name(raw)
+    if iso:
+        return iso
+    k = re.sub(r"[^a-z ]+", "", unicodedata.normalize("NFKD", str(raw).strip().lower()).encode("ascii", "ignore").decode("ascii")).strip()
+    return _NATIVE_COUNTRY_NAMES.get(re.sub(r"^the ", "", k), "")
+
+
+def _listed_countries(wa):
+    """ISO2 set of facts.work_authorization.countries: codes or names in any case ("uk", "U.S.", "Germany"); "EU"/"EEA" cover their members."""
+    out = set()
+    for c in as_list((wa or {}).get("countries") if isinstance(wa, dict) else None):
+        u = str(c).strip().upper()
+        if u in ("EU", "EUROPEAN UNION"):
+            out |= EU27
+        elif u in ("EEA", "EUROPEAN ECONOMIC AREA"):
+            out |= EEA
+        elif u:
+            out.add(country_iso2(c) or _cbn(c) or u)
+    return out
+
+
 def _countries_in_label(label):
     toks = re.findall(r"[A-Za-z0-9']+", re.sub(r"\bU\.S\.(A\.)?", "US", label))
     found, i = set(), 0
@@ -1448,7 +1486,7 @@ def _countries_in_label(label):
                 continue
             if n == 1 and chunk[0].lower() == "us" and chunk[0] != "US":
                 continue  # the pronoun, not the country
-            iso = country_by_name(" ".join(chunk))
+            iso = _cbn(" ".join(chunk))
             if iso:
                 found.add(iso)
                 i += n
@@ -1495,7 +1533,7 @@ def _single_country(ctext, label):
     if not text or _CAPTURE_LIST_RX.search(text):
         return None
     text = re.sub(r"^the\s+(?=\S)", "", text)
-    iso = country_by_name(text)
+    iso = _cbn(text)
     if iso:
         return iso
     if re.fullmatch(r"u\.?s\.?(a\.?)?", text) and re.search(r"\bU\.?S\.?(A\.?)?(?![a-z])", label):
@@ -1515,7 +1553,7 @@ def _fact_work_authorization(label, nl, yes_no, facts, profile=None):
                 break
     if not m:
         return ("unknown", "work_authorization", "only a plain yes/no 'authorised to work in <country>' question is answered")
-    listed = {str(c).upper() for c in wa["countries"]}
+    listed = _listed_countries(wa)
     ctext = m.group("c").strip()
     if _HOME_COUNTRY_RX.fullmatch(ctext):
         home = _home_iso(profile)
@@ -1562,7 +1600,7 @@ def _fact_citizen_or_authorized(label, nl, yes_no, facts):
     if not m or not isinstance(wa, dict) or not isinstance(wa.get("countries"), list):
         return None
     c1, c2 = _single_country(m.group("c1"), label), _single_country(m.group("c2"), label)
-    if c1 and c1 == c2 and c1 in {str(c).upper() for c in wa["countries"]}:
+    if c1 and c1 == c2 and c1 in _listed_countries(wa):
         return ("value", "Yes")
     return ("unknown", "work_authorization", "citizenship is only answered when the named country is in facts.work_authorization.countries")
 
@@ -1600,7 +1638,7 @@ def _fact_visa_sponsorship(label, nl, yes_no, facts, form=None, profile=None):
     if not m:
         return None
     found = set()
-    listed = {str(c).upper() for c in wa["countries"]}
+    listed = _listed_countries(wa)
     if m.group("c") and _SP_HOME_RX.fullmatch(m.group("c").strip()):
         home = _home_iso(profile)  # "sponsorship to work in your country of residence": the candidate's own country
         if not home:
@@ -1757,7 +1795,7 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
     if cat in ("work_authorization", "visa_sponsorship") and yes_no and _OWN_COUNTRY_AUTH_RX.fullmatch(nl):
         wa = facts.get("work_authorization") if isinstance(facts.get("work_authorization"), dict) else {}
         home = _home_iso(profile)
-        if home and home in [str(c).strip().upper() for c in as_list(wa.get("countries"))]:
+        if home and home in _listed_countries(wa):
             return ("value", "Yes")
     if cat == "work_authorization":
         return _fact_citizen_or_authorized(label, nl, yes_no, facts) or _fact_work_authorization(label, nl, yes_no, facts, profile)
@@ -2228,12 +2266,58 @@ def builtin_unknown_patterns(profile):
     return out
 
 
+@lru_cache(maxsize=1)
+def _load_form_patterns():
+    try:
+        d = load_json_file(REPO_ROOT / "registry" / "form-patterns.json")
+    except (OSError, ValueError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    return {"version": d.get("version", 1),
+            "unknown_patterns": [e for e in d.get("unknown_patterns") or [] if isinstance(e, dict)],
+            "known_answers": [e for e in d.get("known_answers") or [] if isinstance(e, dict)]}
+
+
+def default_form_patterns():
+    """The generic form patterns shipped in registry/form-patterns.json: {"version", "unknown_patterns", "known_answers"}. Cached: never
+    mutate the result. A profile's own unknown_patterns/known_answers are optional additions (see merged_unknown_patterns)."""
+    return _load_form_patterns()
+
+
 def merged_unknown_patterns(profile):
-    """User unknown_patterns, then the built-ins; a built-in applied_role goes first. Narrative stays last."""
+    """Shipped patterns in their shipped order, with the profile's own entries of the same category in front of them (so an old profile
+    that still carries a full copy keeps its answers), profile-only categories before the shipped narrative entry, then the built-ins.
+    A built-in applied_role goes first. Narrative stays last."""
+    shipped = default_form_patterns()["unknown_patterns"]
     user = [e for e in (profile.get("unknown_patterns") or []) if isinstance(e, dict)]
     built = builtin_unknown_patterns(profile)
     first = [e for e in built if e["category"] == "applied_role"]
-    return first + user + [e for e in built if e["category"] != "applied_role"]
+    shipped_cats = {e.get("category") for e in shipped}
+    mine = {}
+    for e in user:
+        mine.setdefault(e.get("category"), []).append(e)
+    own_only = [e for e in user if e.get("category") not in shipped_cats]
+    out = []
+    for d in shipped:
+        cat = d.get("category")
+        if cat == "narrative":
+            out.extend(own_only)
+        have = {p for e in mine.get(cat, []) for p in e.get("patterns") or []}
+        out.extend(mine.get(cat, []))
+        extra = [p for p in d.get("patterns") or [] if p not in have]
+        if extra:
+            out.append(dict(d, patterns=extra))
+    if "narrative" not in shipped_cats:
+        out.extend(own_only)
+    return first + out + [e for e in built if e["category"] != "applied_role"]
+
+
+def effective_known_answers(profile):
+    """The profile's known_answers (optional) merged with the answers derived from the profile and the shipped defaults."""
+    derived = derived_known_answers(profile)
+    keys = {e.get("key") for e in derived}
+    shipped = [dict(e, derived=True) for e in default_form_patterns()["known_answers"] if e.get("key") not in keys]
+    return merge_known_answers(profile.get("known_answers", []), derived + shipped)
 
 
 _OBLIGATION_RX = re.compile(r"non-?\s?(compete|solicit)|\b(former|previous|current|prior|past|another|other)\s+(employer|company)|"
@@ -2262,7 +2346,7 @@ def _about_home_country(nl, profile):
         return True
     home = _home_iso(profile)
     return bool(home) and any(country_iso2(w) == home for w in re.findall(r"[a-z][a-z .'-]+?(?=\?|$|,|\s+(?:without|or|and)\b)", nl)
-                              if len(w.strip()) > 3 and country_by_name(w.strip()))
+                              if len(w.strip()) > 3 and _cbn(w.strip()))
 
 
 def _location_bound_form(detail, form, profile):
@@ -2302,7 +2386,7 @@ def check_form(form, profile):
     if not isinstance(form, dict) or not isinstance(form.get("fields") or [], list):
         raise UsageError("form must be an object with a list of fields")
     fields = form.get("fields") or []
-    known = merge_known_answers(profile.get("known_answers", []), derived_known_answers(profile))
+    known = effective_known_answers(profile)
     unknown = merged_unknown_patterns(profile)
     facts = merged_facts(profile)
     job_title = _s_str(form.get("job_title"))
@@ -2350,7 +2434,7 @@ def check_form(form, profile):
         kind = str(f.get("kind") or "text").strip().lower()
         options = [o for o in as_list(f.get("options"))]
         choice = kind in CHOICE_KINDS or bool(options)
-        yes_no = bool(QUESTION_RX.match(nl)) or (len(options) >= 2 and all(str(o).strip().lower() in YES_NO or DECLINE_RX.search(str(o)) for o in options))
+        yes_no = bool(QUESTION_RX.match(nl)) or (len(options) >= 2 and all(_yn_option(o) for o in options))
         entry = {"label": label, "required": required, "kind": kind}
         if not nl:
             legal_hit = mark_unknown(entry, label, required, "unlabelled", kind == "declaration") or legal_hit
