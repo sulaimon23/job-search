@@ -137,7 +137,7 @@ Your config and database are untracked, so `git pull` does not touch them. After
 python3 scripts/jobsearch.py config migrate
 ```
 
-It converts your profile to the current format. Then run `/job-search-setup` once: it asks only for what the new version needs. If `git pull` reports a conflict in a tracked file, you edited it. Move your edit aside and pull again.
+It removes outdated copies of the built-in form rules from your profile and keeps your own entries. Then run `/job-search-setup` once: it asks only for what the new version needs. If `git pull` reports a conflict in a tracked file, you edited it. Move your edit aside and pull again.
 
 ## Settings you can change
 

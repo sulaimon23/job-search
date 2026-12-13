@@ -120,7 +120,7 @@
       "question": "What phone number may employers call (with country code)?",
       "why": "Many forms require a phone number; without one those applications wait.",
       "type": "phone",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "cv_or_user"
     },
@@ -265,7 +265,7 @@
       "question": "Are you comfortable with a standard Monday-to-Friday 9 to 5 schedule?",
       "why": "Forms ask about working hours.",
       "type": "bool",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user"
     },
@@ -287,7 +287,7 @@
       "question": "Working hours overlapping with which regions are you willing to work?",
       "why": "Remote roles often require overlap with a region.",
       "type": "multi",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user",
       "options": [
@@ -305,7 +305,7 @@
       "question": "If hired, are you willing to travel for work?",
       "why": "Forms ask about travel.",
       "type": "bool",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user"
     },
@@ -316,7 +316,7 @@
       "question": "Are you willing to travel to company gatherings a few times a year?",
       "why": "Remote companies often ask.",
       "type": "bool",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user"
     },
@@ -652,7 +652,7 @@
       "question": "Which skills or technologies can be claimed (from your CV)?",
       "why": "Yes/no skill questions are answered from this list.",
       "type": "skills",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "cv_or_user"
     },
@@ -663,7 +663,7 @@
       "question": "Is that list complete (any technology not on it is one you do not know)?",
       "why": "Only if yes, unlisted technologies are answered 'no' / 0 years.",
       "type": "bool",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user"
     },
@@ -674,7 +674,7 @@
       "question": "Does your CV list every employer and client you have worked for?",
       "why": "Only if yes, 'have you worked at X' is answered 'no' for unlisted X.",
       "type": "bool",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "user"
     },
@@ -685,7 +685,7 @@
       "question": "Which AI coding or writing tools do you use regularly?",
       "why": "Forms ask which AI tools you use.",
       "type": "text_list",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "cv_or_user"
     },
@@ -696,7 +696,7 @@
       "question": "Which of these have you done: startup, distributed_team, on_call_rotation, people_management, technical_leadership, llm_in_production, open_source, customer_facing, compliance_environments, fintech, remote_work?",
       "why": "Yes/no experience questions are answered from this.",
       "type": "topics",
-      "tier": "optional",
+      "tier": "important",
       "legal": false,
       "source": "cv_or_user"
     },

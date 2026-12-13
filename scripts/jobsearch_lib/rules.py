@@ -522,7 +522,7 @@ def accepts_relocation(profile):
 
 
 _RESIDENCE_WORDS_RX = re.compile(r"\bresid|\blive\b|\bliving\b|\bbased\b|\blocated\b|\bhome\s+base\b|\bperform|\bphysically\b", re.I)
-_CITIZEN_RX = re.compile(r"citizen|national|passport", re.I)
+_CITIZEN_RX = re.compile(r"\bcitizen|\bnational\b|\bpassport", re.I)
 
 
 def _covers(home, entries):
@@ -535,7 +535,7 @@ def _covers(home, entries):
         t = str(v).strip().lower()
         members = ISO_SET_ALIASES.get(t)
         if members is not None:
-            if auth & members and (not status or _CITIZEN_RX.search(status) or "eu" in status.lower()):
+            if auth & members and (not status or _CITIZEN_RX.search(status)):
                 return True
         elif t not in KNOWN_AREA_NAMES and country_iso2(v) in auth:
             return True

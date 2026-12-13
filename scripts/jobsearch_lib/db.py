@@ -15,15 +15,18 @@ except Exception:  # pragma: no cover - zoneinfo missing
 LOCAL_TZ = datetime.timezone.utc
 
 
-def set_local_tz(name):
-    """Use the IANA zone ``name`` for naive timestamps and the email-quota day; UTC when unset or invalid."""
+def set_local_tz(name, utc_offset_hours=None):
+    """Use the IANA zone ``name`` for naive timestamps and the email-quota day. Without a usable zone (unset, invalid, or no tz
+    database, as on a plain Windows install) the profile's fixed offset, else UTC."""
     global LOCAL_TZ
     tz = datetime.timezone.utc
+    if isinstance(utc_offset_hours, (int, float)) and not isinstance(utc_offset_hours, bool) and abs(utc_offset_hours) < 24:
+        tz = datetime.timezone(datetime.timedelta(hours=utc_offset_hours))
     if name and ZoneInfo is not None:
         try:
             tz = ZoneInfo(str(name))
         except Exception:
-            tz = datetime.timezone.utc
+            pass
     LOCAL_TZ = tz
     return tz
 

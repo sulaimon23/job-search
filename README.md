@@ -91,7 +91,7 @@ Your config and database are kept. After updating from an older version, run onc
 python3 scripts/jobsearch.py config migrate
 ```
 
-This brings your profile up to the current format. Then run `/job-search-setup` once: it asks only for what the new version needs.
+This removes outdated copies of the built-in form rules from your profile and keeps your own entries. Then run `/job-search-setup` once: it asks only for what the new version needs.
 
 ## If something goes wrong
 

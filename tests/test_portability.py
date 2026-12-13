@@ -423,5 +423,17 @@ def inspect_source(mod, needle):
         return needle if needle in fh.read() else ""
 
 
+class LocalDayWithoutTzDatabase(unittest.TestCase):
+    def test_fixed_offset_is_used_when_the_zone_is_unusable(self):
+        from jobsearch_lib import db
+        old = db.LOCAL_TZ
+        try:
+            self.assertEqual(db.set_local_tz("No/Such_Zone", 5.5).utcoffset(None), datetime.timedelta(hours=5.5))
+            self.assertEqual(db.set_local_tz(None, None), datetime.timezone.utc)
+            self.assertEqual(db.set_local_tz("x", "bad"), datetime.timezone.utc)
+        finally:
+            db.LOCAL_TZ = old
+
+
 if __name__ == "__main__":
     unittest.main()

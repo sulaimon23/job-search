@@ -109,10 +109,14 @@ class LocalDayTests(BaseCase):
         write_profile(self.env, timezone={"name": "America/Los_Angeles"})
         self.assertEqual(self.quota_day("2026-03-10T05:30:00Z"), "2026-03-09")
 
+    def test_unusable_zone_name_falls_back_to_the_stated_offset(self):
+        write_profile(self.env, timezone={"name": "Not/AZone", "utc_offset_hours": 1})
+        self.assertEqual(self.quota_day("2026-03-10T23:30:00Z"), "2026-03-11")
+
     def test_invalid_or_missing_timezone_defaults_to_utc(self):
-        write_profile(self.env, timezone={"name": "Not/AZone"})
+        write_profile(self.env, timezone={"name": "Not/AZone", "utc_offset_hours": None})
         self.assertEqual(self.quota_day("2026-03-10T23:30:00Z"), "2026-03-10")
-        write_profile(self.env, timezone={"name": None})
+        write_profile(self.env, timezone={"name": None, "utc_offset_hours": None})
         self.assertEqual(self.quota_day("2026-03-10T23:30:00Z"), "2026-03-10")
         self.assertEqual(self.quota_day("2026-03-10T23:30:00"), "2026-03-10")
 

@@ -10,14 +10,14 @@ class Ctx(object):
         self.rates = dict(rates or {})
         self.mode = mode
         self._conn = None
-        db.set_local_tz(self._profile_timezone())
+        db.set_local_tz(*self._profile_timezone())
 
     def _profile_timezone(self):
         try:
             tz = cv.load_profile(self.workspace).get("timezone")
-            return tz.get("name") if isinstance(tz, dict) else None
+            return (tz.get("name"), tz.get("utc_offset_hours")) if isinstance(tz, dict) else (None, None)
         except (OSError, ValueError, AttributeError):
-            return None
+            return None, None
 
     @property
     def state_dir(self):
