@@ -45,7 +45,8 @@
     "apply_if_geo_unverified": true,
     "min_technical_fit": 0.5,
     "apply_if_sponsorship_needed": false,
-    "apply_if_office_abroad": false
+    "apply_if_office_abroad": false,
+    "apply_if_relocation_asked": false
   },
   "minimum_compensation": {
     "amount": 3000,

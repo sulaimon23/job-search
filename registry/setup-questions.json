@@ -401,10 +401,21 @@
       "id": "office_abroad_ok",
       "group": "authorization",
       "path": "work_preferences.apply_if_office_abroad",
-      "question": "Apply even when a job asks about an office, hybrid or relocation abroad (answered from your relocation preference)?",
+      "question": "Apply even when a job asks whether you will come to an office or work hybrid abroad?",
       "why": "No means such jobs are skipped.",
       "type": "bool",
       "tier": "important",
+      "legal": false,
+      "source": "user"
+    },
+    {
+      "id": "relocation_asked_ok",
+      "group": "authorization",
+      "path": "work_preferences.apply_if_relocation_asked",
+      "question": "Apply when a job asks whether you would relocate (answered from your relocation preference)?",
+      "why": "No means such jobs are skipped. Unanswered: same as the office question.",
+      "type": "bool",
+      "tier": "optional",
       "legal": false,
       "source": "user"
     },

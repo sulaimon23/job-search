@@ -437,7 +437,7 @@ def _check_new_top_level(errors, prof):
     wp = prof.get("work_preferences")
     if isinstance(wp, dict):
         for k in ("fully_remote", "international_remote", "hybrid", "relocation", "apply_if_geo_unverified", "apply_if_sponsorship_needed",
-                  "apply_if_office_abroad"):
+                  "apply_if_office_abroad", "apply_if_relocation_asked"):
             if k in wp and not isinstance(wp[k], bool):
                 errors.append("work_preferences.%s: expected true or false, got %r" % (k, wp[k]))
     ident = prof.get("identity")

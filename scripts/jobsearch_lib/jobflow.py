@@ -443,6 +443,16 @@ def _with_form_answers(conn, jid, app):
 PLACE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_WORK_AUTH_REQUIRED")
 
 
+def unverified_place_skip(code, profile):
+    """"Could not confirm the location" is never an agent's reason to drop a job while ``apply_if_geo_unverified`` is on, in any
+    phase, stored job or not. Returns the refusal, or None. (The program's own verdicts do not pass through here.)"""
+    if code != "SKIPPED_GEO_UNVERIFIED" or not rules.geo_lenient(profile):
+        return None
+    return {"recorded": False, "code": "UNVERIFIED_IS_NOT_A_SKIP",
+            "reason": "an unconfirmed location never skips a job: work_preferences.apply_if_geo_unverified is on",
+            "next": "keep the job: store it if it is not stored yet, otherwise continue with it"}
+
+
 def unproven_place_skip(conn, jid, code, phase, quote):
     """A stored job is never rejected for its location on an agent's word: the skip needs ``quote``, a sentence that is in the
     stored post or on the captured form. Returns the refusal, or None when the skip may be recorded."""
@@ -489,7 +499,8 @@ def finish(ctx, mode, j):
         sk = _dict(j, "skip")
         if not _s(sk.get("code")):
             raise UsageError("skip.code is required")
-        refused = unproven_place_skip(conn, jid, _s(sk["code"]), sk.get("phase"), sk.get("quote"))
+        refused = (unverified_place_skip(_s(sk["code"]), _profile(ctx))
+                   or unproven_place_skip(conn, jid, _s(sk["code"]), sk.get("phase"), sk.get("quote")))
         if refused:
             return dict(refused, lock_released=False)
         opp = conn.execute("SELECT * FROM opportunities WHERE job_id=?", (jid,)).fetchone()

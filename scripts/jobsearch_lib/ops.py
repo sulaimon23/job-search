@@ -2144,6 +2144,17 @@ RECONSIDERABLE_CODES = ("SKIPPED_GEO_RESTRICTED", "SKIPPED_GEO_UNVERIFIED", "SKI
 _FORM_SAID_RX = re.compile(r"the application asks about|^\W*(the )?(application|form)\b.{0,60}\b(asks?|requires?)\b.*(authori[sz]|visa|sponsor|relocat|legally)", re.I | re.S)
 
 
+_RELOCATION_SAID_RX = re.compile(r"the application asks about office attendance / on-site, hybrid or relocation: (['\"])(?P<q>.+?)\1\s*(;|$)", re.S)
+
+
+def _form_still_bars(reason, profile):
+    """A skip the live form itself caused stands, except one for a relocation question the candidate now applies to."""
+    if not _FORM_SAID_RX.search(reason or ""):
+        return False
+    m = _RELOCATION_SAID_RX.match((reason or "").strip())
+    return not (m and rules.apply_if_relocation_asked(profile) and rules.asks_relocation_only(m.group("q")))
+
+
 def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregions=None, dry_run=False, evidence=None, form_block=None):
     """Re-run the geography/compensation (and, when a score is stored, technical-fit) checks of every SKIPPED job whose last qualification skip was one of
     RECONSIDERABLE_CODES against the CURRENT profile, using the geo/compensation facts recorded at qualify time
@@ -2186,19 +2197,22 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
             if barred:
                 unchanged.append({"job_id": jid, "code": code, "still_failing": barred})
                 continue
-            if _FORM_SAID_RX.search(r["latest_reason"] or "") or (form_block and form_block(r)):
+            if _form_still_bars(r["latest_reason"], profile) or (form_block and form_block(r)):
                 unchanged.append({"job_id": jid, "code": code, "still_failing": "the application form ties the job to a place"})
                 continue
             if evidence is not None:
                 geo = rules.verify_geo_evidence(geo, evidence(r))[0]
-            if geo is None and comp is None:
+            # dropped only for an unconfirmed location or a relocation question, with nothing recorded: the post has to be read after all
+            unread = geo is None and comp is None
+            if unread and not (r["latest_code"] == "SKIPPED_GEO_UNVERIFIED" and rules.geo_lenient(profile)) \
+                    and not _FORM_SAID_RX.search(r["latest_reason"] or ""):  # one that still bars the job was handled above
                 no_facts.append(jid)
                 continue
             live = _live_application(conn, jid, r)
             if live:
                 blocked.append({"job_id": jid, "application": live})
                 continue
-            rq = {"checks": ["geography", "compensation"], "geo": geo, "compensation": comp, "country": r["country"]}
+            rq = {"checks": ["geography"] if unread else ["geography", "compensation"], "geo": geo, "compensation": comp, "country": r["country"]}
             try:
                 tf = float(r["technical_fit"])
                 if math.isfinite(tf):
@@ -2211,7 +2225,7 @@ def requalify_sweep(conn, profile, fx_fn, country_regions=None, country_subregio
                 requeued.append(jid)
                 # A stored residence list without the post's own words may have been either a location label or a real
                 # requirement recorded before the quote existed: requeue as NEW so job qualify re-reads the post first.
-                recheck = isinstance(geo, dict) and bool(rules.as_list(geo.get("requires_residence_in"))) and not rules.residence_quote(geo)
+                recheck = unread or isinstance(geo, dict) and bool(rules.as_list(geo.get("requires_residence_in"))) and not rules.residence_quote(geo)
                 if recheck:
                     recheck_geo.append(jid)
                 recheck = recheck or not _s(r["technical_fit"])  # never judged for fit: that comes first

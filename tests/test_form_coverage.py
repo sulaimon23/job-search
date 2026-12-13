@@ -273,6 +273,29 @@ class WorkAuthorizationTests(FormCoverageBase):
                                                    "required": True, "kind": "radio", "options": YN}]}, p)
         self.assertEqual(list(d3["answers"].values()), ["Yes"])
 
+    def test_relocation_and_office_questions_have_separate_settings(self):
+        def code(p, label):
+            form = {"country": "Canada", "fields": [{"label": label, "required": True, "kind": "radio", "options": YN}]}
+            d = rules.check_form(form, p)[2]
+            return rules._location_bound_form(d["fields"], form, p)[0], list(d["answers"].values())
+        moves = ("Are you willing to relocate to Toronto?", "Are you willing to relocate?", "Are you open to relocation?",
+                 "Do you currently live or are you willing to relocate to the job\u2019s location?",
+                 "If you are not based in Austin, Lisbon or London, are you willing to relocate to one of these cities?")
+        offices = ("Are you able to come to the office 3 days a week?", "Are you open to a hybrid role?", "Are you willing to work from our office in Toronto?",
+                   "Are you willing to relocate to Toronto and work from our office 3 days a week?",
+                   "This role is only open to candidates in Canada. Do you currently live in Canada?")
+        p = make_profile("NG")
+        for label in moves + offices:
+            self.assertEqual(code(p, label)[0], "SKIPPED_GEO_RESTRICTED", label)
+        p["work_preferences"]["apply_if_relocation_asked"] = True
+        for label in moves:
+            self.assertEqual(code(p, label), (None, ["Yes"]), label)
+        for label in offices:
+            self.assertEqual(code(p, label)[0], "SKIPPED_GEO_RESTRICTED", label)
+        p["work_preferences"].update(apply_if_relocation_asked=False, apply_if_office_abroad=True)
+        self.assertEqual(code(p, moves[0])[0], "SKIPPED_GEO_RESTRICTED")
+        self.assertIsNone(code(p, offices[0])[0])
+
 
 class LanguageTests(FormCoverageBase):
     def test_languages(self):
