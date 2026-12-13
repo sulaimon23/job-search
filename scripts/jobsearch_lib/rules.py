@@ -3327,47 +3327,98 @@ def _visa_status_answer(nl, facts, form):
     return None
 
 
-_LOC_FILLER = re.compile(r"\b(?:either|the|of|these|this|location|locations|countries|country|in|within|or|and|and/or|a|states?|provinces?)\b|[,.]")
+_LOC_FILLER_WORDS = frozenset("either the of these this those location locations countries country in within or and a state states province provinces region area".split())
+_LEAD_ROLE_RX = (
+    r"(?:this\s+)?(?:role|position|job|opportunity|vacancy)\s+is\s+(?:only\s+)?(?:open|available)\s+(?:only\s+)?(?:to|for)\s+(?:candidates|applicants|residents|people)\s+"
+    r"(?:currently\s+)?(?:in|based\s+in|located\s+in|living\s+in|residing\s+in)\s+(?P<l>[^.?]+?)",
+    r"(?:candidates|applicants)\s+must\s+(?:currently\s+)?(?:live|reside|be\s+(?:based|located|resident))\s+(?:in|within)\s+(?P<l>[^.?]+?)",
+    r"(?:we\s+)?(?:can\s+)?only\s+(?:hire|consider|accept)\s+(?:candidates|applicants|people)\s+(?:currently\s+)?(?:in|based\s+in|located\s+in|living\s+in)\s+(?P<l>[^.?]+?)",
+)
+_RESIDENCE_Q_RX = re.compile(r"(?:are|do)\s+you\s+(?:currently\s+)?(?:location|located|based|reside|live|living|resident)\s*(?:in|within)?\s*(?P<c>.*)", re.I)
+_RESTRICTION_RX = re.compile(r"\b(?:open|available|restricted|limited)\s+(?:only\s+)?to\b|\bonly\s+(?:available|open)\b|\bmust\s+(?:currently\s+)?(?:live|reside|be\s+(?:based|located|resident))|"
+                             r"\bif\s+(?:no|not)\b|\b(?:please\s+)?(?:stop|do\s+not\s+(?:continue|apply)|don'?t\s+apply)\b|\bonly\s+(?:hire|consider|accept)\b|\brequired\s+to\s+(?:live|reside)\b", re.I)
+
+
+def _resolve_places(text):
+    """Split a place list into ([("country", iso) | ("state", code) | ("area", name)], leftover words). Cities and anything else stay in leftover."""
+    t = re.sub(r"\bU\.S\.(A\.)?", "US", text)
+    t = re.sub(r"\bU\.K\.", "UK", t)
+    toks = re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", t)
+    places, left, i = [], [], 0
+    while i < len(toks):
+        for n in (4, 3, 2, 1):
+            if len(toks[i:i + n]) < n:
+                continue
+            chunk = " ".join(toks[i:i + n])
+            low = chunk.lower()
+            if n == 1 and low == "us" and chunk != "US":
+                continue  # the pronoun
+            iso, st = _cbn(chunk), _US_STATES.get(low)
+            if iso and st:
+                return [("ambiguous", low)], []
+            if iso:
+                places.append(("country", iso))
+            elif st:
+                places.append(("state", st))
+            elif low in KNOWN_AREA_NAMES:
+                places.append(("area", low))
+            else:
+                continue
+            i += n
+            break
+        else:
+            if toks[i].lower() not in _LOC_FILLER_WORDS:
+                left.append(toks[i])
+            i += 1
+    return places, left
 
 
 def _location_yesno(label, nl, yes_no, profile):
-    """"Are you located in the UK or Poland?" / "This role is open to candidates in X. Do you currently live in this location?": Yes iff the
-    candidate's home country is among the countries named, else No. Anything else in the question (plans, work rights, regions) refuses."""
+    """"Are you located in the UK or Poland?" / "This role is open to candidates in X. Do you currently live there?".
+    Yes when the candidate's home country is one of the places (or inside a named region). No only when every place named resolves to a country,
+    a US state or a known bloc/region and none is or contains the home country: plans, relocation, cities and negated wording stay unknown."""
     home = _home_iso(profile)
     if not yes_no or not home:
         return None
-    t = re.sub(r"\s+", " ", label.strip()).rstrip("?. ")
-    m = re.match(r"(?:this\s+role\s+is\s+(?:only\s+)?open\s+to\s+candidates\s+in\s+(?P<l>[^.?]+?)\.\s*)(?P<q>.*)$", t, re.I)
-    lead_list, q = (m.group("l"), m.group("q")) if m else ("", t)
-    mq = re.fullmatch(r"(?:are|do)\s+you\s+(?:currently\s+)?(?:location|located|based|reside|live|living|resident)\s*(?:in|within)?\s*(?P<c>.*)", q.strip().lower())
-    if not mq:
+    sentences = [x for x in re.split(r"(?<=[.?!])\s+", re.sub(r"\s+", " ", label.strip())) if x.strip(" .?!")]
+    qs = [(i, x) for i, x in enumerate(sentences) if _RESIDENCE_Q_RX.fullmatch(x.strip().rstrip("?. "))]
+    if len(qs) != 1:
         return None
+    qi, q = qs[0]
+    mq = _RESIDENCE_Q_RX.fullmatch(q.strip().rstrip("?. "))
     rest = mq.group("c").strip()
-    if re.fullmatch(r"(?:this|that)\s+location|one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?", rest):
+    lead_list = ""
+    for x in sentences[:qi]:
+        for rx in _LEAD_ROLE_RX:
+            m = re.fullmatch(rx, x.strip().rstrip("."), re.I)
+            if m:
+                lead_list = m.group("l")
+    if re.fullmatch(r"(?:this|that)\s+location|there|here|one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?", rest, re.I):
         rest = lead_list
-    elif lead_list:
-        return None
     if not rest:
         return None
-    found = _countries_in_label(re.sub(r"\bUS\b", "US", rest if re.search(r"\bU\.?S\.?\b", label) is None else rest.replace("us", "US")))
-    leftover = _LOC_FILLER.sub(" ", _countries_text_strip(rest)).strip()
-    if not found or leftover:
+    places, left = _resolve_places(rest)
+    if not places or left or any(k == "ambiguous" for k, _v in places):
         return None
-    return ('value', 'Yes') if home in found else None  # "No" stays a parked question (test_resides_in_home_country: a foreign-country question is the user's)
+    try:
+        hm = home_from_profile(profile)
+    except Exception:  # noqa: BLE001  (a profile the geography helpers cannot read: stay unknown)
+        return None
+    inside = {n for k, n in places if k == "area"}
+    if home in {v for k, v in places if k == "country"} or inside & set(hm["regions"]):
+        return ("value", "Yes")
+    if inside & set(hm["exclusion_regions"]) or any(k == "state" for k, _v in places) and home == "US":
+        return None
+    return ("value", "No")
 
 
-def _countries_text_strip(text):
-    toks, out, i = text.split(), [], 0
-    while i < len(toks):
-        for n in (3, 2, 1):
-            chunk = " ".join(toks[i:i + n]).strip(",.")
-            if len(toks[i:i + n]) == n and (_cbn(chunk) or chunk in ("us", "u.s.", "uk", "u.k.")):
-                i += n
-                break
-        else:
-            out.append(toks[i])
-            i += 1
-    return " ".join(out)
+def restricted_residence_no(label, profile):
+    """True when the label states a residence restriction ("open only to candidates in X", "must currently live in", "if no, stop here")
+    and the truthful answer for this candidate is No: the job is closed to them."""
+    if not _RESTRICTION_RX.search(str(label)):
+        return False
+    r = _location_yesno(str(label), norm_label(str(label)), True, profile)
+    return bool(r and r[0] == "value" and r[1] == "No")
 
 
 def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
@@ -3437,6 +3488,8 @@ def _location_bound_form(detail, form, profile):
     for e in detail:
         nl = norm_label(e.get("label") or "")
         cat, val = e.get("category"), str(e.get("value") or "").strip().lower()
+        if e.get("status") == "answered" and val == "no" and restricted_residence_no(e.get("label") or "", profile):
+            return "SKIPPED_GEO_RESTRICTED", ["the application restricts the role to residents of places the candidate does not live in: %r" % e.get("label")]
         if _OWN_COUNTRY_AUTH_RX.fullmatch(nl):
             continue  # about where the candidate already lives
         if cat in _AUTH_CATS and not apply_sponsor:
