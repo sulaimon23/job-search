@@ -1448,7 +1448,82 @@ def _fact_expected_salary(label, options, facts, form, kind="text"):
     return ("value", _num_text(amount))
 
 
-def _fact_availability(nl, facts):
+_NOW_WORDS_RX = re.compile(r"(?:immediately|immediate|now|asap|right\s+away|none|no\s+notice|n/a|available\s+now|available\s+immediately)\.?")
+_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y")
+
+
+def _availability_date(v):
+    """ISO date for a stated availability: 'immediately/now/none/asap' is today, a parsable date is itself (never in the past); else None."""
+    v = str(v).strip()
+    if _NOW_WORDS_RX.fullmatch(v.lower()):
+        return _today().isoformat()
+    for fmt in _DATE_FORMATS:
+        try:
+            d = datetime.datetime.strptime(v, fmt).date()
+        except ValueError:
+            continue
+        return max(d, _today()).isoformat()
+    m = _YM_RX.match(v)
+    if m:
+        return max(datetime.date(int(m.group(1)), int(m.group(2)), 1), _today()).isoformat()
+    return None
+
+
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 30}
+
+
+def _notice_days(v):
+    """Stated notice as a number of days: none/immediately = 0, '2 weeks', '1 month', '30 days'; else None."""
+    v = str(v).strip().lower()
+    if _NOW_WORDS_RX.fullmatch(v):
+        return 0
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(day|week|month)s?", v)
+    return int(float(m.group(1)) * _UNIT_DAYS[m.group(2)]) if m else None
+
+
+def _notice_range(opt):
+    """(low, high) days an option covers: 'Immediately', 'Less than 2 weeks', 'Up to 4 weeks', '5-8 weeks', '1 month', '3+ months'; else None."""
+    o = re.sub(r"\s+", " ", str(opt).strip().lower())
+    if re.fullmatch(r"(immediate(ly)?|now|asap|none|no notice|available (now|immediately))", o):
+        return (0, 0)
+    u = r"(day|week|month)s?"
+    m = re.fullmatch(r"(?:less than|under|fewer than|<)\s*(\d+)\s*" + u, o)
+    if m:
+        return (0, int(m.group(1)) * _UNIT_DAYS[m.group(2)] - 1)
+    m = re.fullmatch(r"(?:up to|within|max(?:imum)?(?: of)?|<=)\s*(\d+)\s*" + u, o)
+    if m:
+        return (0, int(m.group(1)) * _UNIT_DAYS[m.group(2)])
+    m = re.fullmatch(r"(\d+)\s*(?:-|to|\u2013)\s*(\d+)\s*" + u, o)
+    if m:
+        k = _UNIT_DAYS[m.group(3)]
+        return (int(m.group(1)) * k, int(m.group(2)) * k)
+    m = re.fullmatch(r"(?:(?:more than|over|at least|>)\s*(\d+)|(\d+)\s*\+)\s*" + u, o)
+    if m:
+        return (int(m.group(1) or m.group(2)) * _UNIT_DAYS[m.group(3)] + (1 if m.group(1) and o.startswith(("more", "over", ">")) else 0), 10 ** 6)
+    m = re.fullmatch(r"(\d+)\s*" + u, o)
+    if m:
+        d = int(m.group(1)) * _UNIT_DAYS[m.group(2)]
+        return (d, d)
+    return None
+
+
+def _pick_notice_bucket(value, options):
+    """The one option whose range contains the stated notice (the narrowest when several do; a tie stays unknown)."""
+    d = _notice_days(value)
+    if d is None:
+        return None
+    hits = []
+    for o in options or []:
+        r = _notice_range(o)
+        if r and r[0] <= d <= r[1]:
+            hits.append((r[1] - r[0], o))
+    if not hits:
+        return None
+    hits.sort(key=lambda t: t[0])
+    return hits[0][1] if len(hits) == 1 or hits[0][0] < hits[1][0] else None
+
+
+def _fact_availability(nl, facts, kind=None):
     av = facts.get("availability")
     if not isinstance(av, dict):
         return None
@@ -1461,6 +1536,9 @@ def _fact_availability(nl, facts):
     v = av.get(sub)
     if not isinstance(v, str) or not v.strip():
         return ("unknown", "availability_notice", "profile facts.availability has no %s" % sub)
+    if kind == "date":
+        iso = _availability_date(v)
+        return ("value", iso) if iso else ("unknown", "availability_notice", "the stated availability is not a date")
     return ("value", v.strip())
 
 
@@ -1513,7 +1591,7 @@ def _fact_skill_years(nl, facts):
     return ("value", _num_text(v))
 
 
-_THRESH_RX = re.compile(r"(?:at\s+least|a\s+minimum\s+of|minimum(?:\s+of)?|more\s+than|over)?\s*(\d+(?:\.\d+)?)\s*(\+)?\s*(?:or\s+more\s+)?(?:years?|yrs?)\b")
+_THRESH_RX = re.compile(r"(?P<q>at\s+least|a\s+minimum\s+of|minimum(?:\s+of)?|more\s+than|over)?\s*(\d+(?:\.\d+)?)\s*(\+)?\s*(?:or\s+more\s+)?(?:years?|yrs?)\b")
 _THRESH_GENERIC_RX = re.compile(
     r"(?:do\s+you\s+(?:have|possess)|have\s+you\s+(?:got\s+|had\s+)?)\s*(?:at\s+least\s+|a\s+minimum\s+of\s+|more\s+than\s+|over\s+)?\d+(?:\.\d+)?\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)"
     r"(?:\s+of)?\s+(?:(?:professional|relevant|total|overall|work(?:ing)?|commercial|industry|software(?:\s+(?:engineering|development))?)\s+)*experience"
@@ -1527,7 +1605,9 @@ def _fact_skill_threshold(nl, facts):
     m = _THRESH_RX.search(nl)
     if not m:
         return None
-    need = float(m.group(1))
+    need = float(m.group(2))
+    strict = bool(m.group("q")) and m.group("q").split()[0] in ("more", "over") and not m.group(3)
+    ge = (lambda y: y > need) if strict else (lambda y: y >= need)
     if re.search(r"\b(manag|lead|led|supervis|mentor)\w*", nl):
         return None
     techs = _label_techs(nl)
@@ -1535,7 +1615,7 @@ def _fact_skill_threshold(nl, facts):
     if not techs:
         ty = finite_number(facts.get("_total_years"))
         if ty is not None and _THRESH_GENERIC_RX.fullmatch(nl):
-            return ("value", "Yes") if ty >= need else None
+            return ("value", "Yes") if ge(ty) else None
         return None
     has_or = bool(re.search(r"\bor\b|/", nl))
     has_and = bool(re.search(r"\band\b|&|,", nl))
@@ -1544,8 +1624,8 @@ def _fact_skill_threshold(nl, facts):
     ys = [skills.get(t) for t in techs]
     ys = [y for y in ys]
     if has_or or len(techs) == 1:
-        return ("value", "Yes") if any(y is not None and y >= need for y in ys) else None
-    return ("value", "Yes") if all(y is not None and y >= need for y in ys) else None
+        return ("value", "Yes") if any(y is not None and ge(y) for y in ys) else None
+    return ("value", "Yes") if all(y is not None and ge(y) for y in ys) else None
 
 
 def _skill_names(facts):
@@ -1862,7 +1942,7 @@ def _fact_local_eligibility(label, nl, kind, options, yes_no, facts):
         if re.search(r"complet|discharg|certificate|served|done", nl):
             return ("value", "Yes") if status == "completed" else miss
         return miss
-    if not re.fullmatch(r"(nysc|national\s+youth\s+service(\s+corps)?(\s*\(nysc\))?)(\s+completion)?\s+status(\s*\([^)]*\))?", nl):
+    if not re.fullmatch(r"(?:(?:what|which)\s+(?:is|was)\s+)?(?:(?:your|the|my)\s+)?(?:current\s+)?(nysc|national\s+youth\s+service(\s+corps)?(\s*\(nysc\))?)(\s+completion)?\s+status(\s*\([^)]*\))?", _lead(nl)):
         return miss  # only a status question; "NYSC certificate number", "Year of NYSC completion" are other facts
     if not options:
         return ("value", _NYSC_WORDS[status])
@@ -1872,6 +1952,8 @@ def _fact_local_eligibility(label, nl, kind, options, yes_no, facts):
         if status == "completed":
             hits = [o for o in hits if not _NYSC_OPTION_RXS["not_completed"].search(str(o))]
         picked = hits[0] if len(hits) == 1 else None
+        if status == "not_completed" and any(re.search(r"ongoing|serving|in\s+progress|current", str(o), re.I) for o in options):
+            picked = None  # "not completed" cannot tell serving from yet-to-serve
     return ("value", picked) if picked is not None else miss
 
 
@@ -1942,7 +2024,7 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
     if cat == "expected_salary":
         return None if yes_no else _fact_expected_salary(label, options, facts, form, kind)
     if cat == "availability_notice":
-        return None if yes_no else _fact_availability(nl, facts)
+        return None if yes_no else _fact_availability(nl, facts, kind)
     if cat == "years_experience_technology":
         if yes_no:
             return _fact_skill_threshold(nl, facts) or _fact_skill_capability(label, nl, facts)
@@ -2730,8 +2812,8 @@ def _split_tech_list(raw):
 
 
 _THRESH_STMT_RX = re.compile(
-    r"(?:(?:do|did)\s+you\s+have\s+|have\s+you\s+(?:got\s+|had\s+)?)?(?:at\s+least\s+|a\s+minimum\s+of\s+|minimum\s+(?:of\s+)?|more\s+than\s+|over\s+)?"
-    r"(?P<n>\d+(?:\.\d+)?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)\s+(?:of\s+|over\s+)?(?:(?:professional|relevant|total|overall|work(?:ing)?|commercial|industry|full-time|hands-on|practical)\s+)*"
+    r"(?:(?:do|did)\s+you\s+have\s+|have\s+you\s+(?:got\s+|had\s+)?)?(?P<q>at\s+least\s+|a\s+minimum\s+of\s+|minimum\s+(?:of\s+)?|more\s+than\s+|over\s+)?"
+    r"(?P<n>\d+(?:\.\d+)?)\s*(?P<plus>\+)?\s*(?:or\s+more\s+)?(?:years?|yrs?)\s+(?:of\s+|over\s+)?(?:(?:professional|relevant|total|overall|work(?:ing)?|commercial|industry|full-time|hands-on|practical)\s+)*"
     r"(?P<rest>.*)")
 _GENERIC_REST_RX = re.compile(r"(?:(?:software\s+(?:engineering|development)|programming|development|engineering|web\s+development)\s+)?experience"
                               r"(?:\s+(?:in|as|with)\s+(?:(?:a|an|the)\s+)?(?:software\s+(?:engineer(?:ing)?|developer|development)|programming(?:\s+languages?)?|"
@@ -2747,10 +2829,13 @@ def _fact_skill_threshold_v2(nl, facts):
     if not m or re.search(r"\b(manag|lead|led|supervis|mentor)\w*", core):
         return None
     need, rest = float(m.group("n")), m.group("rest").strip()
+    strict = bool(m.group("q")) and m.group("q").split()[0] in ("more", "over") and not m.group("plus")
     if _GENERIC_REST_RX.fullmatch(rest):
         ty = finite_number(facts.get("_total_years"))
         if ty is None:
             return None
+        if strict:
+            return ("value", "Yes") if ty > need else ("value", "No") if ty < need else None  # exactly N: "more than N" cannot be told apart
         return ("value", "Yes") if ty >= need else ("value", "No") if ty < need else None
     b = _BUILD_REST_RX.fullmatch(rest)
     if not b:
@@ -2764,7 +2849,7 @@ def _fact_skill_threshold_v2(nl, facts):
     states = [_tech_state(i, facts) for i in items]
 
     def meets(s):
-        return s[0] == "known" and s[1] is not None and s[1] >= need
+        return s[0] == "known" and s[1] is not None and (s[1] > need if strict else s[1] >= need)
 
     def below(s):
         return s[0] == "absent" or (s[0] == "known" and s[1] is not None and s[1] < need)
@@ -3111,9 +3196,10 @@ def _arrangement_answer(nl, kind, options, facts, profile, yes_no, form):
         acc = []
         for o in options:
             t = str(o).lower()
-            if re.search(r"remote", t) and wp.get("fully_remote") is True and not re.search(r"hybrid|office|on-?site", t):
-                acc.append(o)
-            elif re.search(r"hybrid", t) and wp.get("hybrid") is True:
+            if wp.get("fully_remote") is True:
+                if re.search(r"remote", t) and not re.search(r"hybrid|office|on-?site", t):
+                    acc.append(o)
+            elif wp.get("hybrid") is True and re.search(r"hybrid", t):
                 acc.append(o)
         return ("value", acc[0]) if len(acc) == 1 else None
     return None
@@ -3564,6 +3650,8 @@ def check_form(form, profile):
                     picked = _pick_option(value, options) if options else None
                     if picked is None and options and cat == "timezone_commitment":
                         picked = _pick_timezone_option(tz_name, tz_off, options)
+                    if picked is None and options and cat == "availability_notice":
+                        picked = _pick_notice_bucket(value, options)
                     if picked is None and options:
                         picked = _pick_yes_no_option(value, options) or _pick_numeric_bucket(value, options)
                     if picked is None:
