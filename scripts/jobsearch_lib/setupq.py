@@ -15,6 +15,7 @@ import shutil
 import tempfile
 
 from . import countries as countrymod
+from . import fx as fxmod
 from . import locality as localitymod
 from .paths import REPO_ROOT, UsageError, load_json_file, user_config_dir
 
@@ -168,6 +169,18 @@ def _ordered(prof):
 
 def write_profile(workspace, prof, backup=True):
     write_json_atomic(profile_file(workspace), _ordered(prof), backup=backup)
+
+
+def keep_copy(path):
+    """Copy ``path`` to a dated backup that no later write replaces; returns the backup's path."""
+    path = os.fspath(path)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest, n = "%s.%s.bak" % (path, stamp), 1
+    while os.path.exists(dest):
+        n += 1
+        dest = "%s.%s-%d.bak" % (path, stamp, n)
+    shutil.copyfile(path, dest)
+    return dest
 
 
 def write_json_atomic(path, obj, backup=True):
@@ -344,20 +357,23 @@ def _multi(v, options):
     return out
 
 
+_MIN_AMOUNT = {"year": 100, "month": 10}  # below this in any currency the thousands were lost ("65" for 65.000)
+
+
 def _money(v, q):
     periods = q.get("periods") or ["hour", "day", "week", "month", "year"]
     if isinstance(v, str):
-        m = re.match(r"^\s*(?:([A-Za-z]{3})\s*)?([\d][\d,\s]*(?:\.\d+)?)\s*([A-Za-z]{3})?\s*(?:/|per\b|a\b|every\b)?\s*([A-Za-z]+)?\s*$", v)
+        m = re.match(r"^\s*(?:([A-Za-z]{3})\s*)?(\d[\d.,'\u2019\s]*(?:[kK]\b)?)\s*([A-Za-z]{3})?\s*(?:/|per\b|a\b|every\b)?\s*([A-Za-z]+)?\s*$", v)
         if not m or not (m.group(1) or m.group(3)):
             raise AnswerError("expected an amount, a 3-letter currency and a period, for example 4000 USD per month; got %r" % (v,))
-        v = {"amount": m.group(2).replace(",", "").replace(" ", ""), "currency": m.group(1) or m.group(3), "period": m.group(4)}
+        v = {"amount": m.group(2).strip(), "currency": m.group(1) or m.group(3), "period": m.group(4)}
     if not isinstance(v, dict):
         raise AnswerError("expected {amount, currency, period}, got %r" % (v,))
     amount = v.get("amount")
     if isinstance(amount, str):
-        try:
-            amount = float(amount.replace(",", ""))
-        except ValueError:
+        # the same reader as for pay text in posts: "65.000", "65,000" and "65 000" are all sixty-five thousand
+        amount = fxmod.parse_amount(amount) if re.match(r"^\s*\d[\d.,'\u2019\s]*[kK]?\s*$", amount) else None
+        if amount is None:
             raise AnswerError("amount must be a number, got %r" % (v.get("amount"),))
     if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 < amount < float("inf"):
         raise AnswerError("amount must be a positive number, got %r" % (v.get("amount"),))
@@ -368,6 +384,8 @@ def _money(v, q):
     period = PERIOD_WORDS.get(period.strip().lower().rstrip(".")) if isinstance(period, str) else None
     if period not in periods:
         raise AnswerError("period must be one of %s, got %r (convert other periods first)" % ("/".join(periods), v.get("period")))
+    if amount < _MIN_AMOUNT.get(period, 0):
+        raise AnswerError("%s %s per %s is too small to be a salary; give the full amount, for example 4500" % (_num_clean(amount), cur.strip().upper(), period))
     basis = v.get("basis")
     if q["id"] == "pay_floor" and basis is not None and (not isinstance(basis, str) or basis.strip().lower() != "gross"):
         raise AnswerError("the pay floor must be a GROSS (pre-tax) amount; convert a net figure first")
@@ -642,6 +660,28 @@ def normalise(q, value, prof, table):
     raise AnswerError("question type %r is not supported" % t)
 
 
+# Lists a form answer reads as "everything else is No": a later answer adds to them, it never silently drops an entry. To remove
+# entries give {"replace": [...]}. The flag that declares the list complete is cleared when the list changes after it was given.
+MERGED_LISTS = {"languages": "languages_complete", "skills": "skills_complete", "work_auth_countries": "work_auth_complete", "referees": None}
+
+
+def _list_key(item):
+    return str(item.get("name") if isinstance(item, dict) else item).strip().lower()
+
+
+def _merge_list(stored, new):
+    """``stored`` with ``new`` added; an entry with the same name is updated and keeps the details the new one does not give."""
+    out = {_list_key(x): x for x in stored} if isinstance(stored, list) else {}
+    for x in new:
+        old = out.get(_list_key(x))
+        if isinstance(x, dict) and isinstance(old, dict):
+            # a new level makes the old certificate level and rating out of date
+            keep = {} if "level" in x and x.get("level") != old.get("level") else old
+            x = dict(keep, **x)
+        out[_list_key(x)] = x
+    return list(out.values())
+
+
 def _assign(prof, assignments):
     for path, value in assignments:
         if value is None:
@@ -668,11 +708,21 @@ def apply_answers(prof, answers, qs, table, today=None):
         if not applies(q, prof) and q.get("applies_when"):
             errors[qid] = "does not apply to this profile (%s)" % json.dumps(q["applies_when"])
             continue
+        replace = qid in MERGED_LISTS and isinstance(value, dict) and set(value) == {"replace"}
         try:
-            assignments = normalise(q, value, prof, table)
+            assignments = normalise(q, value["replace"] if replace else value, prof, table)
         except AnswerError as exc:
             errors[qid] = str(exc)
             continue
+        if qid in MERGED_LISTS:
+            path, new = assignments[0]
+            before = get_path(prof, path)
+            if not replace:
+                new = _merge_list(before, new)
+                assignments = [(path, new)]
+            flag = by.get(MERGED_LISTS[qid])
+            if flag and flag["id"] not in answers and {_list_key(x) for x in new} != {_list_key(x) for x in before or []}:
+                assignments.append((flag["path"], None))
         _assign(prof, assignments)
         if not isinstance(prof.get("setup"), dict):
             prof["setup"] = {}
@@ -855,7 +905,7 @@ def scaffold(workspace, data, registry_dir=None, force=False):
     ppath, spath = cfg / PROFILE, cfg / SELECTION
     exists = [p.name for p in (ppath, spath) if p.is_file()]
     if exists and not force:
-        raise UsageError("%s already exist(s) in %s: re-run with --force to replace them (the old files are kept as .bak)" % (", ".join(exists), cfg))
+        raise UsageError("%s already exist(s) in %s: re-run with --force to replace them (the old files are kept as dated .bak copies)" % (", ".join(exists), cfg))
     _groups, qs = load_questions(registry_dir)
     table = country_table(registry_dir)
     errors = {}
@@ -927,8 +977,7 @@ def scaffold(workspace, data, registry_dir=None, force=False):
     backups = []
     for path in (ppath, spath):
         if path.is_file():
-            shutil.copyfile(str(path), str(path) + ".bak")
-            backups.append(str(path) + ".bak")
+            backups.append(keep_copy(path))
     write_profile(workspace, prof, backup=False)
     write_json_atomic(spath, selection, backup=False)
     from . import configcheck  # lazy: configcheck imports this module
@@ -1004,8 +1053,8 @@ def migrate(workspace, registry_dir=None, dry_run=False):
     changed = work != prof
     backup = None
     if changed and not dry_run:
-        backup = str(profile_file(workspace)) + ".bak"
-        write_profile(workspace, work)
+        backup = keep_copy(profile_file(workspace))
+        write_profile(workspace, work, backup=False)
     return {"ok": True, "dry_run": bool(dry_run), "changed": changed, "removed": removed, "kept": kept, "form_matching_note_removed": note_removed,
             "summary": "removed %d unknown_patterns and %d known_answers copies of the shipped defaults; kept %d and %d of your own%s" % (
                 len(removed["unknown_patterns"]), len(removed["known_answers"]), len(kept["unknown_patterns"]), len(kept["known_answers"]),

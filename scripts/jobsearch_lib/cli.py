@@ -509,6 +509,12 @@ def h_cp_load(ctx, a, j):
 
 def h_export(ctx, a, j):
     out = a.out or str(ctx.workspace / "job-search-tracker.xlsx")
+    if not out.lower().endswith(".xlsx"):
+        raise UsageError("--out must name an .xlsx file, got %s" % out)
+    if os.path.exists(out):
+        with open(out, "rb") as fh:
+            if fh.read(2) not in (b"PK", b""):
+                raise UsageError("%s exists and is not a spreadsheet; choose another name" % out)
     return xlsx.export(ctx.conn, out), 0
 
 

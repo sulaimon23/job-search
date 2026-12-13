@@ -12,13 +12,13 @@ Files, created by `/job-search-setup` (never edit the examples):
 
 | Command | Purpose |
 |---|---|
-| `setup scaffold --json '{...}' [--force]` | Create both config files from CV-extracted data plus first answers. Refuses to overwrite without `--force` (then the old files are kept as `.bak`). |
+| `setup scaffold --json '{...}' [--force]` | Create both config files from CV-extracted data plus first answers. Refuses to overwrite without `--force` (then the old files are kept as dated `.bak` copies). |
 | `setup questions [--tier required\|important\|optional] [--all]` | Open questions (no value, not declined), grouped and ordered. Default tiers: required and important. `--all` adds answered/declined ones with their current value. |
-| `setup answer --json '{"answers": {"<id>": value}}'` | Validate, normalise and store. Valid answers are stored even if others fail; exit code 1 and `errors` per id. |
+| `setup answer --json '{"answers": {"<id>": value}}'` | Validate, normalise and store. Valid answers are stored even if others fail; exit code 1 and `errors` per id. `languages`, `skills`, `work_auth_countries` and `referees` are ADDED to the stored list (same name = updated); to remove entries send `{"replace": [...]}`. Changing one of these lists clears its `*_complete` answer unless it is given in the same call. |
 | `setup decline --id ID [--id ID2]` | "Don't answer": the question is not asked again (not possible for required ones). |
 | `setup status` | `{ready, missing_required, unanswered_important, declined, ...}`. |
 | `config validate` | Static check of both files. |
-| `config migrate [--dry-run]` | Removes from an older profile the `unknown_patterns` / `known_answers` entries that are byte-identical copies of the shipped defaults (and the old `form_matching_note`). Everything else is untouched; your own entries stay. The previous file is kept as `.bak`. It does not convert any other field. |
+| `config migrate [--dry-run]` | Removes from an older profile the `unknown_patterns` / `known_answers` entries that are byte-identical copies of the shipped defaults (and the old `form_matching_note`). Everything else is untouched; your own entries stay. The previous file is kept as a dated `.bak` copy. It does not convert any other field. |
 
 The questions live in `registry/setup-questions.json` (id, path, tier, type, legal, source, `applies_when`). Tiers: `required` (the profile is unusable without it), `important` (forms commonly demand it), `optional`. `legal: true` questions are only ever answered from the user's own words.
 

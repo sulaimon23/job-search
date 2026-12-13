@@ -126,7 +126,8 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(self.w.code, 0, r)
         self.assertEqual(self.w.load()["location"]["country_iso2"], "US")
         self.assertEqual(len(r["backups"]), 2)
-        with open(self.w.profile + ".bak", encoding="utf-8") as fh:
+        self.w.run("setup", "answer", json={"answers": {"over_18": True}})  # a later answer must not replace the old profile's backup
+        with open(r["backups"][0], encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["location"]["country_iso2"], "DE")
 
     def test_missing_required_is_reported_not_invented(self):
@@ -263,6 +264,34 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(open(self.w.profile, "rb").read(), before)
         self.assertEqual([f for f in os.listdir(self.w.cfg) if f.startswith(".tmp-")], [])
 
+    def test_european_thousands_are_not_decimals(self):
+        for text, want in (("65.000 EUR per year", 65000), ("65,000 EUR/year", 65000), ("65 000 EUR a year", 65000), ("65k EUR per year", 65000),
+                           ("4.500 EUR per month", 4500), ("4500,50 EUR per month", 4500.5), ("25.50 EUR per hour", 25.5)):
+            self.answer({"expected_pay": text})
+            self.assertEqual(self.w.load()["facts"]["expected_compensation"]["amount"], want, text)
+        for text in ("65 USD per year", "4.5 EUR per month"):
+            self.assertIn("too small", self.answer({"expected_pay": text})["errors"]["expected_pay"])
+
+    def test_a_later_list_answer_adds_and_reopens_the_complete_flag(self):
+        self.answer({"languages": [{"name": "English", "level": "native", "cefr": "C2"}, {"name": "Spanish", "level": "fluent"}], "languages_complete": True})
+        self.answer({"languages": [{"name": "english", "level": "native"}]})  # nothing new: the flag stays
+        self.assertTrue(self.w.load()["facts"]["languages_complete"])
+        self.assertEqual(self.w.load()["facts"]["languages"][0]["cefr"], "C2")
+        self.answer({"languages": ["French: basic"]})
+        facts = self.w.load()["facts"]
+        self.assertEqual([x["name"].lower() for x in facts["languages"]], ["english", "spanish", "french"])
+        self.assertNotIn("languages_complete", facts)
+        self.answer({"languages": {"replace": ["English: native"]}, "languages_complete": True})
+        facts = self.w.load()["facts"]
+        self.assertEqual([x["name"] for x in facts["languages"]], ["English"])
+        self.assertTrue(facts["languages_complete"])
+        self.answer({"work_auth_countries": ["DE"], "work_auth_complete": True})
+        self.answer({"work_auth_countries": ["FR"]})
+        auth = self.w.load()["facts"]["work_authorization"]
+        self.assertIn("FR", auth["countries"])
+        self.assertIn("DE", auth["countries"])
+        self.assertNotIn("complete", auth)
+
     def test_single_bak_utf8_and_indent(self):
         self.answer({"nationality": "Française"})
         self.answer({"over_18": True})
@@ -383,7 +412,8 @@ class MigrateTests(unittest.TestCase):
         for k in old:
             if k not in ("unknown_patterns", "known_answers", "form_matching_note"):
                 self.assertEqual(old[k], new[k], k)
-        self.assertTrue(os.path.exists(self.w.profile + ".bak"))
+        with open(r["backup"], encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh), old)
         again = self.w.run("config", "migrate")
         self.assertFalse(again["changed"])
 

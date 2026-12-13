@@ -9,11 +9,17 @@ import re
 from .countries import as_list
 
 # A role is "software" when its title names the discipline. "Engineer" alone is not enough (civil, mechanical, ...).
+# The same holds for the other everyday words: a curriculum developer, a programme manager and a mobile nurse are not software.
+_NOT_SOFTWARE_DEV = ("business", "property", "estate", "land", "housing", "curriculum", "course", "content", "instructional", "training", "learning",
+                     "talent", "leadership", "organizational", "organisational", "community", "fund", "partnership", "market", "franchise", "recipe",
+                     "policy", "people", "staff", "workforce", "economic", "product", "assessment", "elearning", "e-learning")
 SOFTWARE_RX = re.compile(
-    r"software|(?<!business )(?<!property )(?<!curriculum )(?<!land )developer|programm|devops|\bsre\b|site\s+reliability|front[\s-]?end|back[\s-]?end|full[\s-]?stack|web\s+(engineer|dev)|"
-    r"\bmobile\b|\b(ios|android)\b|cloud|platform\s+engineer|infrastructure|machine\s+learning|\bml\b|\bai\b|\bllm\b|data\s+(engineer|scientist)|"
-    r"\bqa\b|sdet|security\s+engineer|embedded|firmware|\bcto\b|\bswe\b|application\s+engineer|solutions?\s+engineer|"
-    r"(react|angular|vue|node|python|java|golang|rust|ruby|php|\.net)\s+(engineer|developer)|technical\s+lead|tech\s+lead", re.I)
+    r"software|" + "".join(r"(?<!\b%s )" % re.escape(w) for w in _NOT_SOFTWARE_DEV) + r"\bdeveloper|programm(?:er|ing)\b|devops|\bsre\b|site\s+reliability|"
+    r"front[\s-]?end|back[\s-]?end|full[\s-]?stack|web\s+(engineer|dev)|\bmobile\s+(app|apps|engineer|software)\b|\b(ios|android)\b|cloud|"
+    r"platform\s+engineer|infrastructure\s+(engineer|architect)|machine\s+learning|\bml\b|\bai\b|\bllm\b|data\s+(engineer|scientist)|"
+    r"\bqa\s+(engineer|automation|test\w*|analyst|lead)\b|\b(automation|manual)\s+(qa|tester)\b|sdet|security\s+engineer|"
+    r"embedded\s+(engineer|systems?|linux)|firmware|\bcto\b|\bswe\b|application\s+engineer|solutions?\s+engineer|"
+    r"(react|angular|vue|node|python|java|golang|rust|ruby|php|\.net)\s+engineer|technical\s+lead|tech\s+lead", re.I)
 # registry/search-terms.json group -> pattern a candidate role must match for that group to be added as synonyms
 GROUP_RX = (
     ("frontend", re.compile(r"front[\s-]?end|react|angular|vue|\bui\b|web\s+(engineer|dev)|typescript|javascript", re.I)),

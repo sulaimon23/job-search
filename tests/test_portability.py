@@ -446,6 +446,11 @@ class HeadlineTitles(unittest.TestCase):
     def test_business_developer_is_not_a_software_role(self):
         self.assertFalse(roles.is_software({"target_roles": ["Business Developer"]}))
         self.assertTrue(roles.is_software({"target_roles": ["Web Developer"]}))
+        for t in ("Curriculum Developer", "Real Estate Developer", "Instructional Developer", "Mobile Phlebotomist", "Programme Manager", "QA Inspector"):
+            self.assertFalse(roles.is_software({"target_roles": [t]}), t)
+        for t in ("Developer", "Senior PHP Developer", "Mobile Engineer", "Mobile App Developer", "QA Engineer", "Programmer", "Infrastructure Engineer",
+                  "Platform Engineer", "Fullstack Developer", "Frontend Developer", "iOS Developer"):
+            self.assertTrue(roles.is_software({"target_roles": [t]}), t)
 
 
 if __name__ == "__main__":

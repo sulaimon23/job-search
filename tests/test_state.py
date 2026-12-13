@@ -285,6 +285,13 @@ class ExportAuditReportTests(BaseCase):
             sk = ET.fromstring(z.read("xl/worksheets/sheet11.xml"))
             self.assertTrue(any(t.text and t.text.startswith("SKIPPED_LOGIN_REQUIRED") for t in sk.iter("{%s}t" % NS["m"])))
             self.assertIn("WorkAfro", [t.text for t in sk.iter("{%s}t" % NS["m"])])
+        other = os.path.join(self.env.root, "notes.xlsx")
+        with open(other, "w") as fh:
+            fh.write("my notes")
+        for bad in (other, os.path.join(self.env.root, "notes.txt")):  # never overwrites a file that is not a spreadsheet
+            self.assertIn("error", self.run_cli("export", "xlsx", "--out", bad, expect=2))
+        with open(other) as fh:
+            self.assertEqual(fh.read(), "my notes")
         default = self.run_cli("export", "xlsx")
         self.assertEqual(default["path"], os.path.join(os.path.realpath(self.env.ws), "job-search-tracker.xlsx"))
 
