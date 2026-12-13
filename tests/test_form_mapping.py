@@ -1035,7 +1035,10 @@ class DerivedAnswersTests(unittest.TestCase):
         self.assertEqual(self.answer("Do you currently live in Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
         self.assertEqual(self.answer("Are you based in Lagos, Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
         p["unknown_patterns"] = [e for e in p["unknown_patterns"] if not e["category"].startswith("residence_outside")]  # built-in only
-        for label in ("Do you currently live in Kenya?", "Are you currently based in Germany?", "Are you a resident of the United States?"):
+        # superseded (second pass): a plain yes/no about places that all resolve to countries/states/blocs and exclude the home country is a certain No
+        for label in ("Do you currently live in Kenya?", "Are you currently based in Germany?"):
+            self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=p), "No", label)
+        for label in ("Are you a resident of the United States?", "Do you currently live in Kenya or plan to?", "Do you live in a city called Nairobi?"):
             self.unknown(label, "residence_outside_home", "radio", ["Yes", "No"], profile=p)
 
     def test_empty_known_answers_still_answers_the_basics(self):
