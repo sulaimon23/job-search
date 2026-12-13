@@ -293,8 +293,9 @@ def _check_facts(errors, warnings, facts):
         cs = wa.get("countries")
         if not isinstance(cs, list) or not all(isinstance(c, str) and re.match(r"^[A-Z]{2}$", c) for c in cs):
             errors.append("facts.work_authorization.countries: expected an array of upper-case ISO 3166 alpha-2 codes, got %r" % (cs,))
-        if "complete" in wa and not isinstance(wa["complete"], bool):
-            errors.append("facts.work_authorization.complete: expected true or false, got %r" % (wa["complete"],))
+        for k in ("complete", "sponsorship_later"):
+            if k in wa and not isinstance(wa[k], bool):
+                errors.append("facts.work_authorization.%s: expected true or false, got %r" % (k, wa[k]))
         if "status" in wa and (not isinstance(wa["status"], str) or not wa["status"].strip()):
             errors.append("facts.work_authorization.status: expected a non-empty string, got %r" % (wa["status"],))
     for k in FACT_BOOL_KEYS:

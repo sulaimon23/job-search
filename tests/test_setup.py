@@ -285,12 +285,14 @@ class AnswerTests(unittest.TestCase):
         facts = self.w.load()["facts"]
         self.assertEqual([x["name"] for x in facts["languages"]], ["English"])
         self.assertTrue(facts["languages_complete"])
-        self.answer({"work_auth_countries": ["DE"], "work_auth_complete": True})
+        self.answer({"work_auth_countries": ["DE"], "work_auth_complete": True, "work_auth_sponsorship_later": False})
+        self.assertIs(self.w.load()["facts"]["work_authorization"]["sponsorship_later"], False)
         self.answer({"work_auth_countries": ["FR"]})
         auth = self.w.load()["facts"]["work_authorization"]
         self.assertIn("FR", auth["countries"])
         self.assertIn("DE", auth["countries"])
         self.assertNotIn("complete", auth)
+        self.assertNotIn("sponsorship_later", auth)
 
     def test_single_bak_utf8_and_indent(self):
         self.answer({"nationality": "Française"})

@@ -331,7 +331,7 @@ class ConfigValidateTests(unittest.TestCase):
                               degree_result="2:1", school_results={"mathematics": "A"}, criminal_record=False, background_check_ok=True,
                               security_clearance="none", drivers_license=True, date_of_birth="1990-01-31", ai_tools=["Claude Code"],
                               experience_topics={"startup": True, "fintech": False})
-            o["facts"]["work_authorization"]["status"] = "Citizen"
+            o["facts"]["work_authorization"].update(status="Citizen", sponsorship_later=False)
             o["setup"] = {"version": 1, "declined": ["referees"], "answered_at": {"over_18": "2026-01-01"}}
         self._edit("candidate-profile.json", ok)
         r = self.validate()
@@ -352,6 +352,7 @@ class ConfigValidateTests(unittest.TestCase):
             (lambda o: o["facts"].update(current_compensation={"amount": 0, "currency": "EUR", "period": "year"}), "facts.current_compensation.amount"),
             (lambda o: o["facts"].update(ai_tools="Claude"), "facts.ai_tools"),
             (lambda o: o["facts"]["work_authorization"].update(status=5), "facts.work_authorization.status"),
+            (lambda o: o["facts"]["work_authorization"].update(sponsorship_later="no"), "facts.work_authorization.sponsorship_later"),
             (lambda o: o.update(setup=[]), "setup: expected an object"),
             (lambda o: o.update(setup={"declined": "x"}), "setup.declined"),
         ]

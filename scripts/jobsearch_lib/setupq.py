@@ -661,8 +661,9 @@ def normalise(q, value, prof, table):
 
 
 # Lists a form answer reads as "everything else is No": a later answer adds to them, it never silently drops an entry. To remove
-# entries give {"replace": [...]}. The flag that declares the list complete is cleared when the list changes after it was given.
-MERGED_LISTS = {"languages": "languages_complete", "skills": "skills_complete", "work_auth_countries": "work_auth_complete", "referees": None}
+# entries give {"replace": [...]}. The answers that were given about the whole list (that it is complete, that no listed country will need a
+# sponsor) are cleared when the list changes after they were given.
+MERGED_LISTS = {"languages": ("languages_complete",), "skills": ("skills_complete",), "work_auth_countries": ("work_auth_complete", "work_auth_sponsorship_later"), "referees": ()}
 
 
 def _list_key(item):
@@ -720,9 +721,8 @@ def apply_answers(prof, answers, qs, table, today=None):
             if not replace:
                 new = _merge_list(before, new)
                 assignments = [(path, new)]
-            flag = by.get(MERGED_LISTS[qid])
-            if flag and flag["id"] not in answers and {_list_key(x) for x in new} != {_list_key(x) for x in before or []}:
-                assignments.append((flag["path"], None))
+            if {_list_key(x) for x in new} != {_list_key(x) for x in before or []}:
+                assignments += [(by[f]["path"], None) for f in MERGED_LISTS[qid] if f in by and f not in answers]
         _assign(prof, assignments)
         if not isinstance(prof.get("setup"), dict):
             prof["setup"] = {}
