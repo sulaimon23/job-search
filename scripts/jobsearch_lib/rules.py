@@ -943,7 +943,7 @@ _NARRATIVE_SENSITIVE_RX = re.compile(
     r"remunerat|\bwages?\b|\bpay\b|\bpaid\b|\b(day|daily|hourly|monthly|annual)\s+rate\b|\brate\s+expect|\bctc\b|\bbudget\b|\bequity\b|"
     r"notice\s+period|\byour\s+availab|available\s+to\s+(start|join|work)|start\s+date|(when|how\s+soon)\s+(can|could|would)\s+you\s+(start|join)|"
     r"relocat|\breferences?\b|referee|referr|\bbank\b|\btax\b|social\s+security|\bssn\b|national\s+id|\bnin\b|password|"
-    r"e-?mail|phone\s+number|agree(ments?)?\b|consent|certif(y|ied\s+that)|acknowledge|"
+    r"e-?mail|phone\s+number|\bagree(ments?)?\b|consent|certif(y|ied\s+that)|acknowledge|"
     r"\bearn|\bote\b|\bpackage\b|\bbonus|currently\s+make|dismiss|\bgaps?\b|obligation|restrict|work\s+status|\baccurate\b|\bbegin\b|"
     r"new\s+(opportunit|role|job|position|challenge)|next\s+(role|job|position|opportunit)|(move|moving)\s+on\b|last\s+(role|job|position)\s+end|"
     r"two\s+people|who\s+can\s+(speak|vouch)|(former|previous|current|past)\s+(employer|company|boss)|live\s+with|\bpersonal\s+(life|situation|circumstance)|"
@@ -958,11 +958,16 @@ _GENERATE_TOPIC_RX = re.compile(
     r"user\s+(experience|interface)s?|learn(ed|ing)?|impact|contribut\w*|collaborat\w*)\b|"
     r"\bwhy\b.*\b(us|join\w*|interest\w*|appl(y|ied|ying)|(this|the|our)\s+(role|position|company|team|opportunity|job|mission)|good\s+fit|fit\s+for|work\s+(at|with|for)|excite\w*|choose|want)\b|"
     r"\bwhat\b.*\b(interests?|excites?|attracts?|motivates?|draws?|drew|appeals?|inspires?)\b|\b(interest\w*|excite\w*)\s+(in|about|you)\b|"
+    r"\b(what|which)\s+(specifically\s+|exactly\s+)?(about|in)\s+(this|the|our)\s+(role|position|company|opportunity|job|team|mission)\b.{0,80}\b(fit|aligns?|appeal\w*|attract\w*|excit\w*|interest\w*)\b|"
+    r"\bdisagree\s+with\b|"
     r"\b(good|great|right|strong)\s+(fit|candidate|match)\b|\breasons?\s+(for|to)\s+(apply\w*|join\w*)\b|\banything\s+(else|you)\b|"
     r"\babout\s+(you|me)\s*$|\b(message|summary|comments?|additional\s+(information|details|notes)|introduc\w*|bio(graphy)?|cover\s+(note|letter)|pitch|motivation\w*|headline)\b", re.I)
 # a one-line text field is a question only when it reads like one ("Discord handle" and "Employee ID" do not)
 _FREE_TEXT_PROMPT_RX = re.compile(r"\?\s*$|^(what|why|how|which|where|describe|tell|explain|share|discuss|give|list|walk|outline|summari[sz]e|briefly|please|in\s+\w+)\b", re.I)
 _COUNT_QUESTION_RX = re.compile(r"\bhow\s+(many|much|long|often|soon)\b|\bnumber\s+of\b|\byears?\s+of\b|\bscale\s+(of|from)\b|\brate\s+your\b|\b(link|url|username|handle)\b", re.I)
+
+
+_WHY_EMPLOYER_RX = re.compile(r"Why\s+[A-Z][\w.&'\u2019-]*(?:\s+[A-Z][\w.&'\u2019-]*){0,2}\s*\??")
 
 
 def free_text_question(label, nl, kind, options):
@@ -972,8 +977,10 @@ def free_text_question(label, nl, kind, options):
         return False
     if _NARRATIVE_SENSITIVE_RX.search(nl) or _THIRD_PARTY_PERSON_RX.search(nl) or _COUNT_QUESTION_RX.search(nl):
         return False
-    if not _GENERATE_TOPIC_RX.search(nl):
+    if not (_GENERATE_TOPIC_RX.search(nl) or _WHY_EMPLOYER_RX.fullmatch(re.sub(r"\s+", " ", str(label)).strip())):
         return False
+    if _WHY_EMPLOYER_RX.fullmatch(re.sub(r"\s+", " ", str(label)).strip()):
+        return True
     return kind == "textarea" and len(nl.split()) >= 2 or bool(len(nl.split()) >= 4 and _FREE_TEXT_PROMPT_RX.search(label))
 
 
@@ -1057,8 +1064,11 @@ _AI_DECLARATION_RX = re.compile(
     r"\b(answers?|responses?|application|work)\b[^.?!]{0,40}\b(are|is|were|was|be)\s+(entirely\s+|solely\s+)?(my|your)\s+own\b" % (_AI_TOOL, _AI_TOOL), re.I)
 
 
+_DO_NOT_USE_AI_RX = re.compile(r"\b(?:do\s+not|don.?t|never|please\s+(?:do\s+not|don.?t)|no)\s+(?:use|using|rely\s+on)\s+(?:of\s+)?" + _AI_TOOL, re.I)
+
+
 def ai_declaration(label):
-    return bool(_AI_DECLARATION_RX.search(label or ""))
+    return bool(_AI_DECLARATION_RX.search(label or "") or _DO_NOT_USE_AI_RX.search(label or ""))
 
 
 _LINK_WORDS = (("github", r"\bgit\s?hub\b"), ("linkedin", r"\blinked\s?in\b"), ("portfolio", r"\bportfolio\b|\b(personal\s+)?website\b"))
