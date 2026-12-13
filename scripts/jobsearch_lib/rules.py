@@ -2858,6 +2858,44 @@ def _fact_skill_threshold_v2(nl, facts):
     return ("value", "Yes") if all(meets(s) for s in states) else ("value", "No") if any(below(s) for s in states) else None
 
 
+_COMPOUND_EXP_RX = re.compile(
+    r"(?:(?:do|did)\s+you\s+have\s+|have\s+you\s+(?:got\s+|had\s+)?)?(?P<q>at\s+least\s+|a\s+minimum\s+of\s+|minimum\s+(?:of\s+)?|more\s+than\s+|over\s+)?"
+    r"(?P<n>\d+(?:\.\d+)?)\s*(?P<plus>\+)?\s*(?:or\s+more\s+)?(?:years?|yrs?)\s+(?:of\s+)?(?:(?:professional|relevant|commercial|industry|full-time|hands-on|practical|total)\s+)*"
+    r"(?:(?:software\s+(?:engineering|development)|programming|engineering|development)\s+)?experience\s*,?\s*(?:including|with|that\s+includes|incl\.?)\s+"
+    r"(?:(?:substantial|significant|strong|solid|proven|hands-on|extensive|real|professional|commercial|demonstrable)\s+)*(?:experience\s+(?:in|with)\s+)?(?P<d>.+)")
+_COMPOUND_DOMAIN_RXS = (
+    (re.compile(r"(?:building\s+|developing\s+|shipping\s+|working\s+on\s+)?(?:(?:production|modern|complex|large-scale|web)\s+)*(?:front[\s-]?end|ui)(?:\s+(?:web\s+)?(?:development|engineering|applications?|apps?))?"), ("frontend",)),
+    (re.compile(r"(?:building\s+|developing\s+|shipping\s+|working\s+on\s+)?(?:(?:production|modern|complex|large-scale|web)\s+)*back[\s-]?end(?:\s+(?:development|engineering|services?|systems?))?"), ("backend",)),
+    (re.compile(r"(?:building\s+|developing\s+|shipping\s+|working\s+on\s+)?(?:(?:production|modern|complex|large-scale)\s+)*full[\s-]?stack(?:\s+(?:development|engineering|applications?|apps?))?"), ("fullstack",)),
+    (re.compile(r"(?:building\s+|developing\s+|shipping\s+|working\s+on\s+|delivering\s+)?(?:(?:production|modern|complex|large-scale|commercial)\s+)*web\s+(?:applications?|apps?|development|products?)"),
+     ("frontend", "fullstack", "backend")),
+)
+
+
+def _fact_compound_experience(nl, facts):
+    """"N years of professional software engineering experience, including substantial frontend development": Yes only when the total reaches N and
+    the named domain is stated or CV-derived with at least N years; web applications count frontend, fullstack or backend. Never No."""
+    core = _lead(nl)
+    m = _COMPOUND_EXP_RX.fullmatch(core)
+    if not m or re.search(r"\b(manag|lead|led|supervis|mentor)\w*", core):
+        return None
+    need = float(m.group("n"))
+    strict = bool(m.group("q")) and m.group("q").split()[0] in ("more", "over") and not m.group("plus")
+    ok = (lambda y: y > need) if strict else (lambda y: y >= need)
+    ty = finite_number(facts.get("_total_years"))
+    if ty is None or not ok(ty):
+        return None
+    d = m.group("d").strip()
+    for rx, domains in _COMPOUND_DOMAIN_RXS:
+        if rx.fullmatch(d):
+            for dom in domains:
+                st = _tech_state(dom, facts)
+                if st[0] == "known" and st[1] is not None and ok(st[1]):
+                    return ("value", "Yes")
+            return None
+    return None
+
+
 def _fact_skill_years_complete(nl, facts):
     techs = _label_techs(nl)
     if len(techs) == 1 and _tech_state(techs[0], facts)[0] == "absent":
@@ -3470,6 +3508,7 @@ def _topic_answer(label, nl, kind, options, yes_no, facts, profile, form):
     fns = (lambda: _lang_answer(label, nl, kind, options, yes_no, facts),
            lambda: _multi_skill_answer(nl, kind, options, facts),
            lambda: _fact_skill_threshold_v2(nl, facts) if yes_no else None,
+           lambda: _fact_compound_experience(nl, facts) if yes_no else None,
            lambda: _fact_capability_complete(label, nl, facts) if yes_no and facts.get("skills_complete") is True else None,
            lambda: _fact_skill_years_complete(nl, facts) if not yes_no and facts.get("skills_complete") is True else None,
            lambda: _employment_answer(nl, facts) if yes_no else None,
