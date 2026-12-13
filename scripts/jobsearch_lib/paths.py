@@ -63,7 +63,9 @@ def user_config_dir(workspace):
 
 
 def cvs_dir(workspace):
-    return Path(workspace) / CVS_DIRNAME
+    d = Path(workspace) / CVS_DIRNAME
+    d.mkdir(exist_ok=True)
+    return d
 
 
 def config_path(name, workspace=None):
