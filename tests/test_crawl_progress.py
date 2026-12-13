@@ -50,7 +50,7 @@ class SourceProgressTests(ProgressBase):
         self.assertEqual(u["source"]["id"], "workafro")
         d = {q["query"]: q["last_page"] for q in u["queries"]}
         self.assertEqual(d["software engineer"], 2)
-        self.assertIn("frontend engineer", d)
+        self.assertIn("devops engineer", d)  # registry synonym of a role in the profile (the fixture candidate has no frontend CV)
 
     def test_exhausted_query_skipped_then_reserved_after_window(self):
         self.upd("--status", "in_progress", "--query", "frontend", "--last-page", "9", "--exhausted")

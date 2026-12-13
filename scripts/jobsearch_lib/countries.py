@@ -1,5 +1,6 @@
 """Country normalisation: ISO2, ISO3 or English name -> ISO2 (BUILD-SPEC 8E)."""
 import re
+import unicodedata
 
 from .paths import REPO_ROOT, load_json_file
 
@@ -29,6 +30,32 @@ ALIASES = {
     "uae": "AE", "emirates": "AE", "the netherlands": "NL", "holland": "NL", "south korea": "KR", "korea": "KR", "north korea": "KP",
     "russia": "RU", "czechia": "CZ", "ivory coast": "CI", "cote d'ivoire": "CI", "drc": "CD", "dr congo": "CD", "viet nam": "VN",
     "federal republic of nigeria": "NG", "naija": "NG", "turkiye": "TR", "eswatini": "SZ", "swaziland": "SZ", "burma": "MM",
+    "czech republic": "CZ", "cape verde": "CV", "russian federation": "RU", "bosnia": "BA", "trinidad": "TT", "holy see": "VA", "burkina": "BF",
+    "united arab emirates": "AE", "republic of korea": "KR", "rok": "KR", "republic of ireland": "IE", "eire": "IE", "hong kong sar": "HK",
+    "peoples republic of china": "CN", "prc": "CN", "mainland china": "CN", "taiwan roc": "TW", "republic of china": "TW", "vietnam": "VN",
+    "congo kinshasa": "CD", "democratic republic of the congo": "CD", "congo brazzaville": "CG", "republic of the congo": "CG", "cabo verde": "CV",
+    "east timor": "TL", "macedonia": "MK", "north macedonia": "MK", "palestine": "PS", "state of palestine": "PS", "the gambia": "GM", "bahamas": "BS",
+    "the bahamas": "BS", "micronesia": "FM", "brunei darussalam": "BN", "laos": "LA", "lao pdr": "LA", "syria": "SY", "iran": "IR", "moldova": "MD",
+    "tanzania": "TZ", "bolivia": "BO", "venezuela": "VE", "kyrgyz republic": "KG", "slovak republic": "SK", "usa": "US", "gb": "GB",
+    # native-language names of common countries
+    "deutschland": "DE", "allemagne": "DE", "alemania": "DE", "alemanha": "DE", "germania": "DE", "osterreich": "AT", "autriche": "AT", "schweiz": "CH",
+    "suisse": "CH", "svizzera": "CH", "suiza": "CH", "brasil": "BR", "bresil": "BR", "brasilien": "BR", "espana": "ES", "spanien": "ES", "espagne": "ES",
+    "france": "FR", "frankreich": "FR", "francia": "FR", "italia": "IT", "italien": "IT", "italie": "IT", "nederland": "NL", "pays bas": "NL",
+    "paises bajos": "NL", "paises baixos": "NL", "belgie": "BE", "belgique": "BE", "belgien": "BE", "belgica": "BE", "polska": "PL", "polen": "PL",
+    "pologne": "PL", "polonia": "PL", "portugal": "PT", "sverige": "SE", "suede": "SE", "schweden": "SE", "suecia": "SE", "norge": "NO", "danmark": "DK",
+    "suomi": "FI", "finlande": "FI", "irlande": "IE", "irlanda": "IE", "irland": "IE", "royaume uni": "GB", "reino unido": "GB", "vereinigtes konigreich": "GB",
+    "regno unito": "GB", "estados unidos": "US", "etats unis": "US", "vereinigte staaten": "US", "stati uniti": "US", "eeuu": "US", "ee uu": "US",
+    "mexique": "MX", "mexiko": "MX", "japon": "JP", "japan": "JP", "nippon": "JP", "giappone": "JP", "china": "CN", "chine": "CN", "cina": "CN",
+    "india": "IN", "inde": "IN", "indien": "IN", "bharat": "IN", "turquie": "TR", "turkei": "TR", "turquia": "TR", "grece": "GR", "griechenland": "GR",
+    "grecia": "GR", "tschechien": "CZ", "republique tcheque": "CZ", "republica checa": "CZ", "afrique du sud": "ZA", "sudafrica": "ZA",
+    "sudafrika": "ZA", "africa do sul": "ZA", "kenia": "KE", "agypten": "EG", "egypte": "EG", "egipto": "EG", "emirats arabes unis": "AE",
+    "emiratos arabes unidos": "AE", "vereinigte arabische emirate": "AE", "arabie saoudite": "SA", "arabia saudita": "SA", "saudi arabia": "SA",
+    "singapour": "SG", "singapur": "SG", "coree du sud": "KR", "corea del sur": "KR", "sudkorea": "KR", "hanguk": "KR", "nouvelle zelande": "NZ",
+    "neuseeland": "NZ", "nueva zelanda": "NZ", "nova zelandia": "NZ", "australie": "AU", "australien": "AU", "kanada": "CA", "russie": "RU",
+    "russland": "RU", "rusia": "RU", "russia": "RU", "ukraine": "UA", "ucrania": "UA", "ucrania ": "UA", "rumanien": "RO", "roumanie": "RO", "rumania": "RO",
+    "ungarn": "HU", "hongrie": "HU", "hungria": "HU", "cote divoire": "CI", "elfenbeinkuste": "CI", "costa do marfim": "CI", "costa de marfil": "CI",
+    "nigeria": "NG", "nigerie": "NG", "ghana": "GH", "maroc": "MA", "marokko": "MA", "marruecos": "MA", "tunisie": "TN", "tunesien": "TN",
+    "argelia": "DZ", "algerie": "DZ", "algerien": "DZ", "cameroun": "CM", "kamerun": "CM", "senegal": "SN", "ethiopie": "ET", "athiopien": "ET",
 }
 _NAMES = None
 
@@ -52,9 +79,11 @@ def _names():
 
 
 def _key(s):
-    s = str(s).strip().lower()
+    s = str(s).strip().lower().replace("\u2019", "'").replace("\u00df", "ss").replace("\u00f8", "o").replace("\u0142", "l").replace("\u0131", "i")
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))  # "Côte d'Ivoire", "Türkiye", "España"
     s = re.sub(r"[^a-z0-9' ]+", " ", s)
-    return " ".join(s.split())
+    s = " ".join(s.split())
+    return s.replace("'", "") if s.startswith("cote d") else s
 
 
 def country_iso2(value):

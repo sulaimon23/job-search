@@ -92,9 +92,49 @@ def _src(row):
     return d
 
 
+def _row_extra(row):
+    if isinstance(row, dict):
+        return row.get("extra") if isinstance(row.get("extra"), dict) else (db.jload(row.get("extra_json"), {}) or {})
+    try:
+        return db.jload(row["extra_json"], {}) or {}
+    except (IndexError, KeyError):  # a row selected without extra_json
+        return {}
+
+
 def _in_locality(row, locality):
-    """Locality only hides a source from `source next`; its status in the DB is never changed."""
-    return locality is None or localitymod.source_allowed(locality, row["region"], row["country"])
+    """Locality only hides a source from `source next`; its status in the DB is never changed. A source tagged for software
+    professions (registry ``professions``) is also hidden from a candidate who has no software role, and a source tagged with
+    ``countries`` (a board for one part of a region, e.g. Latin America) is offered only when one of them is in the locality."""
+    if locality is None:
+        return True
+    extra = _row_extra(row)
+    if locality.get("software") is False and "software" in (extra.get("professions") or ()):
+        return False
+    if not locality["worldwide"] and isinstance(extra.get("countries"), list) and extra["countries"]:
+        return any(localitymod.country_allowed(locality, c) for c in extra["countries"])
+    return localitymod.source_allowed(locality, row["region"], row["country"])
+
+
+def hidden_sources(conn, locality):
+    """Ids of sources still to serve that the candidate's locality or profession hides: counted once in `run next`'s final answer."""
+    if locality is None:
+        return []
+    return [r["id"] for r in conn.execute("SELECT * FROM sources WHERE status IN ('pending','in_progress') AND kind IN ('job_board','employer','ats') ORDER BY seq, id")
+            if not _in_locality(r, locality)]
+
+
+def _is_url(t):
+    return str(t).strip().lower().startswith(("http://", "https://"))
+
+
+def source_terms(own, default_terms):
+    """Terms to search a source with. A source's own terms win, except that the candidate's explicit ``target_roles`` (or any
+    roles of a non-software candidate) replace the registry's software-flavoured ones; URL terms are the source's pages, never replaced."""
+    own = list(own or [])
+    if own and getattr(default_terms, "from_profile", False) and not any(_is_url(t) for t in own) \
+            and (getattr(default_terms, "explicit", False) or not getattr(default_terms, "software", True)):
+        return list(default_terms)
+    return own or list(default_terms or [])
 
 
 def _unpark_due(conn):
@@ -131,7 +171,7 @@ def source_park(conn, sid, reason=None, days=SOURCE_PARK_DAYS):
 def source_queries(conn, row, default_terms):
     """The source's search terms with their resume page, minus queries that ran out of pages within QUERY_EXHAUSTED_DAYS.
     Returns (queries, all_exhausted); ``all_exhausted`` is only True when the source has terms and every one is exhausted."""
-    terms = db.jload(row["search_terms_json"], []) or list(default_terms or [])
+    terms = source_terms(db.jload(row["search_terms_json"], []), default_terms)
     prog = {r["query"]: r for r in conn.execute("SELECT * FROM source_progress WHERE source_id=?", (row["id"],))}
     cutoff = db.iso(db.utcnow() - datetime.timedelta(days=QUERY_EXHAUSTED_DAYS))
     out = []
@@ -161,7 +201,7 @@ def _eligible_sources(conn, kind, include_blocked, locality, default_terms=None)
 
 def _next_payload(conn, row, default_terms, remaining):
     s = _src(row)
-    terms = s["search_terms"] or list(default_terms or [])
+    terms = source_terms(s["search_terms"], default_terms)
     queries = source_queries(conn, row, default_terms)[0]
     return {"found": True, "source": s, "last_page": s["last_page"], "resumed": s["status"] == "in_progress", "search_terms": terms,
             "queries": queries, "resume": queries[0] if queries else None,

@@ -29,7 +29,10 @@
    "notes": "a16z talent network (static Astro site, ~50 cards per page). Never open cards in the browser: run `job prefetch` per listing page, which reads each detail page's JobPosting JSON-LD over HTTP (applicantLocationRequirements is decisive for geography) and rejects what is clearly ineligible. Apply on the linked ATS (ashby, greenhouse, lever, workable...) only for the returned candidates. search_terms are the listing URLs, so `source update --query <listing url> --last-page N` keeps per-listing page progress.",
    "fetch": "http_jsonld",
    "pagination": "?page=N",
-   "card_pattern": "^/jobs/[a-z0-9-]+-[0-9a-f]{8}$"
+   "card_pattern": "^/jobs/[a-z0-9-]+-[0-9a-f]{8}$",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "remoteok",
@@ -59,7 +62,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": ""
+   "notes": "",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "remoteyeah",
@@ -89,7 +95,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Remote-only software engineering board. Check region eligibility on each listing."
+   "notes": "Remote-only software engineering board. Check region eligibility on each listing.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "wellfound",
@@ -120,7 +129,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Often login-walled for applying: read public listings, skip apply if login/account required."
+   "notes": "Often login-walled for applying: read public listings, skip apply if login/account required.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "levelsfyi",
@@ -150,7 +162,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Listings carry salary data: use it for the compensation floor, but verify on the employer page. Filters for remote/location/title are on the page. Apply links go to the employer/ATS: follow them. If login is required to view or apply, skip."
+   "notes": "Listings carry salary data: use it for the compensation floor, but verify on the employer page. Filters for remote/location/title are on the page. Apply links go to the employer/ATS: follow them. If login is required to view or apply, skip.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "ycombinator",
@@ -204,7 +219,10 @@
     "open_who_wants_to_be_hired_thread",
     "follow_apply_link"
    ],
-   "notes": "Current monthly 'Ask HN: Who is hiring?' thread: read all comments (all pages). Also the 'Who wants to be hired?' thread for employers browsing. Verify remote/region eligibility per comment."
+   "notes": "Current monthly 'Ask HN: Who is hiring?' thread: read all comments (all pages). Also the 'Who wants to be hired?' thread for employers browsing. Verify remote/region eligibility per comment.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "workingnomads",
@@ -267,7 +285,10 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Global remote frontend board with an Africa page. The listing URL is a known example vacancy; verify it is still open before using."
+   "notes": "Global remote frontend board with an Africa page. The listing URL is a known example vacancy; verify it is still open before using.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "myjobmag",
@@ -298,7 +319,10 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Frontend jobs-by-title page; also check other title pages (react, angular, software engineer) via site navigation."
+   "notes": "Frontend jobs-by-title page; also check other title pages (react, angular, software engineer) via site navigation.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "workafro",
@@ -427,7 +451,10 @@
     "follow_employer_link"
    ],
    "metadata_reliability": "low",
-   "notes": "Country-specific (NG) software-engineering remote listing page included. Board metadata (geography, title) has been inaccurate: verify everything on the employer page."
+   "notes": "Country-specific (NG) software-engineering remote listing page included. Board metadata (geography, title) has been inaccurate: verify everything on the employer page.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "abl-jobs",
@@ -458,7 +485,10 @@
     "open_listing",
     "follow_employer_link"
    ],
-   "notes": "Country-specific (NG) software-engineering field listing."
+   "notes": "Country-specific (NG) software-engineering field listing.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "eures",
@@ -737,7 +767,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Polish IT board; salary ranges usually shown."
+   "notes": "Polish IT board; salary ranges usually shown.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "startupjobs-cz",
@@ -768,7 +801,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": ""
+   "notes": "",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "net-empregos",
@@ -860,7 +896,27 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "LATAM-focused; many remote roles restricted to LATAM residents."
+   "notes": "LATAM-focused; many remote roles restricted to LATAM residents.",
+   "professions": [
+    "software"
+   ],
+   "countries": [
+    "AR",
+    "BO",
+    "BR",
+    "CL",
+    "CO",
+    "CR",
+    "EC",
+    "MX",
+    "PE",
+    "PY",
+    "UY",
+    "VE",
+    "PA",
+    "GT",
+    "DO"
+   ]
   },
   {
    "id": "torre",
@@ -921,7 +977,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Filter visa sponsorship / relocation support."
+   "notes": "Filter visa sponsorship / relocation support.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "tokyodev",
@@ -952,7 +1011,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Filter visa sponsorship / relocation support."
+   "notes": "Filter visa sponsorship / relocation support.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "mycareersfuture",
@@ -1014,7 +1076,25 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Middle East and North Africa."
+   "notes": "Middle East and North Africa.",
+   "countries": [
+    "AE",
+    "SA",
+    "QA",
+    "KW",
+    "BH",
+    "OM",
+    "JO",
+    "LB",
+    "EG",
+    "IQ",
+    "MA",
+    "TN",
+    "DZ",
+    "LY",
+    "PS",
+    "YE"
+   ]
   },
   {
    "id": "gulftalent",
@@ -1045,7 +1125,15 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Gulf states."
+   "notes": "Gulf states.",
+   "countries": [
+    "AE",
+    "SA",
+    "QA",
+    "KW",
+    "BH",
+    "OM"
+   ]
   },
   {
    "id": "jobstreet-my",
@@ -1109,7 +1197,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Sponsorship-focused search pages. SEEK applications usually need a SEEK login: read listings, follow to employer apply page, skip if login required."
+   "notes": "Sponsorship-focused search pages. SEEK applications usually need a SEEK login: read listings, follow to employer apply page, skip if login required.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "seek-nz",
@@ -1626,7 +1717,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Frontend-specific board; narrow focus but high relevance to frontend profiles."
+   "notes": "Frontend-specific board; narrow focus but high relevance to frontend profiles.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "weworkremotely",
@@ -1656,7 +1750,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "One of the largest remote-only job boards; high listing volume and direct apply links."
+   "notes": "One of the largest remote-only job boards; high listing volume and direct apply links.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "remotive",
@@ -1686,7 +1783,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Curated remote software jobs; listings link to the employer's own apply flow."
+   "notes": "Curated remote software jobs; listings link to the employer's own apply flow.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "himalayas",
@@ -1776,7 +1876,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Remote developer job board with category and salary filters."
+   "notes": "Remote developer job board with category and salary filters.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "landing-jobs",
@@ -1808,7 +1911,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "European tech job board (Portugal-founded, wider EU coverage); some listings require a Landing.jobs profile to apply, skip those."
+   "notes": "European tech job board (Portugal-founded, wider EU coverage); some listings require a Landing.jobs profile to apply, skip those.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "builtin",
@@ -1840,7 +1946,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Major US tech job board covering most metro tech hubs plus a remote filter; listings link to the employer's own ATS."
+   "notes": "Major US tech job board covering most metro tech hubs plus a remote filter; listings link to the employer's own ATS.",
+   "professions": [
+    "software"
+   ]
   },
   {
    "id": "speedrun-companies",

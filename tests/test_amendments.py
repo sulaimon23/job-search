@@ -82,7 +82,8 @@ class RulesStrictTypingTests(BaseCase):
 
     def test_work_authorization_flag(self):
         for val in (True, "false", "no", 0, None):
-            self.assertCode(self.ev(geo={"accepted_countries": ["NG"], "requires_existing_work_authorization": val}), "SKIPPED_WORK_AUTH_REQUIRED")
+            # DE: the candidate is authorised in NG only (facts.work_authorization.countries), so a requirement about NG would be met
+            self.assertCode(self.ev(geo={"accepted_countries": ["DE"], "role_country": "DE", "requires_existing_work_authorization": val}), "SKIPPED_WORK_AUTH_REQUIRED")
         self.assertEqual(self.ev(geo={"accepted_countries": ["NG"], "requires_existing_work_authorization": False})["decision"], "proceed")
 
     def test_country_lists_accept_iso3_names_and_bare_strings(self):

@@ -6,7 +6,7 @@ import re
 from . import audit as auditmod
 from . import cv as cvmod
 from . import screen, triage
-from . import db, fx as fxmod, locality as localitymod, ops, registry, rules
+from . import db, fx as fxmod, locality as localitymod, ops, registry, roles as roles_mod, rules
 from . import watch as watchmod
 from .paths import UsageError
 
@@ -555,6 +555,15 @@ def _selection(ctx):
         return None
 
 
+def _software_candidate(ctx, sel=None):
+    """cv.title_off_discipline is written for software titles ("names no engineering role" ends a job): it is only applied to a
+    candidate who has a software role. For anyone else the title alone never decides; the description is judged by the triage agent."""
+    try:
+        return roles_mod.is_software(_profile(ctx), sel)
+    except (OSError, ValueError):
+        return True
+
+
 def _title_score(title, sel):
     """Best CV score of a title alone (0 when cv-selection.json is unusable): how squarely the vacancy sits in the user's field."""
     try:
@@ -571,7 +580,7 @@ def _triage_backlog(ctx, run_id, sel):
     """Skip stored NEW jobs whose title alone puts them outside every CV (cv.title_off_discipline), without a browser agent:
     a "Staff Security Engineer" stored by a prefetch crawl must not cost a dispatch to be told it is not a frontend role.
     Only jobs no agent has scored yet (empty technical_fit) are judged. Returns the skipped jobs."""
-    if sel is None:
+    if sel is None or not _software_candidate(ctx, sel):
         return []
     out = []
     rows = ctx.conn.execute("SELECT job_id, title, employer, job_url, application_url, source_id, country FROM opportunities WHERE status='NEW' "
@@ -592,7 +601,7 @@ def requalify_titles(ctx, dry_run=False):
     """`requalify` companion: jobs skipped from their title alone (prefetch or backlog triage) are re-judged against the
     CURRENT cv-selection.json and go back to NEW when a CV now covers the title. A job an agent scored is never touched."""
     sel = _selection(ctx)
-    if sel is None:
+    if sel is None or not _software_candidate(ctx, sel):
         return []
     conn = ctx.conn
     out = []
@@ -693,7 +702,8 @@ def _country_unit(ctx, run_id, locality):
             return 0
         return 1 if home["region"] and (c["region"] or "").lower() == home["region"] else 2
     cands.sort(key=rank)  # stable: ISO order inside a rank
-    boards = [ops._src(r) for r in conn.execute("SELECT * FROM sources WHERE kind='job_board' AND status NOT IN ('blocked','skipped') ORDER BY seq, id")]
+    boards = [ops._src(r) for r in conn.execute("SELECT * FROM sources WHERE kind='job_board' AND status NOT IN ('blocked','skipped') ORDER BY seq, id")
+              if ops._in_locality(r, locality)]
     for c in cands:
         reg = (c["region"] or "").lower()
         pick = next((s for s in boards if (s["region"] or "").lower() == reg and reg and (not s["country"] or s["country"].upper() == c["iso2"])), None)
@@ -702,8 +712,10 @@ def _country_unit(ctx, run_id, locality):
         if pick is None:
             continue
         row = conn.execute("SELECT portals_json FROM countries WHERE iso2=?", (c["iso2"],)).fetchone()
+        lt = registry.local_language_terms(ctx.registry_dir, c["iso2"], ctx.workspace)
         return {"action": "country", "country": c["iso2"], "country_name": c["name"], "country_status": c["status"], "source": pick,
-                "national_portals": db.jload(row["portals_json"], []) if row else []}
+                "national_portals": db.jload(row["portals_json"], []) if row else [],
+                **({"local_language_terms": lt} if lt else {})}
     return None
 
 
@@ -727,7 +739,7 @@ def next_unit(ctx, mode, run_id):
         extra["triaged"] = {"skipped": len(triaged), "code": "SKIPPED_TECHNICAL_MISMATCH", "sample": triaged[:5],
                             "line": "%d stored jobs skipped without a browser: the title is outside every CV (%s)"
                                     % (len(triaged), "; ".join(sorted({t["why"] for t in triaged})))}
-    terms = registry.default_search_terms(ctx.registry_dir)
+    terms = registry.default_search_terms(ctx.registry_dir, ctx.workspace)
     locality = _locality(ctx)
     excluded = _excluded_sources(conn, run_id)
     locked = [0]
@@ -816,6 +828,9 @@ def next_unit(ctx, mode, run_id):
         unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
         return unit
     out = {"action": "done", "locked_sources": locked[0], "parked_sources": sorted(excluded)}
+    hidden = ops.hidden_sources(conn, locality)
+    if hidden:  # sources this candidate cannot use (other regions, other professions): one count, never one line per source
+        out["sources_not_offered"] = {"count": len(hidden), "reason": "outside the candidate's locality or profession"}
     out.update(extra)
     return out
 

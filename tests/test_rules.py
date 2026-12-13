@@ -163,7 +163,8 @@ class RuleTests(BaseCase):
         self.assertEqual(self.ev(form={"fields": [{"label": "Cover letter", "required": False, "kind": "file"}]})["decision"], "proceed")
 
     def test_country_specific_work_authorisation(self):
-        g = {"work_mode": "remote", "accepted_countries": ["NG"], "requires_existing_work_authorization": True}
+        # authorisation in DE is not authorisation in NG (the candidate's own country, the only one in facts.work_authorization)
+        g = {"work_mode": "remote", "accepted_countries": ["DE"], "role_country": "DE", "requires_existing_work_authorization": True}
         self.assertSkip(self.ev(geo=g), "SKIPPED_WORK_AUTH_REQUIRED")
 
     def test_us_residents_only_remote(self):

@@ -100,7 +100,7 @@ def _fx_fn(ctx):
 # ------------------------------------------------------------------ handlers
 def h_init(ctx, a, j):
     conn = ctx.conn
-    counts, errors, missing = registry.seed(conn, ctx.registry_dir)
+    counts, errors, missing = registry.seed(conn, ctx.registry_dir, ctx.workspace)
     try:
         registry.load_excluded(ctx.registry_dir)
     except (IOError, OSError, ValueError) as exc:
@@ -120,7 +120,7 @@ _SETUP_MESSAGE = ("Setup required: put your CV PDF(s) in <workspace>/cvs/ and ru
 def h_preflight(ctx, a, j):
     mode = a.mode
     conn = ctx.conn
-    counts, errors, missing = registry.seed(conn, ctx.registry_dir)
+    counts, errors, missing = registry.seed(conn, ctx.registry_dir, ctx.workspace)
     try:
         registry.load_excluded(ctx.registry_dir)
     except (IOError, OSError, ValueError) as exc:
@@ -322,9 +322,9 @@ def h_source_next(ctx, a, j):
     if not a.claim:
         if a.owner is not None or a.ttl is not None:
             raise UsageError("--owner/--ttl only apply with --claim")
-        return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+        return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir, ctx.workspace), a.include_blocked, _locality(ctx)), 0
     ttl = ops.SOURCE_LOCK_TTL if a.ttl is None else a.ttl
-    return ops.source_claim_next(ctx.conn, a.kind, a.owner, ttl, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+    return ops.source_claim_next(ctx.conn, a.kind, a.owner, ttl, registry.default_search_terms(ctx.registry_dir, ctx.workspace), a.include_blocked, _locality(ctx)), 0
 
 
 def h_source_release(ctx, a, j):

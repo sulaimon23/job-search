@@ -94,7 +94,7 @@ class HomeCountryTests(BaseCase):
                       timezone={"name": "Europe/Berlin", "utc_offset_hours": 1})
         base = {"work_mode": "remote", "accepted_countries": ["DE"]}
         self.assertEqual(self.ev(dict(base, timezone_utc_min=-1, timezone_utc_max=3))["decision"], "proceed")
-        write_profile(self.env, timezone={"utc_offset_hours": -5})
+        write_profile(self.env, timezone={"name": "America/New_York", "utc_offset_hours": -5})  # the zone name decides: Berlin's +1/+2 no longer wins over a stated number
         self.assertEqual(self.ev(dict(base, timezone_utc_min=-1, timezone_utc_max=3))["code"], "SKIPPED_GEO_RESTRICTED")
         self.assertEqual(self.ev(dict(base, accepted_regions=["europe"], accepted_countries=[]))["decision"], "proceed")
 
