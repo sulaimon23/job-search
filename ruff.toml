@@ -1,0 +1,5 @@
+target-version = "py39"
+
+[lint]
+# Real bugs only: syntax errors, undefined names, unused imports/variables.
+select = ["E9", "F"]

@@ -1,5 +1,8 @@
 # job-search
 
+[![CI](https://github.com/sulaimon23/job-search/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sulaimon23/job-search/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Finds jobs, applies on employer and ATS pages, emails hiring contacts with your CV, and tracks everything. You only supply your CV.
 
 ## Quick start
@@ -45,4 +48,4 @@ While an agent works you get a progress line whenever something happens and one 
 
 ## More
 
-Details: [docs/USAGE.md](docs/USAGE.md). CLI: [docs/CLI.md](docs/CLI.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). MIT license.
+Details: [docs/USAGE.md](docs/USAGE.md). CLI: [docs/CLI.md](docs/CLI.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). MIT license.

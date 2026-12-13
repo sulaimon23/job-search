@@ -1,0 +1,51 @@
+name: Job source request
+description: Propose a job board, ATS or employer careers page to add to registry/job-sources.json.
+labels: [job-source, triage]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Source name
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Start URL
+      placeholder: https://example.com/jobs
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: [job_board, ats, employer]
+    validations:
+      required: true
+  - type: dropdown
+    id: region
+    attributes:
+      label: Region
+      options: [global, africa, americas, asia, europe, oceania]
+    validations:
+      required: true
+  - type: input
+    id: country
+    attributes:
+      label: Country (ISO2, blank if multi-country)
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Requirements
+      options:
+        - label: Listings are readable without logging in.
+          required: true
+        - label: No CAPTCHA or bot wall on search or listing pages.
+          required: true
+        - label: Not an excluded platform (Workday, Proxify, micro1, Mercor).
+          required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Search filters, pagination quirks, how reliable the listed location and pay are.
