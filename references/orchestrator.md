@@ -7,18 +7,19 @@ Read this file once at the start. The skill you are running adds only what is sp
 - Paths such as `references/..`, `scripts/..` and `docs/..` are relative to the repo root, not to the skill folder.
 - `JS` below is shorthand for `python3 scripts/jobsearch.py`, run from the repo root (the current directory; check `ls scripts/jobsearch.py`, else STOP and tell the user to start Claude Code in the cloned repo). Always spell the command out, ONE command per Bash call: no variables, chaining, pipes or inline scripts (zsh does not expand a `JS` variable). Pass JSON with `--json '<obj>'`. Every command prints one JSON object. Contract: `docs/CLI.md`.
 - All state goes through the CLI: no SQL, no hand edits of the database or xlsx.
-- Foreground only, with a timeout; no background or detached processes. One browser agent at a time, at most 2 subagents alive. Check `uptime` before heavy work; wait if load is above ~70% of cores.
+- Foreground only, with a timeout; no background or detached processes. One browser agent at a time, at most 2 subagents alive. Where `uptime` exists (macOS, Linux), check it before heavy work and wait if load is above ~70% of cores.
 
 ## Standing rules
 
-- Invoking the command is the user's instruction to run end to end. Never ask the user anything mid-run; never ask them to log in, create accounts, solve CAPTCHAs, enter passwords/MFA or buy anything. A step needing any of that is a skip (or the source is marked skipped/blocked); continue.
+- Invoking the command is the user's instruction to run end to end. The only questions are the setup questions below, asked once before the run starts. Never ask the user anything mid-run; never ask them to log in, create accounts, solve CAPTCHAs, enter passwords/MFA or buy anything. A step needing any of that is a skip (or the source is marked skipped/blocked); continue.
 - You orchestrate only: never search, fill forms or send mail yourself. The database is the source of truth: on disagreement with an agent summary believe the database and note the discrepancy.
 - Skips never stop the run.
 
 ## Preflight
 
-`JS preflight --mode <mode>`. Keep `run_id`, `route` (ordered phases and forbidden actions), `resume_checkpoint`, `email_quota_remaining`, `cv_status`, `cv_warnings`, `emails_as_drafts` (missing means true). `setup_required: true`: STOP, tell the user to put their CV PDF(s) in `<workspace>/cvs/` and run `/job-search-setup`.
+`JS preflight --mode <mode>`. Keep `run_id`, `route` (ordered phases and forbidden actions), `resume_checkpoint`, `email_quota_remaining`, `cv_status`, `cv_warnings`, `emails_as_drafts` (missing means true). `setup_required: true`: STOP, tell the user to put their CV PDF(s) in `<workspace>/cvs/` and run `/job-search-setup`. If the CLI answers `{"error": ...}` or exits non-zero, show the user its message word for word and STOP.
 
+- Setup gaps: `setup_gaps.required` or `setup_gaps.important` non-empty means the profile lacks facts that applications would otherwise park on. Before anything else, `JS setup questions`, then ask the user those questions ONCE: AskUserQuestion, at most 4 per call, each with a skip choice. A skipped question: `JS setup decline --id <id>`. The rest: `JS setup answer --json '{"answers":{"<id>":<value>}}'` (the value exactly as the user gave it; never fill in an answer for them). Then `JS input resolve` (it requeues parked jobs that are now answerable) and continue. Both lists empty: ask nothing. A declined question is not asked again.
 - Run only the route's phases, in order; never a forbidden action.
 - `resume_checkpoint.found`: resume at `resume_from` (`phase`, `source_id`, `page`, `next_action`; also `JS checkpoint load --mode <mode>`); never restart done/skipped sources.
 - CV warnings are not fatal: relay them in the report; a missing CV only skips the affected items (`SKIPPED_CV_UNAVAILABLE`, retryable).

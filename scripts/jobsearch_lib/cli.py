@@ -11,6 +11,7 @@ from . import cv as cvmod
 from . import maintenance
 from . import outreach as outreachmod
 from . import prefetch
+from . import setupq
 from . import screen, triage
 from . import step as stepmod
 from . import watch as watchmod
@@ -20,6 +21,10 @@ from .paths import UsageError
 
 MODES = ["run", "emails", "job-board"]
 KINDS = ["job_board", "employer", "ats", "outreach_linkedin", "outreach_people", "outreach_google", "email_tool"]
+
+
+# Commands that act on the candidate's profile: without a real config they would use the bundled example person, so they refuse.
+NEEDS_CONFIG = {("profile", "brief"), ("cv", "select"), ("run", "step"), ("input", "resolve"), ("outreach", "compose"), ("outreach", "record")}
 
 
 class JsonParser(argparse.ArgumentParser):
@@ -94,7 +99,7 @@ def _fx_fn(ctx):
 # ------------------------------------------------------------------ handlers
 def h_init(ctx, a, j):
     conn = ctx.conn
-    counts, errors, missing = registry.seed(conn, ctx.registry_dir)
+    counts, errors, missing = registry.seed(conn, ctx.registry_dir, ctx.workspace)
     try:
         registry.load_excluded(ctx.registry_dir)
     except (IOError, OSError, ValueError) as exc:
@@ -114,19 +119,25 @@ _SETUP_MESSAGE = ("Setup required: put your CV PDF(s) in <workspace>/cvs/ and ru
 def h_preflight(ctx, a, j):
     mode = a.mode
     conn = ctx.conn
-    counts, errors, missing = registry.seed(conn, ctx.registry_dir)
+    counts, errors, missing = registry.seed(conn, ctx.registry_dir, ctx.workspace)
     try:
         registry.load_excluded(ctx.registry_dir)
     except (IOError, OSError, ValueError) as exc:
         errors.append(str(exc))
     cfg = cvmod.config_status(ctx.workspace)
+    if cfg["using_example"]:  # nothing of the user's own yet: say so once, without CV or registry noise
+        return {"ok": False, "setup_required": True, "mode": mode, "setup_message": _SETUP_MESSAGE, "config": cfg, "workspace": str(ctx.workspace),
+                "errors": ["no personal config found in %s" % paths.user_config_dir(ctx.workspace)], "warnings": [_SETUP_MESSAGE],
+                "cv_status": {}, "cv_unavailable": [], "setup_gaps": setupq.gaps({}, ctx.registry_dir),
+                "parallel_browser_agents": configcheck.DEFAULT_PARALLEL_AGENTS, "emails_as_drafts": configcheck.DEFAULT_EMAILS_AS_DRAFTS}, 0
     try:
         prof = cvmod.load_profile(ctx.workspace)
     except (OSError, ValueError) as exc:
         return {"ok": False, "setup_required": True, "mode": mode, "config": cfg, "workspace": str(ctx.workspace),
                 "errors": ["cannot read candidate profile: %s" % exc], "setup_message": _SETUP_MESSAGE,
                 "parallel_browser_agents": configcheck.DEFAULT_PARALLEL_AGENTS,
-                "emails_as_drafts": configcheck.DEFAULT_EMAILS_AS_DRAFTS}, 0
+                "emails_as_drafts": configcheck.DEFAULT_EMAILS_AS_DRAFTS, "setup_gaps": setupq.gaps({}, ctx.registry_dir)}, 0
+    setup_gaps = setupq.gaps(prof, ctx.registry_dir)
     parallel, parallel_warning = configcheck.parallel_browser_agents(prof)
     drafts, drafts_warning = configcheck.emails_as_drafts(prof)
     ploc = prof.get("location") if isinstance(prof.get("location"), dict) else {}
@@ -146,18 +157,66 @@ def h_preflight(ctx, a, j):
         warnings.append(parallel_warning)
     if drafts_warning:
         warnings.append(drafts_warning)
-    if cfg["using_example"]:
-        errors = errors + ["no personal config found in %s (using bundled example files)" % paths.user_config_dir(ctx.workspace)]
+    placeholder = configcheck.example_copy(ctx.workspace)
+    if placeholder:
+        errors = errors + ["%s is still the unchanged example (placeholder person): run /job-search-setup" % ", ".join(placeholder)]
         warnings.append(_SETUP_MESSAGE)
     return {"ok": not errors, "mode": mode, "run_id": run_id, "route": routes.route(mode), "resume_checkpoint": cp,
             "email_quota_remaining": ops.email_quota(conn)["remaining"], "cv_status": cv_status, "cv_unavailable": unavailable,
             "cv_warnings": prof.get("cv_warnings", []), "warnings": warnings, "registry": {"counts": counts, "errors": errors, "missing": missing},
-            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(cfg["using_example"]), "location": location,
-            "parallel_browser_agents": parallel, "emails_as_drafts": drafts}, 0
+            "workspace": str(ctx.workspace), "config": cfg, "setup_required": bool(placeholder), "location": location,
+            "setup_message": _SETUP_MESSAGE if placeholder else None,
+            "parallel_browser_agents": parallel, "emails_as_drafts": drafts, "setup_gaps": setup_gaps}, 0
 
 
 def h_config_validate(ctx, a, j):
     return configcheck.validate(ctx.workspace), 0
+
+
+def h_config_migrate(ctx, a, j):
+    try:
+        return setupq.migrate(ctx.workspace, ctx.registry_dir, dry_run=a.dry_run), 0
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}, 1
+
+
+def _setup_profile(ctx):
+    try:
+        return setupq.read_profile(ctx.workspace)
+    except ValueError as exc:
+        raise UsageError(str(exc))
+
+
+def h_setup_questions(ctx, a, j):
+    prof = _setup_profile(ctx)
+    out = setupq.list_questions(prof, ctx.registry_dir, tier=a.tier, show_all=a.all)
+    out["profile_exists"] = prof is not None
+    return out, 0
+
+
+def h_setup_answer(ctx, a, j):
+    try:
+        out = setupq.answer(ctx.workspace, j.get("answers"), ctx.registry_dir)
+    except ValueError as exc:
+        raise UsageError(str(exc))
+    return out, (0 if out["ok"] else 1)
+
+
+def h_setup_decline(ctx, a, j):
+    try:
+        out = setupq.decline(ctx.workspace, a.id, ctx.registry_dir)
+    except ValueError as exc:
+        raise UsageError(str(exc))
+    return out, (0 if out["ok"] else 1)
+
+
+def h_setup_status(ctx, a, j):
+    return setupq.status(_setup_profile(ctx), ctx.registry_dir), 0
+
+
+def h_setup_scaffold(ctx, a, j):
+    out = setupq.scaffold(ctx.workspace, j, ctx.registry_dir, force=a.force)
+    return out, (0 if out["ok"] else 1)
 
 
 def h_route(ctx, a, j):
@@ -262,9 +321,9 @@ def h_source_next(ctx, a, j):
     if not a.claim:
         if a.owner is not None or a.ttl is not None:
             raise UsageError("--owner/--ttl only apply with --claim")
-        return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+        return ops.source_next(ctx.conn, a.kind, registry.default_search_terms(ctx.registry_dir, ctx.workspace), a.include_blocked, _locality(ctx)), 0
     ttl = ops.SOURCE_LOCK_TTL if a.ttl is None else a.ttl
-    return ops.source_claim_next(ctx.conn, a.kind, a.owner, ttl, registry.default_search_terms(ctx.registry_dir), a.include_blocked, _locality(ctx)), 0
+    return ops.source_claim_next(ctx.conn, a.kind, a.owner, ttl, registry.default_search_terms(ctx.registry_dir, ctx.workspace), a.include_blocked, _locality(ctx)), 0
 
 
 def h_source_release(ctx, a, j):
@@ -449,6 +508,12 @@ def h_cp_load(ctx, a, j):
 
 def h_export(ctx, a, j):
     out = a.out or str(ctx.workspace / "job-search-tracker.xlsx")
+    if not out.lower().endswith(".xlsx"):
+        raise UsageError("--out must name an .xlsx file, got %s" % out)
+    if os.path.exists(out):
+        with open(out, "rb") as fh:
+            if fh.read(2) not in (b"PK", b""):
+                raise UsageError("%s exists and is not a spreadsheet; choose another name" % out)
     return xlsx.export(ctx.conn, out), 0
 
 
@@ -540,6 +605,13 @@ def _build():
     cmd("route", None, h_route, mode_req)
     s = grp("config")
     cmd("config", "validate", h_config_validate, parent_group=s)
+    cmd("config", "migrate", h_config_migrate, [("--dry-run", dict(action="store_true"))], parent_group=s)
+    s = grp("setup")
+    cmd("setup", "questions", h_setup_questions, [("--tier", dict(default=None, choices=list(setupq.TIERS))), ("--all", dict(action="store_true"))], parent_group=s)
+    cmd("setup", "answer", h_setup_answer, json_in=True, parent_group=s)
+    cmd("setup", "decline", h_setup_decline, [("--id", dict(action="append", required=True))], parent_group=s)
+    cmd("setup", "status", h_setup_status, parent_group=s)
+    cmd("setup", "scaffold", h_setup_scaffold, [("--force", dict(action="store_true"))], json_in=True, parent_group=s)
     s = grp("run")
     cmd("run", "finish", h_run_finish, [("--run-id", dict(required=True)), ("--status", dict(default="completed", choices=["completed", "partial"]))], parent_group=s)
     cmd("run", "next", h_run_next, mode_req + [("--run-id", dict(required=True))], parent_group=s)
@@ -677,6 +749,12 @@ def main(argv=None, stdout=None, stdin=None):
         handler, json_in = table[key]
         j = _read_json(a, inp) if json_in and handler is not h_opp_set else {}
         ctx = Ctx(a.workspace, a.registry_dir, a.offline, _rates(a.rate), getattr(a, "mode", None))
+        if key in NEEDS_CONFIG or key[0] == "job":
+            missing = configcheck.example_copy(ctx.workspace, include_missing=True)
+            if missing:
+                _emit(out, {"ok": False, "setup_required": True, "error": "No personal config (%s). Run /job-search-setup first." % ", ".join(missing),
+                            "setup_message": _SETUP_MESSAGE})
+                return 1
         result, code = handler(ctx, a, j)
         _heartbeat(ctx, key, a, j)
         _emit(out, result)

@@ -24,9 +24,11 @@ python3 -m pip install ruff==0.16.9 && ruff check .
 python3 .github/scripts/check_repo.py
 ```
 
-Tests use fixtures under `tests/fixtures/` and temporary workspaces; they never read your own `job-search-config/` or CVs. Add a test for every behaviour change. CI runs the tests on Python 3.9 to 3.13, so avoid syntax newer than 3.9.
+Tests use fixtures under `tests/fixtures/` and temporary workspaces; they never read your own `job-search-config/` or CVs. Add a test for every behaviour change. CI runs the tests on Linux (Python 3.9 to 3.13, so avoid syntax newer than 3.9), macOS and Windows. Use `pathlib` or `os.path` for paths, pass `encoding="utf-8"` to every text `open()`, and do not assume file modes or a POSIX shell.
 
 `check_repo.py` validates the registry and config JSON, checks that skill and agent `name` frontmatter matches the file or folder name, and fails if a CV, config, database, spreadsheet or other personal-data file is tracked.
+
+`tests/test_docs_consistency.py` checks that every `JS ...` command, flag, skip code and file path named in the README, docs, references, skills and agents exists, and that the agents' `tools:` lists and `.claude/settings.json` agree. Change a command and its docs together.
 
 ## Adding a job source
 
@@ -44,6 +46,7 @@ Copy an existing entry, keep the same keys, then run the local checks and `pytho
 - No personal data in pull requests: no real names, emails, phone numbers, profile URLs, employers, CVs or tracker files. Use placeholders such as Jane Doe and `jane@example.com`.
 - Do not commit `job-search-config/`, `cvs/`, `.job-search-state/`, PDFs or spreadsheets (all are git-ignored).
 - Prompts are token-budgeted: shared orchestrator text goes in `references/orchestrator.md`, not copied into each skill, and anything the CLI already enforces should not be restated in an agent prompt.
+- `docs/BUILD-SPEC.md` holds design notes that code comments cite ("BUILD-SPEC 4"). Keep its section numbers; [CLI.md](docs/CLI.md) is the command contract.
 - Skills live in `.claude/skills/<name>/SKILL.md` and agents in `.claude/agents/<name>.md`; the `name` in the frontmatter must match the directory or file name.
 - Database column names are part of the on-disk schema; do not rename them without a migration and tests.
 

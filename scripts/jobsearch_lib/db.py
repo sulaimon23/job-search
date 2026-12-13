@@ -4,26 +4,25 @@ import datetime
 import json
 import sqlite3
 
+from . import tz as tzmod
 from .canon import KEYS_VERSION
-
-try:
-    from zoneinfo import ZoneInfo
-except Exception:  # pragma: no cover - zoneinfo missing
-    ZoneInfo = None
 
 # The candidate's local timezone (profile ``timezone.name``). Set per invocation via set_local_tz(); UTC until then.
 LOCAL_TZ = datetime.timezone.utc
 
 
-def set_local_tz(name):
-    """Use the IANA zone ``name`` for naive timestamps and the email-quota day; UTC when unset or invalid."""
+def set_local_tz(name, utc_offset_hours=None):
+    """Use the IANA zone ``name`` for naive timestamps and the email-quota day. Without a usable zone (unset or invalid)
+    the profile's fixed offset, else UTC."""
     global LOCAL_TZ
     tz = datetime.timezone.utc
-    if name and ZoneInfo is not None:
+    if isinstance(utc_offset_hours, (int, float)) and not isinstance(utc_offset_hours, bool) and abs(utc_offset_hours) < 24:
+        tz = datetime.timezone(datetime.timedelta(hours=utc_offset_hours))
+    if name:
         try:
-            tz = ZoneInfo(str(name))
+            tz = tzmod.zone(str(name))
         except Exception:
-            tz = datetime.timezone.utc
+            pass
     LOCAL_TZ = tz
     return tz
 

@@ -626,7 +626,7 @@ class FactsFormTests(unittest.TestCase):
         self.assertEqual(self.answer("Do you have a NIMC NIN?", "radio", yn), "Yes")
 
     def test_expected_salary_foreign_units_and_periods(self):
-        for label, key in (("Expected salary in euros", "EUR"), ("Expected salary in Kenyan shillings", "KES"), ("Expected salary in rupees", "INR"),
+        for label, key in (("Expected salary in euros", "EUR"), ("Expected salary in Kenyan shillings", "KES"), ("Expected salary in Indian rupees", "INR"), ("Expected salary in rupees", "Rs"),
                            ("Expected salary in pounds sterling", "GBP"), ("Expected salary in Canadian dollars", "CAD"), ("Expected salary (A$)", "AUD"),
                            ("Expected salary (C$)", "CAD"), ("Expected CTC (in lakhs)", "units"), ("Expected salary (k)", "units"),
                            ("Expected annual salary in thousands (USD)", "units"), ("Expected monthly salary in thousands of USD", "units"),
@@ -1035,7 +1035,10 @@ class DerivedAnswersTests(unittest.TestCase):
         self.assertEqual(self.answer("Do you currently live in Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
         self.assertEqual(self.answer("Are you based in Lagos, Nigeria?", "radio", ["Yes", "No"], profile=p), "Yes")
         p["unknown_patterns"] = [e for e in p["unknown_patterns"] if not e["category"].startswith("residence_outside")]  # built-in only
-        for label in ("Do you currently live in Kenya?", "Are you currently based in Germany?", "Are you a resident of the United States?"):
+        # superseded (second pass): a plain yes/no about places that all resolve to countries/states/blocs and exclude the home country is a certain No
+        for label in ("Do you currently live in Kenya?", "Are you currently based in Germany?"):
+            self.assertEqual(self.answer(label, "radio", ["Yes", "No"], profile=p), "No", label)
+        for label in ("Are you a resident of the United States?", "Do you currently live in Kenya or plan to?", "Do you live in a city called Nairobi?"):
             self.unknown(label, "residence_outside_home", "radio", ["Yes", "No"], profile=p)
 
     def test_empty_known_answers_still_answers_the_basics(self):

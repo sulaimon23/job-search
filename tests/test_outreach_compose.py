@@ -75,7 +75,7 @@ class ComposeTests(unittest.TestCase):
     def test_experience_line_fallback(self):
         p = prof()
         p["outreach"] = {}
-        self.assertIn("last 7 years working in software development, and", outreach.compose(p, OPP)["body"])
+        self.assertIn("last 7 years working in this field, and", outreach.compose(p, OPP)["body"])
 
     def test_no_trailing_whitespace_or_signoff(self):
         b = outreach.compose(PROFILE, OPP)["body"]

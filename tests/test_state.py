@@ -62,7 +62,8 @@ class CheckpointAndSourceTests(BaseCase):
         self.run_cli("source", "update", "--id", "globalboard", "--status", "done")
         second = self.run_cli("source", "next", "--kind", "job_board")["source"]
         self.assertEqual(second["id"], "workafro")
-        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["search_terms"], ["software engineer", "frontend engineer", "ai engineer", "devops engineer"])
+        self.assertEqual(self.run_cli("source", "next", "--kind", "job_board")["search_terms"], ["AI Engineer", "DevOps & Cloud Engineer", "DevOps", "Cloud Engineer",
+                          "Senior Software Engineer", "devops engineer", "software engineer"])  # the profile's CV titles, then registry synonyms
         self.run_cli("source", "update", "--id", "ng-board", "--status", "in_progress", "--last-page", "7", "--note", "page 7 of 12")
         # registry order wins: pending workafro (seq 2) is served before in_progress ng-board (seq 3)
         before = self.run_cli("source", "next", "--kind", "job_board")
@@ -283,6 +284,13 @@ class ExportAuditReportTests(BaseCase):
             sk = ET.fromstring(z.read("xl/worksheets/sheet11.xml"))
             self.assertTrue(any(t.text and t.text.startswith("SKIPPED_LOGIN_REQUIRED") for t in sk.iter("{%s}t" % NS["m"])))
             self.assertIn("WorkAfro", [t.text for t in sk.iter("{%s}t" % NS["m"])])
+        other = os.path.join(self.env.root, "notes.xlsx")
+        with open(other, "w") as fh:
+            fh.write("my notes")
+        for bad in (other, os.path.join(self.env.root, "notes.txt")):  # never overwrites a file that is not a spreadsheet
+            self.assertIn("error", self.run_cli("export", "xlsx", "--out", bad, expect=2))
+        with open(other) as fh:
+            self.assertEqual(fh.read(), "my notes")
         default = self.run_cli("export", "xlsx")
         self.assertEqual(default["path"], os.path.join(os.path.realpath(self.env.ws), "job-search-tracker.xlsx"))
 

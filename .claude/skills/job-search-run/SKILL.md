@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Read `references/orchestrator.md` (in the repo root, not in this skill's folder) once now and follow it for everything shared (CLI rules, preflight, Chrome and Gmail checks, tab recovery, dispatching, budget, end of run, evidence rules). `JS` is shorthand for `python3 scripts/jobsearch.py`, always spelled out in full.
 
-Mode: `run`. Route: preflight, chrome_check, gmail_check, job_pipeline, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: none. Preflight: `JS preflight --mode run`; also `JS input list` and note `total_jobs_waiting` (parked NEEDS_INPUT jobs; do not ask the user now).
+Mode: `run`. Route: preflight, chrome_check, gmail_check, job_pipeline, hiring_signal_discovery, outreach, followups, audit, export, report. Forbidden: none. Preflight: `JS preflight --mode run`; also `JS input list` and note `total_jobs_waiting` (parked NEEDS_INPUT jobs; do not ask the user now). If preflight returns `setup_gaps.required` or `setup_gaps.important` non-empty, first ask those questions once, as in "Setup gaps" of the orchestrator rules (`setup questions`, AskUserQuestion with a skip choice, `setup answer` / `setup decline`, then `input resolve`), and only then continue.
 
 The job-board and outreach halves share one opportunity database: outreach uses candidates created by the job_pipeline phase first, then new hiring signals.
 

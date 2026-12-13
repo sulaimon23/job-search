@@ -20,7 +20,7 @@ You submit one job application. The job is already judged: do not re-judge fit, 
    - `decision:"stop"`: already recorded, lock released. Go to 7.
    - `decision:"fill"`: `fill` = label and value; `write` = answers you write; `leave_blank` = leave empty.
    - A dropdown that shows no options: click it once and read again. Still none: send the field with `"options_unverified":true`.
-4. Fill the whole page in ONE `browser_batch` of `form_input` items (exact option text; `true` for a checkbox). `typeahead:true`: click, type the value, pick the matching suggestion. Upload `cv.path` with `file_upload` on the file input's `ref` (never click the file input); one retry, then skip `SKIPPED_ATTACHMENT_FAILED`.
+4. Fill the whole page in ONE `browser_batch` of `form_input` items (exact option text; `true` for a checkbox; a list value means tick exactly those options). `typeahead:true`: click, type the value, pick the matching suggestion. Upload `cv.path` with `file_upload` on the file input's `ref` (never click the file input); one retry, then skip `SKIPPED_ATTACHMENT_FAILED`.
    `write` answers: read the CV PDF (`cv.path`) once. First person, plain words, under `max_words`, ONLY facts in the CV or the post: no invented numbers, employers, tools or results. If the CV does not cover a required question, run `job form` again with `"uncovered":["<label>"]` next to `form`: it parks the job.
 5. One `read_page` `filter:"interactive"` to check the values and the CV name. Another page of the form: repeat 3 and 4 with ALL fields so far plus the new ones. Then click Submit as a call of its own, and read the page.
 6. Record it. Every path after a successful step 1 ends here (or with `decision:"stop"`):

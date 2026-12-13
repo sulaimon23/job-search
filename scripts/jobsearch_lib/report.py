@@ -59,7 +59,7 @@ def build(conn, mode, run_id, locality=None):
     job_kinds, out_kinds = ("job_board", "employer", "ats"), ("outreach_linkedin", "outreach_google", "email_tool", "outreach_people")
     dups = conn.execute("SELECT count(*) FROM events WHERE run_id=? AND type='duplicate_prevented'", (run_id,)).fetchone()[0]
     skips = {r["code"]: r["n"] for r in conn.execute("SELECT code, count(*) n FROM skipped_items WHERE run_id=? GROUP BY code", (run_id,))}
-    remaining_sources = sum(1 for r in conn.execute("SELECT region, country FROM sources WHERE status IN ('pending','in_progress')")
+    remaining_sources = sum(1 for r in conn.execute("SELECT region, country, extra_json FROM sources WHERE status IN ('pending','in_progress')")
                             if ops._in_locality(r, locality))
     remaining_countries = sum(1 for r in ops.coverage_status(conn, locality=locality)["countries"] if r["status"] in ("not_started", "in_progress"))
     cp = ops.checkpoint_load(conn, mode).get("resume_from")

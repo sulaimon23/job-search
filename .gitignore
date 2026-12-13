@@ -1,14 +1,39 @@
-# personal data
-*.pdf
-*.xlsx
-/.job-search-state/
-/job-search-config/
+# personal data: never commit these
 /cvs/
-*.db*
+/job-search-config/
+/.job-search-state/
+/job-search-tracker*
+*.pdf
+*.doc
+*.docx
+*.odt
+*.rtf
+*.pages
+*.xlsx
+*.xls
+*.csv
+*.db
+*.db-*
+*.db.*
+*.sqlite*
+
+# backups and logs (config backups, database backups, run logs)
+*.bak
+*.bak.*
+*.json.bak*
+*.json.old
+*.orig
+*.log
+*.tmp
+.env
+.env.*
 
 # misc
 .DS_Store
+Thumbs.db
 __pycache__/
+*.pyc
 
 # local Claude Code settings
 .claude/settings.local.json
+.claude/worktrees/

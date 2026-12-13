@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install Ruff
@@ -41,10 +41,31 @@ jobs:
       matrix:
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - name: Unit tests (stdlib only, offline)
+        run: python -m unittest discover -s tests -v
+
+  # One Python version each: the suite is stdlib only, so these catch path, encoding and file-locking problems.
+  other-os:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Windows has not been run by hand yet: report it, but do not block merges on it until it is green once.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Unit tests (stdlib only, offline)
         run: python -m unittest discover -s tests -v
 
@@ -52,7 +73,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, other-os]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

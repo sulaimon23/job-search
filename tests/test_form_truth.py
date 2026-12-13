@@ -1,0 +1,422 @@
+"""What a form answer must never claim: for every rule that once produced a false statement, the wording that now waits for the user and the
+ordinary wording that still gets its answer. Profiles are fictional."""
+import unittest
+
+from tests.test_form_coverage import YN, FormCoverageBase, answer, make_profile, run
+from jobsearch_lib import rules
+
+NO = object()  # parked
+
+
+def skills(*names, **facts):
+    """A software profile whose only stated skills are ``names``, declared complete."""
+    p = make_profile("GB", skills=[{"name": n, "years": 5} for n in names], **facts)
+    p["experience"] = []
+    return p
+
+
+def langs(*pairs):
+    return make_profile("GB", languages=[{"name": n, "level": lv} for n, lv in pairs])
+
+
+def education(*pairs):
+    p = make_profile("GB")
+    p["education"] = [{"qualification": q, "institution": "Example University %d" % i, "year": y} for i, (q, y) in enumerate(pairs)]
+    return p
+
+
+class TruthBase(FormCoverageBase):
+    def check(self, p, label, want, options=YN, kind=None, **form):
+        got = answer(p, label, kind or ("radio" if options else "text"), options, **form)
+        self.assertEqual(got, None if want is NO else want, (label, options, form))
+
+    def bound(self, p, label, options=YN, kind=None, **form):
+        f = dict(form, fields=[{"label": label, "required": True, "kind": kind or ("radio" if options else "text"), "options": options or []}])
+        return rules._location_bound_form(rules.check_form(f, p)[2]["fields"], f, p)[0]
+
+
+class EmploymentTruthTests(TruthBase):
+    def test_only_a_named_employer_is_answered(self):
+        p = make_profile("GB")
+        for label in ("Have you worked remotely before?", "Have you worked with Salesforce?", "Have you worked in healthcare?", "Have you worked night shifts?", "Have you worked abroad?",
+                      "Have you worked with React before?", "Have you worked for Fortune 500 companies?", "Have you worked at Big 4 firms?", "Have you worked for UK clients?",
+                      "Have you worked for government?", "Have You Worked At Night Before?", "Have you worked for a competitor?", "Have you worked in the United Kingdom before?"):
+            self.check(p, label, NO)
+        for label in ("Have you previously worked at GitLab?", "Have you ever worked for JPMorgan?", "Have you previously been employed by Stripe?", "Have you worked at Google or any of its subsidiaries?"):
+            self.check(p, label, "No")
+        self.check(p, "Have you previously worked at Example Corp?", "Yes")
+
+    def test_spelling_and_short_forms_of_an_employer(self):
+        p = make_profile("GB")
+        p["experience"] += [{"name": n, "kind": "employment", "title": "Engineer", "start": "2016-01", "end": "2017-01"} for n in ("J.P. Morgan", "PwC")]
+        self.check(p, "Have you ever worked for JPMorgan?", "Yes")
+        self.check(p, "Have you ever worked for PricewaterhouseCoopers?", NO)
+        self.check(p, "Have you ever worked for JPMorgan Chase?", NO)
+
+
+class AuthorizationTruthTests(TruthBase):
+    def test_the_country_is_the_country_of_the_job(self):
+        p = make_profile("NG")
+        self.check(p, "Will you require sponsorship to work in the country?", "Yes", country="Canada")
+        self.check(p, "Are you legally authorized to work in the country?", "No", country="Canada")
+        self.check(p, "Are you legally authorized to work in your country of residence?", "Yes", country="Canada")
+        self.check(p, "Will you require sponsorship to work in your current location?", "No", country="Canada")
+
+    def test_blocs_second_questions_and_restrictions_wait(self):
+        p = make_profile("GB")
+        for label in ("Are you authorized to work for any employer in Europe?", "Do you have the right to work for any employer in the EU?", "Are you legally authorized to work in the UK and EU?",
+                      "Do you have the right to work in the UK or do you require sponsorship?", "Do you have the right to work in the UK or do you need a visa?",
+                      "Do you have any restrictions to your right to work in the United Kingdom?", "Are you eligible for visa sponsorship in the UK?"):
+            self.check(p, label, NO, country="United Kingdom")
+            self.assertIsNone(self.bound(p, label, country="United Kingdom"), label)  # a question for the user, not a block
+        self.check(p, "Are you authorized to work for any employer in the UK?", "Yes", country="United Kingdom")
+        self.check(p, "Are you authorized to work in the UK without sponsorship?", "Yes", country="United Kingdom")
+
+    def test_who_sponsors_is_not_who_is_authorised(self):
+        label = "Do you currently need, or will you someday require, Initech to sponsor work authorization for you to work in the country of employment?"
+        self.check(make_profile("US"), label, "No", country="United States")
+        self.check(make_profile("GB"), label, "Yes", country="United States")
+        self.assertIsNone(self.bound(make_profile("US"), label, country="United States"))
+        self.assertEqual(self.bound(make_profile("GB"), label, country="United States"), "SKIPPED_WORK_AUTH_REQUIRED")
+
+    def test_a_permit_leaves_the_future_open(self):
+        future = "Will you now or in the future require visa sponsorship to work in the UK?"
+        wa = {"countries": ["GB"], "complete": True, "status": "Graduate visa until 2027-06"}
+        p = make_profile("GB", work_authorization=wa)
+        for label in (future, "Do you require sponsorship to work in the UK?", "Are you authorized to work for any employer in the UK?", "Are you authorized to work in the UK without restrictions?",
+                      "Do you currently have authorization to work in the country where you are located without employer sponsorship?"):
+            self.check(p, label, NO)
+        self.check(p, "Are you legally authorized to work in the UK?", "Yes")
+        self.check(p, "Are you legally authorized to work in the United States?", "No")
+        for later, want in ((True, "Yes"), (False, "No")):
+            self.check(make_profile("GB", work_authorization=dict(wa, sponsorship_later=later)), future, want)
+        self.check(make_profile("GB", work_authorization=dict(wa, countries=["GB", "DE"], sponsorship_later=True)), future, NO)
+        for status in ("Citizen", "Permanent resident", "Indefinite leave to remain", "Settled status", "Green card holder", None):
+            self.check(make_profile("GB", work_authorization=dict(wa, status=status)), future, "No")
+        for status in ("Pre-settled status", "Permanent residence pending", "Not a citizen"):
+            self.check(make_profile("GB", work_authorization=dict(wa, status=status)), future, NO)
+        # a citizen of the country needs no sponsor there, whatever permit is held elsewhere
+        ng = make_profile("GB", nationality="Nigerian", work_authorization={"countries": ["GB", "NG"], "complete": True, "status": "Graduate visa"})
+        self.check(ng, "Will you now or in the future require sponsorship?", "No", country="Nigeria")
+
+    def test_visa_status_only_where_it_applies_and_it_blocks_nothing(self):
+        p = make_profile("GB")
+        self.check(p, "Visa status", "Citizen", options=None, country="United Kingdom")
+        self.assertIsNone(self.bound(p, "Visa status", options=None, country="United Kingdom"))
+        q = make_profile("GB", nationality="British", work_authorization={"countries": ["GB", "NG"], "complete": True, "status": "Skilled Worker visa"})
+        self.check(q, "Visa status", NO, options=None, country="Nigeria")
+        self.assertIsNone(self.bound(q, "Visa status", options=None, country="Nigeria"))
+        c = make_profile("GB", nationality="British", work_authorization={"countries": ["GB", "IE"], "complete": True, "status": "Citizen"})
+        self.check(c, "Visa status", "Citizen", options=None, country="United Kingdom")
+        self.check(c, "Visa status", NO, options=None, country="Ireland")
+
+    def test_georgia_is_a_state_and_a_country(self):
+        us, ge = make_profile("US"), make_profile("US", work_authorization={"countries": ["GE"], "complete": True})
+        ge["location"].update(city="Tbilisi", state="", country="Georgia", country_iso2="GE", display="Tbilisi, Georgia")
+        self.check(us, "Are you legally authorized to work in Georgia?", NO, country="United States")
+        self.assertIsNone(self.bound(us, "Are you legally authorized to work in Georgia?", country="United States"))
+        self.assertIsNone(self.bound(us, "Are you legally authorized to work in New Mexico?", country="United States"))
+        self.check(ge, "Are you currently located in Georgia?", NO, country="United States")
+        self.check(ge, "Are you currently located in Tbilisi, Georgia?", "Yes")
+        self.check(ge, "Are you legally authorized to work in Georgia?", "Yes", country="Georgia")
+
+    def test_residence_status_at_home_and_second_residence_questions(self):
+        p = make_profile("JP", nationality="American", work_authorization={"countries": ["US"], "complete": True})
+        label = "Do you currently hold a valid residence status in Japan?"
+        self.check(p, label, NO)
+        self.check(make_profile("NG"), label, "No")
+        self.check(make_profile("NG"), "Are you located in Germany? If not, are you willing to relocate?", NO)
+        self.check(make_profile("NG"), "Are you located in Germany? If no, please stop here", "No")
+
+    def test_regions_whose_borders_are_disputed(self):
+        def at(iso, name):
+            p = make_profile("GB")
+            p["location"].update(city="Exampletown", state="", country=name, country_iso2=iso, display=name)
+            return p
+        for p, area in ((at("CR", "Costa Rica"), "North America"), (at("TR", "Turkey"), "Asia"), (at("EG", "Egypt"), "Asia"), (make_profile("GB"), "Western Europe")):
+            self.check(p, "Are you located in %s?" % area, NO)
+        self.check(at("BR", "Brazil"), "Are you located in North America?", "No")
+        self.check(at("TR", "Turkey"), "Are you located in Latin America?", "No")
+        self.check(make_profile("GB"), "Are you located in the EU?", "No")
+
+
+class OptionTruthTests(TruthBase):
+    def test_a_qualified_option_is_not_a_plain_yes_or_no(self):
+        p = make_profile("GB")
+        auth, spon = "Are you legally authorized to work in the UK?", "Will you now or in the future require visa sponsorship to work in the UK?"
+        self.check(p, auth, NO, ["Yes, with sponsorship", "No"])
+        self.check(p, spon, NO, ["Yes", "No, but I will in the future"])
+        self.check(p, spon, NO, ["Yes, I have the right to work in the UK", "No, I do not have the right to work in the UK"])
+        self.check(p, "Do you have experience with React?", NO, ["Yes, 10+ years", "No"])
+        self.check(p, "Do you have experience with React?", NO, ["Yes - expert", "No"])
+        self.check(p, "Are you willing to relocate?", NO, ["Yes, with relocation assistance", "No"])
+        self.check(p, auth, "Yes, I am", ["Yes, I am", "No, I am not"])
+        self.check(p, auth, "Yes, I am legally authorized to work in the UK", ["Yes, I am legally authorized to work in the UK", "No, I am not authorized to work in the UK"])
+        self.check(p, "Are you open to relocation?", "Yes - I can relocate.", ["Yes - I can relocate.", "No - I am looking for remote only."])
+
+
+class LegalTruthTests(TruthBase):
+    def test_clearance_text(self):
+        for text in ("No clearance", "nil", "None.", "I do not hold one", "none", "N/A"):
+            self.check(make_profile("GB", security_clearance=text), "Do you hold an active security clearance?", "No")
+        for text, label in (("SC (expired 2021)", "Do you have an active security clearance?"), ("UK BPSS", "Do you hold an active DV clearance?"), ("NATO Secret", "Do you currently hold a Secret clearance?"),
+                            ("Eligible for SC", "Do you hold a security clearance?")):
+            self.check(make_profile("GB", security_clearance=text), label, NO)
+        self.check(make_profile("GB", security_clearance="SC"), "Do you have an active security clearance?", "Yes")
+        self.check(make_profile("GB", security_clearance="DV"), "Do you hold an active DV clearance?", "Yes")
+
+    def test_criminal_record(self):
+        clean, rec = make_profile("GB", criminal_record=False), make_profile("GB", criminal_record=True)
+        for label in ("Have you ever been arrested?", "Have you ever been charged with a crime?", "Are you charged with any criminal offence?"):
+            self.check(clean, label, NO)
+            self.check(rec, label, NO)
+        self.check(rec, "Have you ever been convicted of a felony?", NO)  # a record of which kind?
+        self.check(clean, "Have you ever been convicted of a felony?", "No")  # no record at all
+        for p, want in ((clean, "No"), (rec, "Yes")):
+            self.check(p, "Do you have a criminal record?", want)
+            self.check(p, "Have you ever been convicted of a crime?", want)
+
+    def test_a_kind_of_restrictive_agreement(self):
+        self.check(make_profile("GB", restrictive_agreements=True), "Are you subject to any non-solicitation agreements?", NO)
+        self.check(make_profile("GB", restrictive_agreements=True), "Are you bound by any restrictive covenants?", "Yes")
+        self.check(make_profile("GB", restrictive_agreements=False), "Are you subject to any non-solicitation agreements?", "No")
+
+    def test_consent_is_given_for_data_terms_and_accuracy_only(self):
+        p = make_profile("GB")
+        for label, kind, opts in (("I certify that I hold an active nursing license", "checkbox", None), ("I confirm and agree that I have the right to work in the United States", "checkbox", None),
+                                  ("I certify that I am a U.S. citizen", "checkbox", None), ("I attest that I have at least 5 years of experience with Kubernetes", "checkbox", None),
+                                  ("Do you agree to work weekends and public holidays?", "radio", YN), ("Do you agree to a salary of $15 per hour?", "radio", YN), ("Do you agree to relocate to Berlin?", "radio", YN),
+                                  ("Do you acknowledge that you have never been convicted of a felony?", "radio", YN), ("Do you agree to a drug test?", "radio", YN),
+                                  ("I agree to the terms of employment", "checkbox", None), ("I do not consent to the processing of my data", "checkbox", None),
+                                  ("How familiar are you with GDPR?", "text", None), ("AI writing tools declaration", "declaration", ["I confirm I have not used and will not use AI writing tools"])):
+            code, d = run(p, label, kind, opts)
+            self.assertEqual(d["answers"], {}, label)
+            self.assertIsNotNone(code, label)
+        for label in ("I agree to the privacy policy", "I certify that the information in this application is true", "I agree to the Terms of Service and Privacy Policy",
+                      "I consent to the processing of my personal data", "I have read and understood the Candidate Privacy Notice",
+                      "I certify that my answers are true and complete. I understand that false information may result in termination of employment."):
+            self.check(p, label, "Yes", options=None, kind="checkbox")
+
+    def test_confirming_accuracy_but_no_other_fact(self):
+        p = make_profile("GB")
+        for label in ("By submitting this application, I confirm that the information given is true and complete.", "I confirm that the information I have provided is accurate"):
+            self.check(p, label, "Yes")
+        for label in ("I confirm the details of my nursing registration are correct", "Please confirm that all information is correct and that you hold a US passport",
+                      "I certify that my answers are true and that I possess a forklift permit", "I confirm my answers will be used in court"):
+            self.check(p, label, NO)
+
+    def test_common_wordings_about_working_without_sponsorship(self):
+        for country, can, needs in (("GB", "Yes", "No"), ("US", "No", "Yes")):
+            p = make_profile("GB")
+            place = {"GB": "the United Kingdom", "US": "the United States"}[country]
+            self.check(p, "Can you work in %s without sponsorship?" % place, can, job_country=country)
+            self.check(p, "Do you require sponsorship either now or at a later date?", needs, job_country=country)
+            self.check(p, "Are you currently authorised to work in the country where this job is based?", can, job_country=country)
+            self.check(p, "Can you work in %s without supervision?" % place, NO, job_country=country)
+
+    def test_background_check_consent_follows_the_stated_fact(self):
+        label = "Do you consent to a background check?"
+        self.check(make_profile("GB", background_check_ok=True), label, "Yes")
+        self.check(make_profile("GB", background_check_ok=False), label, "No")
+        self.check(make_profile("GB", background_check_ok=None), label, NO)
+
+    def test_a_parked_declaration_can_be_answered_by_the_user(self):
+        p = make_profile("GB")
+        label = "Do you agree to work weekends and public holidays?"
+        code, d = run(p, label, "radio", YN)
+        self.assertTrue(d["unknown_fields"][0]["question_key"].startswith("label:"))
+        p["known_answers"] = [{"key": "weekends", "patterns": ["do you agree to work weekends and public holidays"], "value": "No", "boolean": True, "source": "user"}]
+        self.check(p, label, "No")
+        self.check(p, "Do you agree to work weekends and night shifts?", NO)
+
+
+class LanguageTruthTests(TruthBase):
+    def test_other_names_of_a_listed_language(self):
+        for listed, label in (("Mandarin Chinese", "Do you speak Mandarin?"), ("Mandarin", "Do you speak Chinese?"), ("Farsi", "Do you speak Persian?"), ("Brazilian Portuguese", "Are you fluent in Portuguese?"),
+                              ("English (British)", "Are you fluent in English?"), ("Deutsch", "Do you speak German?")):
+            self.check(langs((listed, "native")), label, "Yes")
+        for listed, label in (("Chinese", "Do you speak Mandarin?"), ("Swiss German", "Do you speak German?"), ("Portugese", "Do you speak Portuguese?")):
+            self.check(langs((listed, "native")), label, NO)
+        self.check(langs(("English", "fluent")), "Do you speak German?", "No")
+
+    def test_levels(self):
+        self.check(langs(("English", "fluent")), "English level", NO, ["Non-fluent", "Basic", "Native"])
+        self.check(langs(("English", "native")), "English level", NO, ["Not proficient", "Conversational"])
+        self.check(langs(("English", "fluent")), "English level", "Fluent", ["Not fluent", "Fluent", "Native"])
+        self.check(langs(("English", "professional")), "Are you proficient in English?", "Yes")
+        self.check(langs(("English", "professional")), "Are you fluent in English?", NO)
+        self.check(langs(("French", "basic")), "Do you speak French?", NO)
+
+    def test_which_languages(self):
+        p = langs(("English", "fluent"), ("French", "intermediate"), ("Spanish", "basic"))
+        self.check(p, "Which languages do you speak?", "English, French, Spanish (basic)", options=None)
+        self.check(p, "Which languages do you speak fluently?", "English", options=None)
+        self.check(p, "Which languages can you speak natively?", NO, options=None)
+        self.check(p, "What other languages do you speak?", "French, Spanish (basic)", options=None)
+        self.check(p, "What foreign languages do you speak?", NO, options=None)
+        self.check(p, "Which languages do you speak?", NO, ["English", "Spanish", "German"], kind="checkbox")
+        self.check(p, "Which languages do you speak?", ["English", "French"], ["English", "French", "German"], kind="checkbox")
+
+
+class SkillTruthTests(TruthBase):
+    def test_software_years_belong_to_software_candidates(self):
+        nurse = make_profile("GB", skills=[{"name": "Patient care", "years": 10}])
+        nurse["target_roles"] = ["Registered Nurse"]
+        nurse["experience"] = [{"name": "Example Hospital", "kind": "employment", "title": "Registered Nurse", "start": "2016-01", "end": "present"}]
+        for label, opts in (("Do you have at least 5 years of software development experience?", YN), ("Do you have 8+ years of experience in software engineering?", YN),
+                            ("How many years of software development experience do you have?", None), ("Years of software engineering experience", None)):
+            self.check(nurse, label, NO, opts)
+        self.check(nurse, "How many years of experience do you have?", "7", None)
+        self.check(nurse, "Do you have at least 5 years of experience?", "Yes")
+        self.check(make_profile("GB"), "How many years of software development experience do you have?", "7", None)
+
+    def test_a_listed_technology_is_evidence_for_the_one_it_is_built_on(self):
+        for have, asked in (("Laravel", "PHP"), ("Spring Boot", "Java"), ("EKS", "Kubernetes"), ("BigQuery", "GCP"), ("AngularJS", "Angular"), ("PySpark", "Spark"), ("Nuxt", "Vue"), ("Flutter", "Dart"),
+                            (".NET", "C#"), ("C#", ".NET"), ("Cosmos DB", "Azure"), ("Keras", "TensorFlow"), ("MariaDB", "MySQL"), ("Apollo", "GraphQL"), ("iOS", "Swift"), ("Android", "Kotlin"), ("Hadoop", "Spark"), ("C", "C++")):
+            self.check(skills(have), "Do you have experience with %s?" % asked, NO)
+            self.check(skills(have), "How many years of experience do you have with %s?" % asked, NO, None)
+            self.check(skills(have), "Which of these have you used?", NO, [asked, "None of the above"], kind="checkbox")
+        self.check(skills("Laravel"), "Do you have experience with Rust?", "No")
+        for asked in (".NET", "dotnet", ".NET Core"):
+            self.check(skills(".NET"), "Do you have experience with %s?" % asked, "Yes")
+            self.check(skills(".NET"), "How many years of experience do you have with %s?" % asked, "5", None)
+
+    def test_zero_years_is_not_experience(self):
+        for complete, want in ((True, "No"), (False, NO)):
+            self.check(make_profile("GB", skill_years={"kotlin": 0}, skills_complete=complete), "Do you have experience with Kotlin?", want)
+        for p in (make_profile("GB", skill_years={"kotlin": 0}), make_profile("GB", skills=[{"name": "React", "years": 5}, {"name": "Kotlin", "years": 0}])):
+            self.check(p, "Do you have experience with Kotlin?", "No")
+            self.check(p, "Which of the following languages have you used?", NO, ["Kotlin", "Java"], kind="checkbox")
+        self.check(make_profile("GB", skill_years={"kotlin": 2}), "Do you have experience with Kotlin?", "Yes")
+
+    def test_a_language_is_not_a_domain(self):
+        self.check(skills("JavaScript", "Python"), "Do you have 5+ years of experience with frontend development?", NO)
+        self.check(skills("JavaScript", "Python"), "Do you have 5+ years of experience with backend development?", NO)
+        self.check(skills("React"), "Do you have 5+ years of experience with frontend development?", "Yes")
+        self.check(skills("Django"), "Do you have 5+ years of experience with backend development?", "Yes")
+        self.check(skills("React", "Next.js"), "Do you have 5+ years of experience with full stack development?", NO)
+
+    def test_multi_select_with_a_condition(self):
+        p, q = make_profile("GB"), "Which of the following technologies have you used?"
+        self.check(p, q + " Only select those with 10+ years of experience.", NO, ["React", "AWS", "Java"], kind="checkbox")
+        self.check(p, q, NO, ["React (8+ years)", "AWS (certified)", "Java"], kind="checkbox")
+        self.check(p, q, NO, ["React", "Python (Django)"], kind="checkbox")
+        self.check(p, q + " Select all that apply.", ["React", "AWS"], ["React", "AWS", "Java"], kind="checkbox")
+
+    def test_years_from_the_cv_are_a_lower_bound(self):
+        p = make_profile("GB", skills=[{"name": "React"}], skills_complete=False)
+        p["experience"] = [{"name": "Example Corp", "kind": "employment", "title": "Software Engineer", "start": "2024-01", "end": "2026-01", "technologies": ["React"]}]
+        self.check(p, "Do you have 5+ years of experience with React?", NO)
+        self.check(p, "Do you have 2+ years of experience with React?", "Yes")
+        self.check(make_profile("GB", skills=[{"name": "React", "years": 2}]), "Do you have 5+ years of experience with React?", "No")
+
+    def test_swift_the_payments_network(self):
+        p = skills("Swift")
+        self.check(p, "Do you have experience with SWIFT?", NO)
+        self.check(p, "Which of these have you used?", NO, ["SWIFT", "Kafka", "None of these"], kind="checkbox")
+        self.check(p, "Do you have experience with Swift?", "Yes")
+
+
+class ArrangementTruthTests(TruthBase):
+    def test_named_time_zones(self):
+        self.check(make_profile("BR"), "Are you in the EST timezone?", "No")
+        self.check(make_profile("GB"), "Are you in the CET timezone?", "No")
+        self.check(make_profile("DE"), "Are you in the CET timezone?", "Yes")
+        self.check(make_profile("US"), "Are you in the Central time zone?", "Yes")
+        self.check(make_profile("GB"), "Are you in a European time zone?", "Yes")
+
+    def test_us_the_pronoun_and_work_in_a_place(self):
+        p = make_profile("GB", overlap_regions_ok=["americas"])
+        for label in ("Are you willing to work with us?", "Can you work with us?", "Are you able to work in Europe?", "Are you able to work in the US?", "Are you able to work PST hours?"):
+            self.check(p, label, NO)
+        self.check(p, "Are you able to work US hours?", "Yes")
+        self.check(p, "Are you able to overlap at least 4 hours with EST?", "Yes")
+        self.check(p, "Are you able to work in the Asian time zone?", "No")
+
+    def test_full_time_is_not_a_contract_type(self):
+        self.check(make_profile("GB", employment_types_ok=["contract", "freelance"]), "Are you willing to work full-time?", NO)
+        self.check(make_profile("GB", employment_types_ok=["permanent"]), "Are you open to a full-time role?", "Yes")
+        self.check(make_profile("GB", employment_types_ok=["contract"]), "Are you open to a permanent role?", "No")
+
+    def test_topics_wider_or_narrower_than_the_question(self):
+        yes = make_profile("GB", experience_topics={"people_management": True, "customer_facing": True, "fintech": True, "startup": True})
+        no = make_profile("GB", experience_topics={"people_management": False, "customer_facing": False, "fintech": False, "startup": False})
+        for label, a, b in (("Have you ever managed engineers?", NO, "No"), ("Do you have experience in customer-facing technical roles?", NO, "No"),
+                            ("Do you have experience in fintech, payments, or financial services engineering?", "Yes", NO), ("Have you worked at high-growth companies?", NO, NO),
+                            ("Do you have experience in fintech?", "Yes", "No"), ("Have you worked at a startup?", "Yes", "No")):
+            self.check(yes, label, a)
+            self.check(no, label, b)
+
+    def test_profile_links(self):
+        p = make_profile("GB")
+        p["links"] = {"linkedin": "https://www.linkedin.com/in/candidate-example/"}
+        self.check(p, "Do you have a GitHub profile?", NO)
+        self.check(p, "Do you have a GitHub and LinkedIn profile?", NO)
+        self.check(p, "Do you have a LinkedIn profile?", "Yes")
+        self.check(p, "Do you have a GitHub or LinkedIn profile?", "Yes")
+
+    def test_relocation_on_a_condition(self):
+        p = make_profile("GB")
+        self.check(p, "Are you willing to relocate to Berlin at your own expense?", NO)
+        self.check(p, "Are you willing to relocate to Berlin within 2 weeks?", NO)
+        self.check(p, "Are you willing to relocate to Berlin?", "Yes")
+
+
+class EducationTruthTests(TruthBase):
+    LEVELS = ["High school diploma", "Bachelor's degree", "Master's degree", "Doctorate"]
+
+    def test_highest_level(self):
+        q = "Highest level of education"
+        self.check(education(("BSc Computer Science", 2012), ("MSc Computer Science", 2014)), q, "Master's degree", self.LEVELS)
+        self.check(education(("BSc Computer Science", 2012), ("MSc Computer Science", 2014)), "Bachelor's degree graduation year", "2012", None)
+        self.check(education(("BSc Computer Science", 2012), ("MSc Computer Science", 2014)), "Highest degree year of graduation", "2014", None)
+        self.check(education(("Diploma in Nursing", 2012)), q, NO, self.LEVELS)
+        self.check(education(("Master Electrician", 2012)), q, NO, self.LEVELS)
+        self.check(education(("Master of Arts in History", 2012)), q, "Master's degree", self.LEVELS)
+        self.check(education(("BSc Computer Science", 2012)), q, "Bachelor's degree", self.LEVELS)
+
+    def test_having_a_degree(self):
+        bsc, msc = education(("BSc Biology", 2012)), education(("MSc Biology", 2014))
+        self.check(bsc, "Do you have a Bachelor's degree?", "Yes")
+        self.check(msc, "Do you have a bachelor's degree or higher?", "Yes")
+        for p, label in ((msc, "Do you have a Bachelor's degree?"), (bsc, "Do you have a Master's degree?"), (bsc, "Do you have a Bachelor's degree in Computer Science?"),
+                         (bsc, "Do you not have a Bachelor's degree?"), (education(("BSc Biology", 2099)), "Do you have a Bachelor's degree?")):
+            self.check(p, label, NO)
+
+    def test_an_unfinished_degree_is_not_the_highest_one(self):
+        for entry in (("BSc Computer Science", 2099), ("BSc Computer Science (incomplete)", 2019)):
+            self.check(education(entry), "Highest level of education completed", NO, self.LEVELS)
+        self.check(education(("BSc Computer Science", 2012), ("MSc Computer Science (in progress)", None)), "Highest level of education", "Bachelor's degree", self.LEVELS)
+
+
+class SalaryTruthTests(TruthBase):
+    def test_another_currency_or_net_pay(self):
+        p = make_profile("US")
+        for label in ("Expected annual salary (₹)", "Expected annual salary in HUF", "Expected annual salary (THB)", "Expected monthly salary (zł)", "Expected monthly salary (kr)", "Expected monthly salary (RM)",
+                      "Expected annual salary (¥)", "Expected annual salary (Rs.)", "Expected annual salary in local currency", "Expected monthly salary (after tax)", "Expected net monthly salary"):
+            self.check(p, label, NO, None)
+        self.check(p, "Expected annual salary (USD)", "48000", None)
+        self.check(p, "Expected gross monthly salary ($)", "4000", None)
+        self.check(make_profile("IN"), "Expected monthly salary (₹)", "4000", None)
+        self.check(make_profile("JP"), "Expected monthly salary (¥)", "4000", None)
+
+
+class StateResidenceTests(unittest.TestCase):
+    def test_states_in_a_residence_requirement(self):
+        def code(state, where, key="requires_residence_in"):
+            p = make_profile("US")
+            p["location"]["state"] = state
+            geo = {"work_mode": "remote", key: where, "residence_requirement_quote": "Applicants must reside in %s" % " or ".join(where)}
+            return rules._check_geography(geo, rules.home_from_profile(p))[0]
+        for state in ("Texas", "TX"):
+            self.assertNotEqual(code(state, ["California", "Texas"]), "SKIPPED_GEO_RESTRICTED")
+            self.assertNotEqual(code(state, ["TX", "NY"]), "SKIPPED_GEO_RESTRICTED")
+            self.assertEqual(code(state, ["California"]), "SKIPPED_GEO_RESTRICTED")
+            self.assertEqual(code(state, ["Canada"]), "SKIPPED_GEO_RESTRICTED")
+            self.assertEqual(code(state, ["Texas"], "excluded_countries"), "SKIPPED_GEO_RESTRICTED")
+            self.assertNotEqual(code(state, ["United States"]), "SKIPPED_GEO_RESTRICTED")
+        self.assertEqual(code("California", ["CA"]), "SKIPPED_GEO_RESTRICTED")  # an ISO code alone is Canada
+
+
+if __name__ == "__main__":
+    unittest.main()
