@@ -6,7 +6,7 @@ from unittest import mock
 from tests.helpers import T0  # noqa: F401  (also puts scripts/ on sys.path)
 from tests.test_jobflow import FlowBase
 
-from jobsearch_lib import ats, fetch, jobflow, screen, triage, watch  # noqa: E402
+from jobsearch_lib import ats, fetch, watch  # noqa: E402
 
 RUN, OWNER = "R1", "R1:job-apply"
 UID = "73a37f4c-02d9-40e4-a116-70507ed413b%d"

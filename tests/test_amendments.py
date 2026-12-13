@@ -1,6 +1,5 @@
 """BUILD-SPEC section 8 (v1.1 amendments) A-L, plus the review defects behind them."""
 import copy
-import json
 import os
 import sqlite3
 import zipfile

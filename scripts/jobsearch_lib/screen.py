@@ -13,7 +13,6 @@ import time
 from urllib.parse import urlsplit
 
 from . import ats, db, ops, prefetch, rules
-from .paths import UsageError
 
 MAX_ATTEMPTS = 2          # browser dispatches per job, over all runs
 SITE_FAILURES = 2         # upload/dialog failures on a site that never took an application

@@ -251,7 +251,7 @@ class RunNextUnitTests(WatchBase):
 
     def test_backlog_serves_the_closest_titles_first(self):
         vague = self.job(1, title="Engineer")
-        mid = self.job(2, title="Software Engineer")
+        self.job(2, title="Software Engineer")
         best = self.job(3, title="Senior Frontend Engineer (React)")
         q = self.job(4, title="Engineer II")
         self.qualify(q)
