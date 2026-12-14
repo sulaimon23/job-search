@@ -321,6 +321,16 @@ class ExportAuditReportTests(BaseCase):
         self.run_cli("checkpoint", "save", json={"mode": "run", "source_id": "workafro"})
         self.assertNotIn("SOURCE_IN_PROGRESS_WITHOUT_CHECKPOINT", [i["code"] for i in self.run_cli("audit")["issues"]])
 
+    def test_audit_tolerates_sent_rows_without_sent_day(self):
+        # regression: a NULL sent_day next to a dated one crashed the per-day quota sort
+        for n, day in enumerate([None] + ["2026-03-10"] * 11):
+            self.env.sql("INSERT INTO outreach(job_id,email,status,gmail_message_ref,sent_at,sent_day,created_at) VALUES(?,?,?,?,?,?,?)",
+                         ("J-%d" % n, "x%d@x.example" % n, "SENT", "g%d" % n, T0 if day else None, day, T0))
+        issues = self.run_cli("audit")["issues"]
+        self.assertEqual([i["date_local"] for i in issues if i["code"] == "QUOTA_EXCEEDED"], ["2026-03-10"])
+        undated = [(i["outreach_id"], i["severity"]) for i in issues if i["code"] == "SENT_WITHOUT_DATE"]
+        self.assertEqual(undated, [(1, "warning")])
+
     def test_report_counts_only_recorded_evidence(self):
         run_id = self.run_cli("preflight", "--mode", "run")["run_id"]
         rep = self.run_cli("report", "--mode", "run", "--run-id", run_id)
