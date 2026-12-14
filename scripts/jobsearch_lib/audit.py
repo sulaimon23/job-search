@@ -30,13 +30,16 @@ def run_audit(conn):
         add("DRAFTED_WITHOUT_EVIDENCE", "error", "DRAFTED outreach has no draft confirmation evidence", outreach_id=r["outreach_id"], job_id=r["job_id"])
     for r in conn.execute("SELECT followup_id, outreach_id FROM followups WHERE status='SENT' AND COALESCE(trim(gmail_message_ref),'')=''"):
         add("FOLLOWUP_SENT_WITHOUT_GMAIL_REF", "error", "SENT follow-up has no Gmail message reference", followup_id=r["followup_id"], outreach_id=r["outreach_id"])
+    for table, idcol in (("outreach", "outreach_id"), ("followups", "followup_id")):
+        for r in conn.execute("SELECT %s rid FROM %s WHERE status='SENT' AND (COALESCE(sent_at,'')='' OR COALESCE(sent_day,'')='')" % (idcol, table)):
+            add("SENT_WITHOUT_DATE", "warning", "SENT %s row has no send date, so it is missing from the daily email quota" % table, **{idcol: r["rid"]})
     days = {}
     for r in conn.execute("SELECT sent_day, count(*) n FROM outreach WHERE status='SENT' GROUP BY sent_day"):
         days[r["sent_day"]] = days.get(r["sent_day"], 0) + r["n"]
     for r in conn.execute("SELECT sent_day, count(*) n FROM followups WHERE status='SENT' GROUP BY sent_day"):
         days[r["sent_day"]] = days.get(r["sent_day"], 0) + r["n"]
-    for d, n in sorted(days.items()):
-        if d and n > ops.QUOTA_LIMIT:
+    for d, n in sorted((d, n) for d, n in days.items() if d):  # a SENT row may have no sent_day; None does not sort against str
+        if n > ops.QUOTA_LIMIT:
             add("QUOTA_EXCEEDED", "error", "%d emails sent on %s (limit %d)" % (n, d, ops.QUOTA_LIMIT), date_local=d, date_lagos=d)
     seen_violation = set()
     for table, idcol in (("outreach", "outreach_id"), ("followups", "followup_id")):
