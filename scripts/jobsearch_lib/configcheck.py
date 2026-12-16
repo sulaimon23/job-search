@@ -151,7 +151,7 @@ def _check_locality(errors, warnings, loc):
     if not isinstance(countries, list) or any(not isinstance(c, str) for c in countries):
         errors.append("locality.countries: expected an array of strings")
         countries = []
-    for key in ("excluded_countries", "last_countries"):
+    for key in ("excluded_countries", "last_countries", "main_countries"):
         v = loc.get(key, [])
         if not isinstance(v, list) or any(not isinstance(c, str) or not re.match(r"^[A-Z]{2}$", c) for c in v):
             errors.append("locality.%s: expected an array of ISO 3166 alpha-2 codes" % key)

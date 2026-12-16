@@ -185,6 +185,16 @@ class CountryTests(NextBase):
         self.assertEqual([u["action"] for u in got], ["source", "country", "source", "country", "source"])
         self.assertEqual([u["country"] for u in got if u["action"] == "country"], ["DE", "US"])
 
+    def test_every_search_is_a_main_country_until_none_is_due(self):
+        profile = Path(self.env.ws, "job-search-config", "candidate-profile.json")
+        data = json.loads(profile.read_text())
+        data["locality"] = {"scope": "worldwide", "priority_regions": ["europe", "americas"], "main_countries": ["US", "DE"]}
+        profile.write_text(json.dumps(data))
+        self.env.sql("UPDATE sources SET status='pending', updated_at=?", (past(0),))
+        got = [self.next() for _ in range(3)]
+        self.assertEqual([u["action"] for u in got], ["country", "country", "source"])
+        self.assertEqual([u["country"] for u in got[:2]], ["US", "DE"])
+
     def test_a_feed_is_never_the_tool_for_a_country(self):
         self.env.sql("UPDATE sources SET extra_json='{\"feed\":{\"type\":\"remotive\"}}' WHERE id='globalboard'")
         self.assertNotEqual((self.next().get("source") or {}).get("id"), "globalboard")

@@ -65,11 +65,12 @@ def resolve(profile, region_of):
     prof = profile if isinstance(profile, dict) else {}
     loc = prof.get("locality")
     out = {"worldwide": True, "countries": set(), "regions": set(), "source_regions": set(), "region_of": region_of,
-           "software": roles.is_software(prof), "excluded": set(), "last": set(), "priority_regions": set()}
+           "software": roles.is_software(prof), "excluded": set(), "last": set(), "priority_regions": set(), "main": []}
     if isinstance(loc, dict):  # these three apply whatever the scope
         out["excluded"] = {country_iso2(c) for c in as_list(loc.get("excluded_countries")) if country_iso2(c)}
         out["last"] = {country_iso2(c) for c in as_list(loc.get("last_countries")) if country_iso2(c)}
         out["priority_regions"] = {str(r).strip().lower() for r in as_list(loc.get("priority_regions"))}
+        out["main"] = [i for i in (country_iso2(c) for c in as_list(loc.get("main_countries"))) if i and i not in out["excluded"] | out["last"]]
     if not isinstance(loc, dict):
         return out
     scope = str(loc.get("scope") or "worldwide").strip().lower()

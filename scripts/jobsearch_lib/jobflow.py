@@ -730,7 +730,7 @@ def _country_turn(conn):
     return bool(r) and r["kind"] == "source"
 
 
-def _country_unit(ctx, run_id, locality, held=False, preferred=False):
+def _country_unit(ctx, run_id, locality, held=False, preferred=False, only=()):
     conn = ctx.conn
     try:
         prof = _profile(ctx)
@@ -747,6 +747,9 @@ def _country_unit(ctx, run_id, locality, held=False, preferred=False):
     if preferred:
         cands = [c for c in cands if localitymod.country_tier(locality, c["iso2"]) == 0]
     positions = localitymod.country_positions(ctx.registry_dir) if ordered else {}
+    if only:
+        cands = [c for c in cands if c["iso2"] in only]
+        positions = {iso: i for i, iso in enumerate(only)}
 
     def rank(c):
         if ordered:
@@ -853,8 +856,8 @@ def next_unit(ctx, mode, run_id):
         out["unit_id"] = watchmod.start_unit(conn, run_id, "job-apply", "backlog", [jid])["unit_id"]
         return out
 
-    def country_unit(held, preferred=False):
-        unit = _country_unit(ctx, run_id, locality, held, preferred)
+    def country_unit(held, preferred=False, only=()):
+        unit = _country_unit(ctx, run_id, locality, held, preferred, only)
         if unit is not None:
             _record(conn, run_id, "country", [unit["country"]])
             _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
@@ -864,7 +867,12 @@ def next_unit(ctx, mode, run_id):
 
     def search_unit(held):
         """A board, or with ``priority_regions`` every other time one country of those regions: countries would otherwise wait
-        until every stored job and board is used up, which a run never reaches."""
+        until every stored job and board is used up, which a run never reaches. ``main_countries`` come before any board: every
+        search is one of them, in the listed order, until none is due."""
+        if not held and locality and locality.get("main"):
+            unit = country_unit(False, only=locality["main"])
+            if unit is not None:
+                return unit
         if not held and locality and locality.get("priority_regions") and _country_turn(conn):
             unit = country_unit(False, preferred=True)
             if unit is not None:
