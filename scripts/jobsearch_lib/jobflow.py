@@ -1,20 +1,27 @@
 """Compound commands built on the existing ops/rules/cv functions: `job qualify|start-apply|finish` (one job) and
 `run next|verify` (orchestrator scheduling). They perform the same sequences the agent prompts describe, deterministically."""
+import datetime
 import math
 import re
+import time
 
 from . import audit as auditmod
 from . import cv as cvmod
-from . import screen, triage
+from . import feeds, screen, triage
 from . import db, fx as fxmod, locality as localitymod, ops, registry, roles as roles_mod, rules
 from . import watch as watchmod
 from .paths import UsageError
 
 BACKLOG_UNITS_PER_SOURCE = 2  # stored jobs sent to the browser between two source searches: unsearched sites always get a turn
-SCREEN_BUDGET_S = 60  # seconds one `run next` may spend reading stored vacancies over HTTP
+TRIAGE_WEIGHT = 0.5  # a triage unit opens no browser and takes about half as long: four of them in a row also end with a source search
+SCREEN_BUDGET_S = 60  # seconds one `run next` may spend reading stored vacancies over HTTP, less what the feeds took
+SCREEN_MIN_S = 20  # but at least this long, so that stored jobs move on while feeds are being read
 DRY_SOURCE_LIMIT = 30
 DRY_PARK_TTL = 14400
 NO_PROGRESS_LIMIT = 2  # consecutive source dispatches with no listing handled and no page advanced -> parked for the run
+NOTHING_NEW_QUERIES = 3  # a search unit that tried this many queries and met no unknown listing: the source is done until its refresh
+COUNTRY_REFRESH_DAYS = 30  # a searched country is not searched again for this long
+COUNTRY_TRIES = 2  # nor one that was dispatched this often in that time without recording any coverage
 MAX_SOURCE_DISPATCHES = 20  # hard cap per (run, source): `run next` always terminates
 QUALIFIABLE_STATUSES = ("NEW", "QUALIFIED")
 STUCK_REASON = ("run ended while APPLYING (no live job lock); submission state unknown: check the employer portal/mailbox, then record "
@@ -660,22 +667,14 @@ def _backlog(conn, run_id, sel=None):
 
 
 def _backlog_units_since_source(conn, run_id):
-    """Jobs sent to the browser since this run last searched a source or country (triage units open no browser: not counted)."""
+    """Work on stored jobs since this run last searched a source or country, in browser units (a triage unit: TRIAGE_WEIGHT of one)."""
     n = 0
     for r in conn.execute("SELECT ref FROM dispatches WHERE run_id=? AND kind='unit' ORDER BY id DESC", (run_id,)).fetchall():
         kind = r["ref"].partition(":")[0]
-        if kind == "triage":
-            continue
-        if kind not in ("job", "read"):
+        if kind not in ("job", "read", "triage"):
             break
-        n += 1
+        n += TRIAGE_WEIGHT if kind == "triage" else 1
     return n
-
-
-def _source_unit(conn, row, default_terms, remaining, lock_key):
-    out = ops._next_payload(conn, row, default_terms, remaining)
-    return {"action": "source", "source": out["source"], "kind": row["kind"], "last_page": out["last_page"], "resumed": out["resumed"],
-            "search_terms": out["search_terms"], "queries": out["queries"], "resume": out["resume"], "country_scope": out["country_scope"], "remaining": remaining, "lock_key": lock_key}
 
 
 def _excluded_sources(conn, run_id):
@@ -686,16 +685,21 @@ def _excluded_sources(conn, run_id):
     return out
 
 
-def _resume_source(conn, run_id, terms, excluded):
-    """A source this run still holds (re-claimed by `run verify` after a dispatch that left it in_progress), unless it was parked."""
-    owner = _owner(run_id)
-    for r in conn.execute("SELECT s.*, l.key lock_key FROM locks l JOIN sources s ON l.key='source:'||s.id "
-                          "WHERE l.owner=? AND l.expires_at>? AND s.status='in_progress' ORDER BY s.seq, s.id", (owner, db.now_iso())).fetchall():
-        if r["id"] in excluded:
-            continue
-        ops.lock_claim(conn, r["lock_key"], ops.SOURCE_LOCK_TTL, owner)
-        return _source_unit(conn, r, terms, 0, r["lock_key"])
-    return None
+def _countries_done(conn):
+    """Countries searched, or tried COUNTRY_TRIES times, within COUNTRY_REFRESH_DAYS, over all runs. "searched" in `coverage status`
+    asks for two kinds of search, which an agent rarely records: on its own it served the same countries again in every run."""
+    since = db.iso(db.utcnow() - datetime.timedelta(days=COUNTRY_REFRESH_DAYS))
+    out = {r["country"] for r in conn.execute("SELECT DISTINCT country FROM coverage WHERE at>=?", (since,))}
+    return out | {r["ref"] for r in conn.execute("SELECT ref FROM dispatches WHERE kind='country' AND dispatched_at>=? GROUP BY ref HAVING count(*)>=?",
+                                                 (since, COUNTRY_TRIES))}
+
+
+def _country_boards(conn, locality):
+    """Boards an agent can search by country, the one used for a country longest ago first. Feeds and static listings have no such search."""
+    used = {r["source_id"]: r["at"] for r in conn.execute("SELECT source_id, max(at) at FROM coverage WHERE country<>'GLOBAL' GROUP BY source_id")}
+    boards = [ops._src(r) for r in conn.execute("SELECT * FROM sources WHERE kind='job_board' AND status NOT IN ('blocked','skipped') ORDER BY seq, id")
+              if ops._in_locality(r, locality)]
+    return sorted((b for b in boards if not b["extra"].get("feed") and not b["extra"].get("fetch")), key=lambda b: used.get(b["id"], ""))
 
 
 def _country_unit(ctx, run_id, locality):
@@ -705,16 +709,16 @@ def _country_unit(ctx, run_id, locality):
         home = rules.home_from_profile(prof, localitymod.country_subregions(ctx.registry_dir), localitymod.country_regions(ctx.registry_dir))
     except (OSError, ValueError):
         home = {"iso2": None, "region": None}
-    seen = _dispatched(conn, run_id, "country")
+    seen = _dispatched(conn, run_id, "country") | _countries_done(conn)
+    tried = {r["ref"]: r["at"] for r in conn.execute("SELECT ref, max(dispatched_at) at FROM dispatches WHERE kind='country' GROUP BY ref")}
     cands = [c for c in ops.coverage_status(conn, None, None, locality)["countries"] if c["status"] in ("not_started", "in_progress") and c["iso2"] not in seen]
 
     def rank(c):
         if home["iso2"] and c["iso2"] == home["iso2"]:
             return 0
         return 1 if home["region"] and (c["region"] or "").lower() == home["region"] else 2
-    cands.sort(key=rank)  # stable: ISO order inside a rank
-    boards = [ops._src(r) for r in conn.execute("SELECT * FROM sources WHERE kind='job_board' AND status NOT IN ('blocked','skipped') ORDER BY seq, id")
-              if ops._in_locality(r, locality)]
+    cands.sort(key=lambda c: (rank(c), tried.get(c["iso2"], "")))  # stable: ISO order among the never tried
+    boards = _country_boards(conn, locality)
     for c in cands:
         reg = (c["region"] or "").lower()
         pick = next((s for s in boards if (s["region"] or "").lower() == reg and reg and (not s["country"] or s["country"].upper() == c["iso2"])), None)
@@ -752,21 +756,24 @@ def next_unit(ctx, mode, run_id):
                                     % (len(triaged), "; ".join(sorted({t["why"] for t in triaged})))}
     terms = registry.default_search_terms(ctx.registry_dir, ctx.workspace)
     locality = _locality(ctx)
+    started = time.monotonic()
+    read_feeds = feeds.sweep(ctx, run_id, locality)
+    screen_s = max(min(SCREEN_MIN_S, SCREEN_BUDGET_S), SCREEN_BUDGET_S - (time.monotonic() - started))
+    if feeds.line(read_feeds):
+        extra["feeds"] = {"stored": sum(r["stored"] for r in read_feeds), "line": feeds.line(read_feeds)}
     excluded = _excluded_sources(conn, run_id)
     locked = [0]
 
     def source_unit():
         locked[0] = 0  # may run twice in one call (dry backlog, then an emptied batch): count in-flight sources once
-        unit = _resume_source(conn, run_id, terms, excluded)
-        if unit is None:
-            for kind in SOURCE_KINDS:
-                r = ops.source_claim_next(conn, kind, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
-                if r.get("found"):
-                    unit = {"action": "source", "source": r["source"], "kind": kind, "last_page": r["last_page"], "resumed": r["resumed"],
-                            "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
-                            "remaining": r["remaining"], "lock_key": r["lock_key"]}
-                    break
-                locked[0] += r.get("in_flight", 0)
+        unit = None
+        r = ops.source_claim_next(conn, SOURCE_KINDS, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
+        if r.get("found"):
+            unit = {"action": "source", "source": r["source"], "kind": r["source"]["kind"], "last_page": r["last_page"], "resumed": r["resumed"],
+                    "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
+                    "remaining": r["remaining"], "lock_key": r["lock_key"]}
+        else:
+            locked[0] += r.get("in_flight", 0)
         if unit is not None:
             _record(conn, run_id, "source", [unit["source"]["id"]])
             _record(conn, run_id, "unit", ["source:%s" % unit["source"]["id"]])
@@ -783,7 +790,7 @@ def next_unit(ctx, mode, run_id):
         prof = _profile(ctx)
     except (OSError, ValueError):
         prof = None
-    read = screen.screen(ctx, run_id, [j for j in ids if j not in set(retired)], SCREEN_BUDGET_S, prof)
+    read = screen.screen(ctx, run_id, [j for j in ids if j not in set(retired)], screen_s, prof)
     line = screen.screen_line(read)
     if line:
         extra["screened"] = {"described": read["described"], "closed": len(read["closed"]), "skipped": len(read["skipped"]), "parked": len(read["parked"]),
@@ -920,12 +927,35 @@ def _page(v):
     return int(n) if n is not None else None
 
 
-def _manage_source(conn, run_id, sid, summary, unit):
-    """Source-unit bookkeeping: dry counting, no-progress counting, parking, release/re-claim. Returns the `source` output object."""
+def _search_finished(conn, run_id, sid, terms):
+    """Why this source has nothing more to give until its refresh, or None: every query is exhausted, or the unit tried several
+    queries and met no listing that was not known already (a site that ignores the search term shows the same list for each)."""
+    row = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+    if row["status"] != "in_progress":
+        return None
+    if ops.source_queries(conn, row, terms)[1]:
+        return "every search exhausted"
+    since = conn.execute("SELECT max(dispatched_at) FROM dispatches WHERE run_id=? AND kind='source' AND ref=?", (run_id, sid)).fetchone()[0]
+    if not since:
+        return None
+    count = lambda sql: conn.execute(sql, (sid, since)).fetchone()[0]  # noqa: E731
+    tried = count("SELECT count(*) FROM source_progress WHERE source_id=? AND updated_at>=?")
+    if tried >= NOTHING_NEW_QUERIES and not count("SELECT count(*) FROM opportunities WHERE source_id=? AND created_at>=?") \
+            and not count("SELECT count(*) FROM skipped_items WHERE source_id=? AND created_at>=?"):
+        return "%d searches in a row showed no new listing" % tried
+    return None
+
+
+def _manage_source(conn, run_id, sid, summary, unit, terms=None):
+    """Source-unit bookkeeping: dry counting, no-progress counting, parking, release. Returns the `source` output object."""
     owner = _owner(run_id)
     got = ops.source_get(conn, sid)
     if not got.get("found"):
         return {"id": sid, "status": None, "last_page": None, "parked": False, "error": "unknown source id"}
+    ended = _search_finished(conn, run_id, sid, terms)
+    if ended:
+        ops.source_update(conn, sid, "done", note=ended, run_id=run_id)
+        got = ops.source_get(conn, sid)
     s = got["source"]
     count, parked, no_progress, park_reason, plat_seen = _stats_row(conn, run_id, sid)
     plat_total = _platform_excluded_count(conn, run_id, sid)
@@ -953,8 +983,8 @@ def _manage_source(conn, run_id, sid, summary, unit):
         out["park"] = ops.lock_claim(conn, ops.source_lock_key(sid), DRY_PARK_TTL, owner)
         parked, park_reason = True, ("dry" if count >= DRY_SOURCE_LIMIT else "no_progress")
         out["parked_until"] = ops.source_park(conn, sid, park_reason)  # cross-run: not served again until it passes
-    else:
-        out["reclaim"] = ops.lock_claim(conn, ops.source_lock_key(sid), ops.SOURCE_LOCK_TTL, owner)
+    else:  # its page is saved: every other source that is due gets its turn before this one continues
+        out["release"] = ops.source_release(conn, sid, owner)
     out["parked"] = parked
     if park_reason:
         out["park_reason"] = park_reason
@@ -1030,7 +1060,7 @@ def verify(ctx, mode, run_id, j):
     sid = sid or _s(summary.get("source_id"))
     source = None
     if sid and action == "source":
-        source = _manage_source(conn, run_id, sid, summary, unit)
+        source = _manage_source(conn, run_id, sid, summary, unit, registry.default_search_terms(ctx.registry_dir, ctx.workspace))
     elif sid and action == "country":
         source, d = _country_source(conn, run_id, sid, unit)
         disc.extend(d)

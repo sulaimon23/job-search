@@ -388,7 +388,7 @@ Indexes:
 
 ## `dispatches`
 
-Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `browser` ref=job id sent to `job-apply`, `triage` / `read` ref=job id judged from text / read in the browser, `screen` ref=job id tried over HTTP, `tab_lost` one row per tab recovery, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check, `unit` ref=`job:<id>,<id>,..` \| `source:<id>` \| `country:<ISO2>` one row per unit in the order served, read by `run next` to count backlog units without an application), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
+Units handed out by `run next` (v5). One row per dispatch: `id` INTEGER PK, `run_id` TEXT, `kind` TEXT (`job` ref=job id, `source` ref=source id, `country` ref=ISO2, `applying` ref=job id set APPLYING by `job start-apply` in this run, `browser` ref=job id sent to `job-apply`, `triage` / `read` ref=job id judged from text / read in the browser, `screen` ref=job id tried over HTTP, `screen_miss` ref=job id that could not be read (not tried again for 7 days), `feed` ref=source id read without an agent, `tab_lost` one row per tab recovery, `reset` ref=`stuck_applying` marks the once-per-run STUCK_APPLYING check, `unit` ref=`job:<id>,<id>,..` \| `source:<id>` \| `country:<ISO2>` one row per unit in the order served, read by `run next` to count backlog units without an application), `ref` TEXT, `dispatched_at` TEXT. Index `(run_id, kind, ref)`.
 
 ## `run_source_stats`
 
@@ -402,7 +402,7 @@ Per-source, per-query crawl position (v6), written by `source update --query`. P
 
 Cross-run cache of card URLs checked by `job check-batch` (v6). `canonical_url` TEXT PRIMARY KEY, `source_id` TEXT, `first_seen` TEXT, `last_seen` TEXT, `outcome` TEXT (`seen` \| `qualified` \| `skipped` \| `applied`; kept in step with the opportunity by `opp upsert`/`opp set`/`skip record`/`app record`), `run_id` TEXT (run that last proceeded with it). A `seen`/`skipped`/`applied` entry from an earlier run, last seen within 14 days, makes the URL `skip`. Listing/search pages are never stored.
 
-Cross-run source parking (v6) lives in `sources`: `status='parked'` with `extra_json.parked_until` (now + 7 days) and `parked_reason`. These runtime keys survive registry re-sync; the next `source next`/`run next` after `parked_until` sets the source back to `pending`. Registry fields beyond `id,name,kind,region,country,urls,search_terms,actions,notes` are merged into `extra_json`.
+Cross-run source parking (v6) lives in `sources`: `status='parked'` with `extra_json.parked_until` (now + 7 days) and `parked_reason`. `extra_json.refresh` (true) marks a finished source that is due again and is being searched for new vacancies only. These runtime keys survive registry re-sync; the next `source next`/`run next` after `parked_until` sets the source back to `pending`. Registry fields beyond `id,name,kind,region,country,urls,search_terms,actions,notes` are merged into `extra_json`.
 
 ## Status enums and conventions
 

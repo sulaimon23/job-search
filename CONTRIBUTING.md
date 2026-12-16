@@ -36,6 +36,8 @@ Job sources live in `registry/job-sources.json` (`{"version":1,"sources":[...]}`
 
 - `id` (unique, stable), `name`, `kind` (`job_board`, `employer` or `ats`; default `job_board`), `region` (`global`, `africa`, `americas`, `asia`, `europe`, `oceania`), `country` (ISO2 or `null`)
 - `urls` (start pages), `search_terms` (job titles to search), `actions` (what the agent may do, e.g. `open_site`, `search_by_title`, `filter_by_date`, `paginate_all_pages`, `open_listing`, `follow_apply_link`), `notes`
+- optional `feed` (`{"type": ...}`): the site is read over HTTP by `scripts/jobsearch_lib/feeds.py` instead of by a browser agent. `employer` (with `ats`, `org`) needs no code; a new site needs a reader there and a test with a trimmed sample
+- optional `refresh_days`: days until a finished source is searched again (default 7; feeds 1)
 - optional `metadata_reliability: "low"`: board-stated geography, title and pay are then ignored until verified on the employer page
 
 Copy an existing entry, keep the same keys, then run the local checks and `python3 scripts/jobsearch.py init`. Removing an entry retires the source (never deletes its history). Do not add sites that need login or CAPTCHA, or the excluded platforms (Workday, Proxify, micro1, Mercor). Outreach sources are in `registry/outreach-sources.json`.

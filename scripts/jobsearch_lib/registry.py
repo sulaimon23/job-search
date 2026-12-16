@@ -8,7 +8,7 @@ from .paths import load_json_file, REPO_ROOT
 REQUIRED = ["job-sources.json", "outreach-sources.json", "countries.json"]
 OPTIONAL = ["search-terms.json"]
 RETIRED_NOTE = "removed from registry"
-RUNTIME_EXTRA = ("parked_until", "parked_reason")  # written by the data layer, never by the registry: survive a re-sync
+RUNTIME_EXTRA = ("parked_until", "parked_reason", "refresh")  # written by the data layer, never by the registry: survive a re-sync
 JOB_SOURCE_KNOWN = ("id", "name", "kind", "region", "country", "urls", "search_terms", "actions", "notes")
 OUTREACH_LISTS = ("linkedin_post_searches", "google_searches", "email_tools")
 
@@ -155,7 +155,8 @@ def _upsert_source(conn, seq, sid, name, kind, region, country, urls, terms, act
     now = db.now_iso()
     extra = dict(extra or {})
     old = conn.execute("SELECT extra_json FROM sources WHERE id=?", (sid,)).fetchone()
-    for k, v in (db.jload(old["extra_json"], {}) if old else {}).items():
+    old_extra = (db.jload(old["extra_json"], {}) or {}) if old else {}
+    for k, v in old_extra.items():
         if k in RUNTIME_EXTRA:
             extra[k] = v
     conn.execute(
@@ -168,6 +169,9 @@ def _upsert_source(conn, seq, sid, name, kind, region, country, urls, terms, act
          db.jdump(extra or {}), notes or "", now))
     # a source retired by pruning (see _prune_removed_sources) that is back in the registry is served again; no other status is reset
     conn.execute("UPDATE sources SET status='pending', note=NULL, updated_at=? WHERE id=? AND status='skipped' AND note=?", (now, sid, RETIRED_NOTE))
+    if old and extra.get("feed") and not old_extra.get("feed"):  # now read as a feed: whatever the browser met there no longer counts
+        conn.execute("UPDATE sources SET status='pending', last_page=0, note=NULL, updated_at=? WHERE id=?", (now, sid))
+        conn.execute("DELETE FROM source_progress WHERE source_id=?", (sid,))
 
 
 def _prune_removed_sources(conn, keep_ids):

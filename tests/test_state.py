@@ -103,7 +103,8 @@ class CheckpointAndSourceTests(BaseCase):
         self.run_cli("source", "update", "--id", "workafro", "--status", "in_progress", "--last-page", "3")
         r = self.run_cli("init")
         self.assertEqual(r["totals"]["sources"], 5 + 1 + 1 + 1 + 1)  # 5 job + li-posts + li-people + google + hunter
-        self.run_cli("source", "update", "--id", "globalboard", "--status", "done")  # earlier registry entry goes first
+        for sid in ("globalboard", "ng-board"):  # a source that never had a turn goes before one that had
+            self.run_cli("source", "update", "--id", sid, "--status", "done")
         s = self.run_cli("source", "next", "--kind", "job_board")["source"]
         self.assertEqual((s["id"], s["last_page"]), ("workafro", 3))
         self.assertEqual(self.run_cli("source", "next", "--kind", "outreach_linkedin")["source"]["id"], "li-posts-1")

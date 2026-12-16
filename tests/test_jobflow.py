@@ -277,6 +277,13 @@ class NextBase(FlowBase):
     def close_all_sources(self):
         self.close_sources("globalboard", "workafro", "ng-board", "acme-careers", "ats-one")
 
+    def keep_only(self, sid):
+        """One source on offer, so that it is served again at once (otherwise every other source has its turn first)."""
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", (sid,))
+
+    def reopen(self, sid):
+        self.env.sql("UPDATE sources SET status='pending' WHERE id=?", (sid,))
+
     def verify(self, unit, summary, run="R1"):
         return self.run_cli("run", "verify", "--mode", "run", "--run-id", run, json={"unit": unit, "summary": summary})
 
@@ -316,21 +323,20 @@ class RunNextTests(NextBase):
         self.assertIn("urls", r["source"])
         self.assertTrue(self.lock_live("source:globalboard"))
         self.assertEqual(self.env.sql("SELECT owner FROM locks WHERE key='source:globalboard'")[0]["owner"], "R1:pipeline")
-        # still held and in_progress (re-claimed by verify) -> served again
+        # unfinished: its page is kept, and it continues after every other source had its turn
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--last-page", "2")
-        again = self.next()
-        self.assertEqual((again["source"]["id"], again["resumed"], again["last_page"]), ("globalboard", True, 2))
-        self.close_sources("globalboard")
         self.run_cli("source", "release", "--id", "globalboard", "--owner", "R1:pipeline")
         seq = []
         for _ in range(6):
             u = self.next()
             if u["action"] != "source":
                 break
+            last = u
             seq.append((u["kind"], u["source"]["id"]))
             self.close_sources(u["source"]["id"])
             self.run_cli("source", "release", "--id", u["source"]["id"], "--owner", "R1:pipeline")
-        self.assertEqual(seq, [("job_board", "workafro"), ("job_board", "ng-board"), ("employer", "acme-careers"), ("ats", "ats-one")])
+        self.assertEqual(seq, [("job_board", "workafro"), ("job_board", "ng-board"), ("employer", "acme-careers"), ("ats", "ats-one"), ("job_board", "globalboard")])
+        self.assertEqual((last["resumed"], last["last_page"]), (True, 2))
 
     def test_country_pass_home_first_then_done(self):
         self.close_all_sources()
@@ -410,17 +416,18 @@ class RunVerifyTests(NextBase):
         self.assertEqual((cp["phase"], cp["run_id"], cp["next_action"]), ("job_pipeline", "R1", "continue with b"))
         self.assertEqual(sorted(cp["pending"]), sorted([a, b]))
 
-    def test_source_in_progress_is_reclaimed_and_checkpointed(self):
+    def test_source_in_progress_is_released_and_checkpointed(self):
         u = self.next()
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--last-page", "3", "--run-id", "R1")
         r = self.verify(u, {"source_id": "globalboard", "source_status": "in_progress", "last_page": 3, "listings_handled": 5, "qualified": 1,
                             "consecutive_without_qualified": 2, "next_action": "page 4", "jobs": []})
         self.assertEqual((r["source"]["id"], r["source"]["status"], r["source"]["last_page"], r["source"]["parked"]), ("globalboard", "in_progress", 3, False))
-        self.assertTrue(self.lock_live("source:globalboard"))
+        self.assertFalse(self.lock_live("source:globalboard"))
         cp = self.run_cli("checkpoint", "load", "--mode", "run")["checkpoint"]
         self.assertEqual((cp["source_id"], cp["page"], cp["next_action"]), ("globalboard", 3, "page 4"))
 
     def test_dry_source_parks_at_30_and_next_moves_on(self):
+        self.keep_only("globalboard")
         u = self.next()
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--run-id", "R1")
         s = {"source_id": "globalboard", "listings_handled": 10, "qualified": 0, "consecutive_without_qualified": 10, "jobs": []}
@@ -433,11 +440,13 @@ class RunVerifyTests(NextBase):
         self.assertEqual((r["source"]["parked"], r["source"]["consecutive_without_qualified"], r["source"]["status"]), (True, 30, "in_progress"))
         lock = self.env.sql("SELECT owner, expires_at FROM locks WHERE key='source:globalboard'")[0]
         self.assertEqual(lock["owner"], "R1:pipeline")
+        self.reopen("workafro")
         nxt = self.next()
         self.assertEqual(nxt["source"]["id"], "workafro")  # the parked one is not offered again
         self.assertEqual(self.env.sql("SELECT status FROM sources WHERE id='globalboard'")[0]["status"], "parked")  # cross-run park (parked_until in extra_json)
 
     def test_qualifying_resets_dry_counter(self):
+        self.keep_only("globalboard")
         u = self.next()
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--run-id", "R1")
         dry = {"source_id": "globalboard", "listings_handled": 20, "qualified": 0, "consecutive_without_qualified": 20, "jobs": []}
@@ -450,6 +459,7 @@ class RunVerifyTests(NextBase):
         # regression: the audit found excluded-platform listings (e.g. Lemon.io, Proxify) were counted the
         # same as genuinely non-qualifying ones toward the 30-listing dry-source park threshold, wasting
         # dispatch slots that should have reached qualifying listings further down the page.
+        self.keep_only("globalboard")
         u = self.next()
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress", "--run-id", "R1")
         for i in range(6):
@@ -592,6 +602,7 @@ class AdversarialRegressionTests(NextBase):
 
     # 3
     def test_no_progress_source_is_parked_after_two_dispatches(self):
+        self.keep_only("globalboard")
         u = self.next()
         sid = u["source"]["id"]
         empty = {"source_id": sid, "listings_handled": 0, "qualified": 0, "jobs": [], "notes": "browser error"}
@@ -602,10 +613,13 @@ class AdversarialRegressionTests(NextBase):
         self.assertEqual(u2["source"]["id"], sid)
         r2 = self.verify(u2, empty)
         self.assertEqual((r2["source"]["parked"], r2["source"]["park_reason"]), (True, "no_progress"))
+        for other in ("workafro", "ng-board", "acme-careers"):
+            self.reopen(other)
         seen = [self.next()["source"]["id"] for _ in range(3)]
         self.assertNotIn(sid, seen)
 
     def test_page_progress_resets_no_progress(self):
+        self.keep_only("globalboard")
         u = self.next()
         sid = u["source"]["id"]
         self.run_cli("source", "update", "--id", sid, "--status", "in_progress", "--run-id", "R1")

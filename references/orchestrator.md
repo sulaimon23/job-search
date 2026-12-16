@@ -40,7 +40,7 @@ In the dedicated tab open https://mail.google.com/. Inbox loads for the profile 
 
 Every unit costs you three calls. Do not add any: no `opp get`, no `run verify`, no checkpoint, no reading of results. `run step` does all of that and writes every outcome to `.job-search-state/run-log.md`, which the user can open at any time (tell them so once, at the start).
 
-1. First unit: `JS run step --mode <mode> --run-id RUN --tab-id <tab>` (Bash `timeout: 300000`; it first reads stored vacancies over HTTP, which can take a minute).
+1. First unit: `JS run step --mode <mode> --run-id RUN --tab-id <tab>` (Bash `timeout: 300000` on every `run step`: it first reads job feeds and stored vacancies over HTTP, which can take two minutes).
 2. Act on `next.action`:
    - `job`, `triage`, `read`, `source`, `country`: Agent tool with `subagent_type: <next.agent>`, `model: "sonnet"`, and `next.prompt` copied unchanged as the whole prompt.
    - `new_tab`: the tab was closed. Tab recovery (above), then `run step` again without `--unit` and with the new tab id.

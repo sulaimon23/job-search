@@ -204,16 +204,17 @@ def http_source(conn, source_id):
 
 
 def backfill(ctx, run_id, job_id):
-    """Give a stored NEW job of an HTTP board the description it was stored without, with one HTTP request to its board
-    page, so the agent can qualify it from `opp get` without a browser. A vacancy the board no longer serves (HTTP 404/410,
-    validThrough in the past) is closed here. Returns None when the job needs nothing (not NEW, already described, not an
-    HTTP board), else {job_id, result: described|closed|unreadable, reason?}. Changes nothing else about the job."""
+    """Give a stored NEW job the description it was stored without, with one HTTP request to the page it was found on, so that it
+    can be qualified without a browser. Most boards publish the post there as JSON-LD; where they do not, the browser reads it as
+    before. A vacancy an HTTP board no longer serves (HTTP 404/410, validThrough in the past) is closed here; any other site may
+    just be refusing us, so it never closes a job. Returns None when the job needs nothing (not NEW, already described, no public
+    address), else {job_id, result: described|closed|unreadable, reason?}. Changes nothing else about the job."""
     conn = ctx.conn
     r = conn.execute("SELECT job_id, status, job_url, title, employer, source_id, country, description, notes FROM opportunities WHERE job_id=?",
                      (job_id,)).fetchone()
-    if (not r or r["status"] != "NEW" or _s(r["description"]) or not re.match(r"^https?://", _s(r["job_url"]), re.I)
-            or not http_source(conn, r["source_id"])):
+    if not r or r["status"] != "NEW" or _s(r["description"]) or not fetch.public_url(_s(r["job_url"])):
         return None
+    trusted = http_source(conn, r["source_id"])
 
     def changed():
         """The request can take seconds: another session may have picked the job up meanwhile. Then nothing is written."""
@@ -224,6 +225,8 @@ def backfill(ctx, run_id, job_id):
         return {"job_id": job_id, "result": "unreadable", "reason": reason}
 
     def closed(reason):
+        if not trusted:
+            return unreadable(reason)
         if changed():
             return unreadable("the job changed while its page was being fetched")
         ops.skip_record(conn, {"job_id": job_id, "run_id": run_id, "url": r["job_url"], "employer": r["employer"], "title": r["title"],
@@ -231,7 +234,7 @@ def backfill(ctx, run_id, job_id):
                                "reason": "%s (checked over HTTP before dispatch, no browser used)" % reason})
         return {"job_id": job_id, "result": "closed", "reason": reason}
 
-    fetch.pause()
+    fetch.pause(r["job_url"])
     try:
         page = fetch.get(r["job_url"], timeout=BACKFILL_TIMEOUT_S)
     except fetch.FetchError as exc:
@@ -320,7 +323,7 @@ def prefetch(ctx, j):
                 out["candidates"].append({"job_id": r["job_id"], "url": card, "apply_url": opp.get("application_url") or None, "title": opp.get("title"),
                                           "employer": opp.get("employer"), "status": "QUALIFIED", "location_facts": opp.get("geo_facts")})
                 return
-            fetch.pause()
+            fetch.pause(card)
             try:
                 page = fetch.get(card)
             except fetch.FetchError as exc:

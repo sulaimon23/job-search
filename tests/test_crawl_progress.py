@@ -32,6 +32,7 @@ class ProgressBase(BaseCase):
 
 class SourceProgressTests(ProgressBase):
     def test_resume_per_query_across_runs(self):
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", ("globalboard",))  # the only one on offer
         u = self.nxt()
         self.assertEqual(u["queries"], [{"query": "frontend", "last_page": 0}])
         self.assertEqual(u["resume"], {"query": "frontend", "last_page": 0})
@@ -44,24 +45,27 @@ class SourceProgressTests(ProgressBase):
         self.assertEqual((u3["source"]["id"], u3["resume"]), ("globalboard", {"query": "frontend", "last_page": 4}))
 
     def test_default_terms_used_when_source_has_none(self):
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", ("workafro",))  # the only one on offer
         self.run_cli("source", "update", "--id", "workafro", "--status", "in_progress", "--query", "software engineer", "--last-page", "2")
-        self.upd("--status", "done")
         u = self.run_cli("source", "next", "--kind", "job_board")
         self.assertEqual(u["source"]["id"], "workafro")
         d = {q["query"]: q["last_page"] for q in u["queries"]}
         self.assertEqual(d["software engineer"], 2)
-        self.assertIn("devops engineer", d)  # registry synonym of a role in the profile (the fixture candidate has no frontend CV)
+        self.assertIn("DevOps", d)  # a role of the profile; its registry synonym "devops engineer" is the same search and made once
+        self.assertNotIn("devops engineer", d)
 
     def test_exhausted_query_skipped_then_reserved_after_window(self):
         self.upd("--status", "in_progress", "--query", "frontend", "--last-page", "9", "--exhausted")
         self.env.sql("DELETE FROM locks")
         u = self.run_cli("source", "next", "--kind", "job_board")
         self.assertNotEqual(u["source"]["id"], "globalboard")  # its only query is exhausted: done for now
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", ("globalboard",))  # the only one on offer
         self.env.sql("UPDATE source_progress SET exhausted_at=?", (past(8),))
         u = self.run_cli("source", "next", "--kind", "job_board")
         self.assertEqual((u["source"]["id"], u["resume"]), ("globalboard", {"query": "frontend", "last_page": 0}))
 
     def test_exhausted_one_of_many_queries(self):
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", ("globalboard",))  # the only one on offer
         self.env.sql("UPDATE sources SET search_terms_json=? WHERE id='globalboard'", (json.dumps(["a", "b"]),))
         self.upd("--status", "in_progress", "--query", "a", "--exhausted")
         u = self.run_cli("source", "next", "--kind", "job_board")

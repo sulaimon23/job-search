@@ -32,6 +32,9 @@ def _prompt(unit, mode, run_id, tab_id):
         return "Read and judge these stored jobs. %s" % json.dumps(dict(base, jobs=unit["jobs"]), ensure_ascii=False)
     keep = {k: unit[k] for k in ("source", "kind", "last_page", "search_terms", "queries", "resume", "country", "country_name", "national_portals")
             if unit.get(k) not in (None, [], {}, "")}
+    if keep.get("queries"):  # the searches to make; the full list of titles they were reduced from would only invite more
+        keep.pop("search_terms", None)
+        keep["source"] = {k: v for k, v in keep["source"].items() if k != "search_terms"}
     return "Search one %s and store what you find. %s" % ("country" if unit["action"] == "country" else "source", json.dumps(dict(base, unit=keep), ensure_ascii=False))
 
 
@@ -71,7 +74,7 @@ def step(ctx, mode, run_id, unit_id=None, tab_id=None, agent_ended=False):
         out["next"] = {"action": "stop", "why": out["finished"]["stop"]}
         return out
     unit = jobflow.next_unit(ctx, mode, run_id)
-    notes = [unit[k]["line"] for k in ("triaged", "apply_manually", "screened", "interleaved") if isinstance(unit.get(k), dict) and unit[k].get("line")]
+    notes = [unit[k]["line"] for k in ("feeds", "triaged", "apply_manually", "screened", "interleaved") if isinstance(unit.get(k), dict) and unit[k].get("line")]
     if unit.get("unconfirmed_stuck"):
         notes.append("%d application(s) left unfinished by an earlier run are now UNCONFIRMED (never resubmitted)" % len(unit["unconfirmed_stuck"]))
     log(ctx, run_id, notes)
@@ -113,11 +116,13 @@ def _close_open_applications(ctx, run_id, job_ids):
         if jobflow._stored_status(ctx.conn, jid)[0] != "APPLYING":
             continue
         held = ctx.conn.execute("SELECT owner FROM locks WHERE key=? AND expires_at>?", (jobflow._lock_key(jid), db.now_iso())).fetchone()
-        if held and not held["owner"].startswith(run_id + ":"):
+        # whose application it is, by the record `job start-apply` made: an agent may have given its lock any owner name
+        last = ctx.conn.execute("SELECT run_id FROM dispatches WHERE kind='applying' AND ref=? ORDER BY id DESC LIMIT 1", (jid,)).fetchone()
+        if held and not held["owner"].startswith(run_id + ":") and not (last and last["run_id"] == run_id):
             continue  # another session is applying to it at this moment
         r = ops.app_record(ctx.conn, {"job_id": jid, "result": "UNCONFIRMED", "run_id": run_id, "reason": LOST_REASON})
         if r.get("recorded"):
-            jobflow._release_job_lock(ctx.conn, jid, "%s:job-apply" % run_id)
+            jobflow._release_job_lock(ctx.conn, jid, held["owner"] if held else "%s:job-apply" % run_id)
             done.append(jid)
     return done
 
@@ -150,6 +155,11 @@ def _finish_unit(ctx, mode, run_id, unit_id, agent_ended=False):
                 "ended without a hand-back, repeat this command with --agent-ended" % unit_id}
     _close_open_applications(ctx, run_id, unit.get("job_ids") or [])
     summary = unit.get("summary") if isinstance(unit.get("summary"), dict) else {}
+    sid = ((unit.get("payload") or {}).get("source") or {}).get("id")
+    if unit.get("stall_counted") and not unit.get("handback_at") and (unit.get("payload") or {}).get("action") == "source" and sid:
+        src = ops.source_get(conn, sid).get("source") or {}
+        if src.get("status") in ("pending", "in_progress"):  # the next unit is another site; this one is tried again on a later day
+            ops.source_update(conn, sid, "blocked", note="the agent stopped responding on this site", run_id=run_id)
     if (unit.get("payload") or {}).get("action") in ("source", "country"):
         summary = dict(summary, **_found(conn, unit, summary))
     v = jobflow.verify(ctx, mode, run_id, {"unit": unit.get("payload") or {"job_ids": unit.get("job_ids") or []}, "summary": summary})
