@@ -791,10 +791,12 @@ def _country_unit(ctx, run_id, locality, held=False, preferred=False, only=()):
         if pick is None:
             continue
         row = conn.execute("SELECT portals_json FROM countries WHERE iso2=?", (c["iso2"],)).fetchone()
-        lt = {lang: v for lang, v in registry.local_language_terms(ctx.registry_dir, c["iso2"], ctx.workspace).items()
-              if localitymod.language_allowed(locality, lang)}
+        local = registry.local_language_terms(ctx.registry_dir, c["iso2"], ctx.workspace)
+        lt = {lang: v for lang, v in local.items() if localitymod.language_allowed(locality, lang)}
+        # a country's national portals are in its own language; Canada's are also in English
+        portals = [] if local and not lt and c["iso2"] != "CA" else (db.jload(row["portals_json"], []) if row else [])
         return {"action": "country", "country": c["iso2"], "country_name": c["name"], "country_status": c["status"], "source": pick,
-                "national_portals": db.jload(row["portals_json"], []) if row else [],
+                "national_portals": portals,
                 **({"local_language_terms": lt} if lt else {})}
     return None
 
