@@ -77,7 +77,7 @@ def build(conn, mode, run_id, locality=None):
     submitted = c("applications", "run_id", "created_at", run_id, win, "result='SUBMITTED'")
     new_vac = c("opportunities", "created_run_id", "created_at", run_id, win)
     qualified = c("opportunities", "qualified_run_id", "qualified_at", run_id, win, "qualified_at IS NOT NULL")
-    countries = conn.execute("SELECT count(DISTINCT country) FROM coverage WHERE run_id=?", (run_id,)).fetchone()[0]
+    countries = conn.execute("SELECT count(DISTINCT country) FROM coverage WHERE run_id=? AND country<>'GLOBAL'", (run_id,)).fetchone()[0]
     def seen(kinds):
         return conn.execute("SELECT COALESCE(sum(c.results),0) FROM coverage c JOIN sources s ON s.id=c.source_id WHERE c.run_id=? AND s.kind IN (%s)"
                             % ",".join("?" * len(kinds)), [run_id] + list(kinds)).fetchone()[0]

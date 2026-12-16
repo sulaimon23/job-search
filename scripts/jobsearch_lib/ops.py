@@ -115,6 +115,8 @@ def _in_locality(row, locality):
     extra = _row_extra(row)
     if locality.get("software") is False and "software" in (extra.get("professions") or ()):
         return False
+    if str(row["country"] or "").upper() in locality.get("excluded", ()):
+        return False
     if not locality["worldwide"] and isinstance(extra.get("countries"), list) and extra["countries"]:
         return any(localitymod.country_allowed(locality, c) for c in extra["countries"])
     return localitymod.source_allowed(locality, row["region"], row["country"])
@@ -254,7 +256,7 @@ def _eligible_sources(conn, kind, include_blocked, locality, default_terms=None)
     def rows_of(statuses):
         rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind IN (%s) AND status IN (%s) ORDER BY seq, id" % (marks, statuses), kinds)
                 if _in_locality(r, locality) and not _row_extra(r).get("feed")]
-        return sorted(rows, key=lambda r: served.get(r["id"], ""))  # stable
+        return sorted(rows, key=lambda r: (localitymod.source_tier(locality, r["region"], r["country"]), served.get(r["id"], "")))  # stable
     rows = [r for r in rows_of("'in_progress','pending'") if not source_queries(conn, r, default_terms)[1]]
     remaining = len(rows)
     if include_blocked:
