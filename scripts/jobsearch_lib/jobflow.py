@@ -653,8 +653,29 @@ def _drop_excluded_employers(conn, run_id):
     return n
 
 
-def _backlog(conn, run_id, sel=None):
-    """Job ids still to handle: QUALIFIED-and-unapplied first, then NEW ones, the titles closest to the user's CVs first."""
+def _drop_excluded_places(conn, run_id, locality):
+    """Stored jobs located only in ``locality.excluded_countries`` are skipped before anyone looks at them. Returns how many."""
+    if not locality or not locality.get("excluded"):
+        return 0
+    n = 0
+    for r in conn.execute("SELECT * FROM opportunities WHERE status IN ('NEW','QUALIFIED') AND COALESCE(application_status,'')=''").fetchall():
+        if localitymod.job_tier(locality, r["country"], r["location"]) is None and not screen.busy(conn, r["job_id"]):
+            p = _skip_base(db.rd(r), r["job_id"], run_id)
+            p.update({"code": "SKIPPED_GEO_RESTRICTED", "phase": "qualification",
+                      "reason": "located only in an excluded country (%s)" % (r["location"] or r["country"])})
+            ops.skip_record(conn, p)
+            n += 1
+    return n
+
+
+def _job_tiers(conn, locality):
+    return {r["job_id"]: localitymod.job_tier(locality, r["country"], r["location"])
+            for r in conn.execute("SELECT job_id, country, location FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
+
+
+def _backlog(conn, run_id, sel=None, locality=None):
+    """Job ids still to handle: preferred places first; within them QUALIFIED-and-unapplied, then NEW ones, the titles closest
+    to the user's CVs first."""
     seen = _dispatched(conn, run_id, "job")
     ids = [r["job_id"] for r in conn.execute("SELECT job_id FROM opportunities WHERE status='QUALIFIED' AND COALESCE(application_status,'')='' "
                                               "ORDER BY created_at, job_id") if r["job_id"] not in seen]
@@ -663,7 +684,8 @@ def _backlog(conn, run_id, sel=None):
     if sel is not None:
         scored = {jid: _title_score(title, sel) for jid, title in new}
         new.sort(key=lambda x: -scored[x[0]])  # stable: creation order inside a score
-    return ids + [jid for jid, _t in new]
+    tiers = _job_tiers(conn, locality)
+    return sorted(ids + [jid for jid, _t in new], key=lambda j: tiers.get(j) or 0)  # stable
 
 
 def _backlog_units_since_source(conn, run_id):
@@ -702,7 +724,7 @@ def _country_boards(conn, locality):
     return sorted((b for b in boards if not b["extra"].get("feed") and not b["extra"].get("fetch")), key=lambda b: used.get(b["id"], ""))
 
 
-def _country_unit(ctx, run_id, locality):
+def _country_unit(ctx, run_id, locality, held=False):
     conn = ctx.conn
     try:
         prof = _profile(ctx)
@@ -713,7 +735,13 @@ def _country_unit(ctx, run_id, locality):
     tried = {r["ref"]: r["at"] for r in conn.execute("SELECT ref, max(dispatched_at) at FROM dispatches WHERE kind='country' GROUP BY ref")}
     cands = [c for c in ops.coverage_status(conn, None, None, locality)["countries"] if c["status"] in ("not_started", "in_progress") and c["iso2"] not in seen]
 
+    ordered = bool(locality and (locality.get("last") or locality.get("priority_regions")))
+    if ordered:
+        cands = [c for c in cands if (localitymod.country_tier(locality, c["iso2"]) == localitymod.LAST) == held]
+
     def rank(c):
+        if ordered:
+            return localitymod.country_tier(locality, c["iso2"])
         if home["iso2"] and c["iso2"] == home["iso2"]:
             return 0
         return 1 if home["region"] and (c["region"] or "").lower() == home["region"] else 2
@@ -748,6 +776,7 @@ def next_unit(ctx, mode, run_id):
         if failed:
             extra["unconfirmed_failed"] = failed
     _drop_excluded_employers(conn, run_id)
+    _drop_excluded_places(conn, run_id, _locality(ctx))
     sel = _selection(ctx)
     triaged = _triage_backlog(ctx, run_id, sel)
     if triaged:
@@ -764,10 +793,14 @@ def next_unit(ctx, mode, run_id):
     excluded = _excluded_sources(conn, run_id)
     locked = [0]
 
-    def source_unit():
+    last_sources = {r["id"] for r in conn.execute("SELECT id, region, country FROM sources")
+                    if localitymod.source_tier(locality, r["region"], r["country"]) == localitymod.LAST}
+
+    def source_unit(held=False):
         locked[0] = 0  # may run twice in one call (dry backlog, then an emptied batch): count in-flight sources once
         unit = None
-        r = ops.source_claim_next(conn, SOURCE_KINDS, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality, exclude=excluded)
+        r = ops.source_claim_next(conn, SOURCE_KINDS, _owner(run_id), ops.SOURCE_LOCK_TTL, terms, False, locality,
+                                  exclude=excluded if held else excluded | last_sources)
         if r.get("found"):
             unit = {"action": "source", "source": r["source"], "kind": r["source"]["kind"], "last_page": r["last_page"], "resumed": r["resumed"],
                     "search_terms": r["search_terms"], "queries": r["queries"], "resume": r["resume"], "country_scope": r["country_scope"],
@@ -781,7 +814,11 @@ def next_unit(ctx, mode, run_id):
             unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "source:%s" % unit["source"]["id"])["unit_id"]
         return unit
 
-    ids = _backlog(conn, run_id, sel)
+    def backlog(held=False):
+        tiers = _job_tiers(conn, locality)
+        return [j for j in _backlog(conn, run_id, sel, locality) if (tiers.get(j) == localitymod.LAST) == held]
+
+    ids = backlog()
     retired = screen.retire_hopeless(ctx, run_id, ids)
     if retired:
         extra["apply_manually"] = {"job_ids": retired, "line": "%d stored job%s moved to \"Apply manually\": the browser cannot finish %s"
@@ -795,7 +832,7 @@ def next_unit(ctx, mode, run_id):
     if line:
         extra["screened"] = {"described": read["described"], "closed": len(read["closed"]), "skipped": len(read["skipped"]), "parked": len(read["parked"]),
                              "unreadable": read["unreadable"], "not_read_yet": read["remaining"], "line": line}
-    ids = _backlog(conn, run_id, sel)
+    ids = backlog()
 
     def job_unit(jid):
         _record(conn, run_id, "job", [jid])
@@ -807,43 +844,51 @@ def next_unit(ctx, mode, run_id):
         out["unit_id"] = watchmod.start_unit(conn, run_id, "job-apply", "backlog", [jid])["unit_id"]
         return out
 
-    if ids and _backlog_units_since_source(conn, run_id) >= BACKLOG_UNITS_PER_SOURCE:
-        unit = source_unit()
+    def pick(ids, held):
+        if ids and _backlog_units_since_source(conn, run_id) >= BACKLOG_UNITS_PER_SOURCE:
+            unit = source_unit(held)
+            if unit is not None:
+                unit["interleaved"] = {"backlog_remaining": len(ids), "line": "searching a fresh source (%s) before returning to the %d stored jobs"
+                                                                              % (unit["source"]["id"], len(ids))}
+                return unit
+        state = {r["job_id"]: r for r in conn.execute("SELECT job_id, status, COALESCE(description,'')<>'' AS has_text FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
+        ready = [j for j in ids if state[j]["status"] == "QUALIFIED"]
+        if ready:
+            return job_unit(ready[0])
+        judged = _dispatched(conn, run_id, "triage")
+        todo = [j for j in ids if state[j]["has_text"] and j not in judged][:triage.UNIT_JOBS]
+        if todo:
+            _record(conn, run_id, "triage", todo)
+            _record(conn, run_id, "unit", ["triage:%d" % len(todo)])
+            out = {"action": "triage", "job_ids": todo, "backlog_remaining": len(ids) - len(todo)}
+            out.update(extra)
+            out["unit_id"] = watchmod.start_unit(conn, run_id, "job-triage", "triage", todo)["unit_id"]
+            return out
+        opened = _dispatched(conn, run_id, "read")
+        textless = [j for j in ids if not state[j]["has_text"] and j not in opened][:triage.READ_JOBS]
+        if textless:  # pages only a browser can read: read and judged several at a time, applied to later one by one
+            _record(conn, run_id, "read", textless)
+            _record(conn, run_id, "unit", ["read:%d" % len(textless)])
+            out = {"action": "read", "job_ids": textless, "jobs": [triage.card(conn, j) for j in textless], "backlog_remaining": len(ids) - len(textless)}
+            out.update(extra)
+            out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "read", textless)["unit_id"]
+            return out
+        unit = source_unit(held)
         if unit is not None:
-            unit["interleaved"] = {"backlog_remaining": len(ids), "line": "searching a fresh source (%s) before returning to the %d stored jobs"
-                                                                          % (unit["source"]["id"], len(ids))}
             return unit
-    state = {r["job_id"]: r for r in conn.execute("SELECT job_id, status, COALESCE(description,'')<>'' AS has_text FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
-    ready = [j for j in ids if state[j]["status"] == "QUALIFIED"]
-    if ready:
-        return job_unit(ready[0])
-    judged = _dispatched(conn, run_id, "triage")
-    todo = [j for j in ids if state[j]["has_text"] and j not in judged][:triage.UNIT_JOBS]
-    if todo:
-        _record(conn, run_id, "triage", todo)
-        _record(conn, run_id, "unit", ["triage:%d" % len(todo)])
-        out = {"action": "triage", "job_ids": todo, "backlog_remaining": len(ids) - len(todo)}
-        out.update(extra)
-        out["unit_id"] = watchmod.start_unit(conn, run_id, "job-triage", "triage", todo)["unit_id"]
-        return out
-    opened = _dispatched(conn, run_id, "read")
-    textless = [j for j in ids if not state[j]["has_text"] and j not in opened][:triage.READ_JOBS]
-    if textless:  # pages only a browser can read: read and judged several at a time, applied to later one by one
-        _record(conn, run_id, "read", textless)
-        _record(conn, run_id, "unit", ["read:%d" % len(textless)])
-        out = {"action": "read", "job_ids": textless, "jobs": [triage.card(conn, j) for j in textless], "backlog_remaining": len(ids) - len(textless)}
-        out.update(extra)
-        out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "read", textless)["unit_id"]
-        return out
-    unit = source_unit()
+        unit = _country_unit(ctx, run_id, locality, held)
+        if unit is not None:
+            _record(conn, run_id, "country", [unit["country"]])
+            _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
+            unit.update(extra)
+            unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
+            return unit
+        return None
+
+    unit = pick(ids, False)
+    if unit is None:
+        unit = pick(backlog(True), True)
     if unit is not None:
-        return unit
-    unit = _country_unit(ctx, run_id, locality)
-    if unit is not None:
-        _record(conn, run_id, "country", [unit["country"]])
-        _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
-        unit.update(extra)
-        unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
         return unit
     out = {"action": "done", "locked_sources": locked[0], "parked_sources": sorted(excluded)}
     hidden = ops.hidden_sources(conn, locality)
