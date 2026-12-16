@@ -61,6 +61,21 @@ class CountryOrderTest(unittest.TestCase):
         conn.execute("INSERT INTO dispatches(kind) VALUES('country')")
         self.assertFalse(jobflow._country_turn(conn))
 
+    def test_a_board_serves_only_its_own_countries(self):
+        def board(country=None, countries=None):
+            return {"country": country, "extra": {"countries": countries} if countries else {}}
+        self.assertTrue(jobflow._serves(board(), "US"))
+        self.assertTrue(jobflow._serves(board(country="US"), "US"))
+        self.assertFalse(jobflow._serves(board(country="CA"), "US"))
+        self.assertFalse(jobflow._serves(board(countries=["BR", "CL"]), "US"))
+        self.assertTrue(jobflow._serves(board(countries=["BR", "CL"]), "BR"))
+
+    def test_board_languages(self):
+        res = locality.resolve({"locality": {"board_languages": ["en"]}}, {})
+        self.assertTrue(locality.language_allowed(res, None))
+        self.assertFalse(locality.language_allowed(res, "fr"))
+        self.assertTrue(locality.language_allowed(locality.resolve({}, {}), "fr"))
+
     def test_no_settings_changes_nothing(self):
         res = locality.resolve({}, locality.country_regions())
         self.assertEqual(locality.job_tier(res, "IN", "India"), 0)

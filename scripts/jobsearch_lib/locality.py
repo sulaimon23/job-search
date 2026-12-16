@@ -65,8 +65,10 @@ def resolve(profile, region_of):
     prof = profile if isinstance(profile, dict) else {}
     loc = prof.get("locality")
     out = {"worldwide": True, "countries": set(), "regions": set(), "source_regions": set(), "region_of": region_of,
-           "software": roles.is_software(prof), "excluded": set(), "last": set(), "priority_regions": set(), "main": []}
-    if isinstance(loc, dict):  # these three apply whatever the scope
+           "software": roles.is_software(prof), "excluded": set(), "last": set(), "priority_regions": set(), "main": [],
+           "board_languages": set()}
+    if isinstance(loc, dict):  # these apply whatever the scope
+        out["board_languages"] = {str(x).strip().lower() for x in as_list(loc.get("board_languages"))}
         out["excluded"] = {country_iso2(c) for c in as_list(loc.get("excluded_countries")) if country_iso2(c)}
         out["last"] = {country_iso2(c) for c in as_list(loc.get("last_countries")) if country_iso2(c)}
         out["priority_regions"] = {str(r).strip().lower() for r in as_list(loc.get("priority_regions"))}
@@ -93,6 +95,12 @@ def resolve(profile, region_of):
                 out["source_regions"].add(hr)
     out["source_regions"] |= out["regions"] | {region_of[c] for c in out["countries"] if region_of.get(c)}
     return out
+
+
+def language_allowed(res, lang):
+    """A board or search term in ``lang`` (none given: English) is used unless ``locality.board_languages`` leaves it out."""
+    wanted = res.get("board_languages") if res else None
+    return not wanted or (lang or "en") in wanted
 
 
 def country_allowed(res, iso2):

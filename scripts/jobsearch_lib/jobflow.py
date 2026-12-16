@@ -668,6 +668,23 @@ def _drop_excluded_places(conn, run_id, locality):
     return n
 
 
+def _drop_other_language_boards(conn, run_id, locality):
+    """Stored jobs from a board in a language outside ``locality.board_languages`` are skipped unread. Returns how many."""
+    if not locality or not locality.get("board_languages"):
+        return 0
+    n = 0
+    rows = conn.execute("SELECT o.*, s.extra_json AS source_extra FROM opportunities o JOIN sources s ON s.id=o.source_id "
+                        "WHERE o.status IN ('NEW','QUALIFIED') AND COALESCE(o.application_status,'')=''").fetchall()
+    for r in rows:
+        lang = db.jload(r["source_extra"], {}).get("language")
+        if not localitymod.language_allowed(locality, lang) and not screen.busy(conn, r["job_id"]):
+            p = _skip_base(db.rd(r), r["job_id"], run_id)
+            p.update({"code": "SKIPPED_TECHNICAL_MISMATCH", "phase": "qualification", "reason": "from a job board in another language (%s)" % lang})
+            ops.skip_record(conn, p)
+            n += 1
+    return n
+
+
 def _job_tiers(conn, locality):
     return {r["job_id"]: localitymod.job_tier(locality, r["country"], r["location"])
             for r in conn.execute("SELECT job_id, country, location FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
@@ -730,6 +747,12 @@ def _country_turn(conn):
     return bool(r) and r["kind"] == "source"
 
 
+def _serves(board, iso2):
+    """A board for one country, or for the part of a region its ``countries`` tag lists, is no tool for any other country."""
+    tagged = board["extra"].get("countries")
+    return (board["country"] or iso2).upper() == iso2 and (not tagged or iso2 in tagged)
+
+
 def _country_unit(ctx, run_id, locality, held=False, preferred=False, only=()):
     conn = ctx.conn
     try:
@@ -761,13 +784,15 @@ def _country_unit(ctx, run_id, locality, held=False, preferred=False, only=()):
     boards = _country_boards(conn, locality)
     for c in cands:
         reg = (c["region"] or "").lower()
-        pick = next((s for s in boards if (s["region"] or "").lower() == reg and reg and (not s["country"] or s["country"].upper() == c["iso2"])), None)
+        usable = [s for s in boards if _serves(s, c["iso2"])]
+        pick = next((s for s in usable if (s["region"] or "").lower() == reg and reg), None)
         if pick is None:
-            pick = next((s for s in boards if (s["region"] or "").lower() == "global" and not s["country"]), None)
+            pick = next((s for s in usable if (s["region"] or "").lower() == "global"), None)
         if pick is None:
             continue
         row = conn.execute("SELECT portals_json FROM countries WHERE iso2=?", (c["iso2"],)).fetchone()
-        lt = registry.local_language_terms(ctx.registry_dir, c["iso2"], ctx.workspace)
+        lt = {lang: v for lang, v in registry.local_language_terms(ctx.registry_dir, c["iso2"], ctx.workspace).items()
+              if localitymod.language_allowed(locality, lang)}
         return {"action": "country", "country": c["iso2"], "country_name": c["name"], "country_status": c["status"], "source": pick,
                 "national_portals": db.jload(row["portals_json"], []) if row else [],
                 **({"local_language_terms": lt} if lt else {})}
@@ -789,6 +814,7 @@ def next_unit(ctx, mode, run_id):
             extra["unconfirmed_failed"] = failed
     _drop_excluded_employers(conn, run_id)
     _drop_excluded_places(conn, run_id, _locality(ctx))
+    _drop_other_language_boards(conn, run_id, _locality(ctx))
     sel = _selection(ctx)
     triaged = _triage_backlog(ctx, run_id, sel)
     if triaged:

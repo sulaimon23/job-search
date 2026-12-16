@@ -155,6 +155,9 @@ def _check_locality(errors, warnings, loc):
         v = loc.get(key, [])
         if not isinstance(v, list) or any(not isinstance(c, str) or not re.match(r"^[A-Z]{2}$", c) for c in v):
             errors.append("locality.%s: expected an array of ISO 3166 alpha-2 codes" % key)
+    v = loc.get("board_languages", [])
+    if not isinstance(v, list) or any(not isinstance(c, str) or not re.match(r"^[a-z]{2}$", c) for c in v):
+        errors.append("locality.board_languages: expected an array of two-letter language codes")
     pri = loc.get("priority_regions", [])
     if not isinstance(pri, list) or any(r not in localitymod.REGIONS for r in pri):
         errors.append("locality.priority_regions: expected an array of %s" % "/".join(localitymod.REGIONS))
