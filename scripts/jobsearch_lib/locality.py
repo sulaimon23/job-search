@@ -46,6 +46,15 @@ def country_subregions(registry_dir=None):
     return {}
 
 
+def country_positions(registry_dir=None):
+    """{ISO2: place inside its own region} in countries.json order, so sorting by it takes the regions in turn."""
+    seen, out = {}, {}
+    for iso, region in country_regions(registry_dir).items():
+        out[iso] = seen.get(region, 0)
+        seen[region] = out[iso] + 1
+    return out
+
+
 def resolve(profile, region_of):
     """Resolve ``profile['locality']`` to an allowed set.
 

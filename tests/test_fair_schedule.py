@@ -4,6 +4,7 @@ import http.server
 import json
 import threading
 import time
+from pathlib import Path
 from unittest import mock
 
 from tests.test_crawl_progress import past
@@ -173,6 +174,16 @@ class CountryTests(NextBase):
             got.append(u["country"])
         self.assertTrue(got)
         self.assertEqual({got.count(c) for c in got}, {2})
+
+    def test_with_priority_regions_every_other_search_is_one_of_their_countries(self):
+        profile = Path(self.env.ws, "job-search-config", "candidate-profile.json")
+        data = json.loads(profile.read_text())
+        data["locality"] = {"scope": "worldwide", "priority_regions": ["europe", "americas"], "last_countries": ["NG"], "excluded_countries": ["IN"]}
+        profile.write_text(json.dumps(data))
+        self.env.sql("UPDATE sources SET status='pending', updated_at=?", (past(0),))
+        got = [self.next() for _ in range(5)]
+        self.assertEqual([u["action"] for u in got], ["source", "country", "source", "country", "source"])
+        self.assertEqual([u["country"] for u in got if u["action"] == "country"], ["DE", "US"])
 
     def test_a_feed_is_never_the_tool_for_a_country(self):
         self.env.sql("UPDATE sources SET extra_json='{\"feed\":{\"type\":\"remotive\"}}' WHERE id='globalboard'")

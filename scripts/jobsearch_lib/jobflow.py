@@ -724,7 +724,13 @@ def _country_boards(conn, locality):
     return sorted((b for b in boards if not b["extra"].get("feed") and not b["extra"].get("fetch")), key=lambda b: used.get(b["id"], ""))
 
 
-def _country_unit(ctx, run_id, locality, held=False):
+def _country_turn(conn):
+    """The last search of any run was a board search, so a country is due."""
+    r = conn.execute("SELECT kind FROM dispatches WHERE kind IN ('source','country') ORDER BY id DESC LIMIT 1").fetchone()
+    return bool(r) and r["kind"] == "source"
+
+
+def _country_unit(ctx, run_id, locality, held=False, preferred=False):
     conn = ctx.conn
     try:
         prof = _profile(ctx)
@@ -738,6 +744,9 @@ def _country_unit(ctx, run_id, locality, held=False):
     ordered = bool(locality and (locality.get("last") or locality.get("priority_regions")))
     if ordered:
         cands = [c for c in cands if (localitymod.country_tier(locality, c["iso2"]) == localitymod.LAST) == held]
+    if preferred:
+        cands = [c for c in cands if localitymod.country_tier(locality, c["iso2"]) == 0]
+    positions = localitymod.country_positions(ctx.registry_dir) if ordered else {}
 
     def rank(c):
         if ordered:
@@ -745,7 +754,7 @@ def _country_unit(ctx, run_id, locality, held=False):
         if home["iso2"] and c["iso2"] == home["iso2"]:
             return 0
         return 1 if home["region"] and (c["region"] or "").lower() == home["region"] else 2
-    cands.sort(key=lambda c: (rank(c), tried.get(c["iso2"], "")))  # stable: ISO order among the never tried
+    cands.sort(key=lambda c: (rank(c), tried.get(c["iso2"], ""), positions.get(c["iso2"], 0)))  # stable: ISO order when unordered
     boards = _country_boards(conn, locality)
     for c in cands:
         reg = (c["region"] or "").lower()
@@ -844,12 +853,31 @@ def next_unit(ctx, mode, run_id):
         out["unit_id"] = watchmod.start_unit(conn, run_id, "job-apply", "backlog", [jid])["unit_id"]
         return out
 
+    def country_unit(held, preferred=False):
+        unit = _country_unit(ctx, run_id, locality, held, preferred)
+        if unit is not None:
+            _record(conn, run_id, "country", [unit["country"]])
+            _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
+            unit.update(extra)
+            unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
+        return unit
+
+    def search_unit(held):
+        """A board, or with ``priority_regions`` every other time one country of those regions: countries would otherwise wait
+        until every stored job and board is used up, which a run never reaches."""
+        if not held and locality and locality.get("priority_regions") and _country_turn(conn):
+            unit = country_unit(False, preferred=True)
+            if unit is not None:
+                return unit
+        return source_unit(held)
+
     def pick(ids, held):
         if ids and _backlog_units_since_source(conn, run_id) >= BACKLOG_UNITS_PER_SOURCE:
-            unit = source_unit(held)
+            unit = search_unit(held)
             if unit is not None:
-                unit["interleaved"] = {"backlog_remaining": len(ids), "line": "searching a fresh source (%s) before returning to the %d stored jobs"
-                                                                              % (unit["source"]["id"], len(ids))}
+                what = "country (%s)" % unit["country"] if unit["action"] == "country" else "source (%s)" % unit["source"]["id"]
+                unit["interleaved"] = {"backlog_remaining": len(ids), "line": "searching a fresh %s before returning to the %d stored jobs"
+                                                                              % (what, len(ids))}
                 return unit
         state = {r["job_id"]: r for r in conn.execute("SELECT job_id, status, COALESCE(description,'')<>'' AS has_text FROM opportunities WHERE status IN ('NEW','QUALIFIED')")}
         ready = [j for j in ids if state[j]["status"] == "QUALIFIED"]
@@ -873,15 +901,11 @@ def next_unit(ctx, mode, run_id):
             out.update(extra)
             out["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "read", textless)["unit_id"]
             return out
-        unit = source_unit(held)
+        unit = search_unit(held)
         if unit is not None:
             return unit
-        unit = _country_unit(ctx, run_id, locality, held)
+        unit = country_unit(held)
         if unit is not None:
-            _record(conn, run_id, "country", [unit["country"]])
-            _record(conn, run_id, "unit", ["country:%s" % unit["country"]])
-            unit.update(extra)
-            unit["unit_id"] = watchmod.start_unit(conn, run_id, "job-pipeline", "country:%s" % unit["country"])["unit_id"]
             return unit
         return None
 

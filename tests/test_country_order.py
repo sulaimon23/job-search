@@ -1,11 +1,12 @@
 """``locality.excluded_countries`` / ``last_countries`` / ``priority_regions``: place reading and tiers."""
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from jobsearch_lib import locality  # noqa: E402
+from jobsearch_lib import jobflow, locality  # noqa: E402
 
 PROFILE = {"locality": {"scope": "worldwide", "excluded_countries": ["IN", "PK", "BD"], "last_countries": ["NG"],
                         "priority_regions": ["europe", "americas"]}}
@@ -43,6 +44,22 @@ class CountryOrderTest(unittest.TestCase):
         self.assertEqual(locality.source_tier(self.res, "asia", None), 1)
         self.assertFalse(locality.source_allowed(self.res, "asia", "IN"))
         self.assertFalse(locality.country_allowed(self.res, "PK"))
+
+    def test_positions_take_the_regions_in_turn(self):
+        pos = locality.country_positions()
+        self.assertEqual((pos["GB"], pos["US"]), (0, 0))
+        self.assertEqual((pos["IE"], pos["CA"]), (1, 1))
+
+    def test_a_country_is_due_after_a_board_search(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE dispatches(id INTEGER PRIMARY KEY, kind TEXT)")
+        self.assertFalse(jobflow._country_turn(conn))
+        conn.execute("INSERT INTO dispatches(kind) VALUES('source')")
+        conn.execute("INSERT INTO dispatches(kind) VALUES('job')")
+        self.assertTrue(jobflow._country_turn(conn))
+        conn.execute("INSERT INTO dispatches(kind) VALUES('country')")
+        self.assertFalse(jobflow._country_turn(conn))
 
     def test_no_settings_changes_nothing(self):
         res = locality.resolve({}, locality.country_regions())
