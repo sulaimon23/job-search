@@ -136,6 +136,7 @@ class SourceClaimTests(BaseCase):
         self.assertEqual(self._lock()["expires_at"], before)
 
     def test_source_update_heartbeat_ignores_missing_and_expired_locks(self):
+        self.env.sql("UPDATE sources SET status='skipped' WHERE id<>?", ("globalboard",))  # the only one on offer
         self.run_cli("source", "update", "--id", "globalboard", "--status", "in_progress")
         self.assertFalse(self.env.sql("SELECT 1 FROM locks"))  # never creates a lock
         self.claim("R-1:crashed")

@@ -24,10 +24,10 @@ For the short version, see the [README](../README.md). This page covers a run in
 
 You give it your CV and a few answers. A run then does this, one job at a time:
 
-1. Reads stored vacancies on Greenhouse, Lever and Ashby directly over the web, with their form questions. Closed ones are dropped. Forms that need a visa you do not have or presence in an office abroad are skipped. Forms with a question only you can answer are parked.
+1. Reads the job sites that publish their vacancies as data (Remote OK, Himalayas, Jobicy, We Work Remotely, Workable and others, and the Greenhouse, Lever and Ashby boards of employers met before) without a browser, about once a day. Then reads stored vacancies directly over the web, with their form questions. Closed ones are dropped. Forms that need a visa you do not have or presence in an office abroad are skipped. Forms with a question only you can answer are parked.
 2. Judges stored jobs from their text (`job-triage` agent, no browser): does the work fit your CV, is the pay above your minimum, may you work there. A location limit counts only when the exact sentence is in the post.
 3. Applies (`job-apply` agent): opens one qualified job in your Chrome, fills the form from your profile and CV, submits, records the confirmation.
-4. Searches (`job-pipeline` agent): after every two applications it searches one more job source and stores what it finds.
+4. Searches (`job-pipeline` agent): after every two applications it searches one more job site and stores what it finds. Sites take turns: the one searched longest ago is next, also after a restart, and each keeps its page. A finished site is searched again for new jobs after 7 days, a blocked one is retried after 1 to 30 days.
 5. In `/job-search-emails` and `/job-search-run`: finds hiring posts on LinkedIn and Google, checks that the vacancy is open on the employer's own page, finds one verified contact, and writes the application email with the right CV.
 
 Your CV, profile and the database decide everything. Nothing about a specific person is built in. A small Python program (`scripts/jobsearch.py`) keeps all state in a local SQLite database, so every run can be stopped and resumed.
@@ -183,7 +183,7 @@ Every skipped item is recorded with a code, a reason and a phase; the report cou
 | LinkedIn sources skipped | Not signed in to LinkedIn in that Chrome. Google sources still run. |
 | Gmail unavailable, no drafts | Gmail is not signed in as the profile email in that Chrome. Sign in and run again. Contact research is kept. |
 | No email was sent | Expected with the default: drafts only. Look in Gmail Drafts. |
-| Run stops or says an agent stalled | A stalled agent is stopped and retried. Two in a row end the run with a message: check Chrome and your connection, run again. |
+| Run stops or says an agent stalled | A stalled agent is stopped and the run goes on with another site or job; the site is tried again on a later day. Two in a row end the run with a message: check Chrome and your connection, run again. |
 | Session or usage limit reached | Run the same command later. It resumes from the database. |
 | A job sits under "Unconfirmed" | The submit could not be confirmed. Check the employer portal or your mailbox. It is never sent a second time. |
 | Few jobs qualify | Check minimum pay, `locality` and `min_technical_fit`. After a change run `requalify --dry-run`, then without `--dry-run`. |
@@ -193,7 +193,7 @@ Every skipped item is recorded with a code, a reason and a phase; the report cou
 
 ## Cost
 
-The project is free (MIT). What costs is your Claude plan. A run is long: one agent per application, one per search, more for outreach. Together they use a large part of a plan's usage, and a long first run can hit the session or weekly limit. When that happens it stops, and the next run continues. A run is cheaper when your profile is complete, because fewer jobs park and fewer pages are re-read. Listings on Greenhouse, Lever and Ashby are read over plain web requests, without a browser agent. No other fees: the email-finder tools it can use (Hunter, Apollo, Snov.io, Lusha) are touched only where you are already signed in, and it never buys credits.
+The project is free (MIT). What costs is your Claude plan. A run is long: one agent per application, one per search, more for outreach. Together they use a large part of a plan's usage, and a long first run can hit the session or weekly limit. When that happens it stops, and the next run continues. A run is cheaper when your profile is complete, because fewer jobs park and fewer pages are re-read. Job sites with public data and most single vacancies are read over plain web requests, without a browser agent. No other fees: the email-finder tools it can use (Hunter, Apollo, Snov.io, Lusha) are touched only where you are already signed in, and it never buys credits.
 
 ## Limitations
 

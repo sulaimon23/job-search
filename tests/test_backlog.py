@@ -119,13 +119,33 @@ class BackfillTests(BacklogBase):
 
     def test_nothing_is_fetched_when_it_is_not_needed(self):
         self.job(1)                                       # already has a description
-        self.stored(2, source_id="workafro")              # not an HTTP board: its pages need the browser
+        self.job(2, job_url="http://192.168.1.10/jobs/frontend-2", description="")  # not on the public internet
         qualified = self.stored(3)
         self.env.sql("UPDATE opportunities SET status='QUALIFIED' WHERE job_id=?", (qualified,))
         u = self.nxt(offline=False)
         self.assertEqual((u["action"], u["job_ids"]), ("job", [qualified]))
         self.assertNotIn("screened", u)
         self.assertEqual(self.calls, [])
+
+    def test_any_board_is_read_over_http_but_only_a_static_one_can_close_a_job(self):
+        ok, gone = self.stored(1, source_id="workafro"), self.stored(2, page=None, source_id="workafro")
+        u = self.nxt(offline=False)
+        self.assertEqual((u["action"], u["job_ids"]), ("triage", [ok]))
+        self.assertIn("Build Angular UIs", self.opp(ok)["opportunity"]["description"])
+        self.assertEqual(self.status(gone), "NEW")  # the site may be refusing us: the browser looks
+
+    def test_an_unreadable_page_is_not_asked_for_again_in_the_next_run(self):
+        self.stored(1, page="<html>no posting here</html>", source_id="workafro")
+        self.nxt(offline=False)
+        self.assertEqual(len(self.calls), 1)
+        self.run_cli("run", "next", "--mode", "run", "--run-id", "R-later", offline=False)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_site_that_refuses_us_is_left_alone_after_three_pages(self):
+        for n in range(1, 8):
+            self.stored(n, page=fetch.FetchError("HTTP 403", 403), source_id="workafro")
+        self.nxt(offline=False)
+        self.assertEqual(len(self.calls), 3)
 
     def test_offline_never_touches_the_network(self):
         jid = self.stored(1)

@@ -57,10 +57,11 @@ def _locked(conn, key, now):
 
 def source_yield(conn):
     """Lifetime per-source yield: listings handled (distinct jobs/urls seen as opportunities or non-transient,
-    non-duplicate skips), the number of distinct runs that handled them, and qualified jobs."""
+    non-duplicate skips; a job still waiting to be judged says nothing yet), the number of distinct runs that handled them, and
+    qualified jobs."""
     out = {}
     q_in = ",".join("?" * len(QUALIFIED_STATUSES))
-    for s in conn.execute("SELECT id, kind, status, note FROM sources WHERE kind IN (%s)" % ",".join("?" * len(RETIRE_KINDS)), RETIRE_KINDS):
+    for s in conn.execute("SELECT id, kind, status, note, extra_json FROM sources WHERE kind IN (%s)" % ",".join("?" * len(RETIRE_KINDS)), RETIRE_KINDS):
         sid = s["id"]
         seen, runs = set(), set()
         neutral = ",".join("?" * len(NEUTRAL_CODES))
@@ -68,7 +69,7 @@ def source_yield(conn):
         ignored = {r[0] for r in conn.execute(
             "SELECT job_id FROM skipped_items WHERE source_id=? AND job_id IS NOT NULL GROUP BY job_id "
             "HAVING SUM(CASE WHEN COALESCE(transient,0)=0 AND code NOT IN (%s) THEN 1 ELSE 0 END)=0" % neutral, (sid,) + NEUTRAL_CODES)}
-        for r in conn.execute("SELECT job_id, created_run_id FROM opportunities WHERE source_id=?", (sid,)):
+        for r in conn.execute("SELECT job_id, created_run_id FROM opportunities WHERE source_id=? AND status<>'NEW'", (sid,)):
             if r[0] in ignored:
                 continue
             seen.add("J:" + r[0])
@@ -83,7 +84,8 @@ def source_yield(conn):
             "SELECT count(*) FROM opportunities WHERE source_id=? AND (status IN (%s) OR qualified_at IS NOT NULL "
             "OR job_id IN (SELECT job_id FROM applications WHERE result IN ('SUBMITTED','UNCONFIRMED')))" % q_in,
             (sid,) + QUALIFIED_STATUSES).fetchone()[0]
-        out[sid] = {"id": sid, "kind": s["kind"], "status": s["status"], "listings": len(seen), "runs": len(runs), "qualified": qualified}
+        out[sid] = {"id": sid, "kind": s["kind"], "status": s["status"], "listings": len(seen), "runs": len(runs), "qualified": qualified,
+                    "feed": bool((db.jload(s["extra_json"], {}) or {}).get("feed"))}
     return out
 
 
@@ -142,6 +144,8 @@ def prune(conn, workspace, dry_run=False, min_listings=30, stale_hours=24, now=N
 
     retire = []
     for y in source_yield(conn).values():
+        if y["feed"]:  # read in seconds without an agent, and a list of thousands is not judged by its first 30 jobs
+            continue
         if y["status"] not in RETIRABLE_STATUSES or y["qualified"] > 0 or y["listings"] < min_listings or y["runs"] < MIN_RUNS:
             continue
         if _locked(conn, "source:%s" % y["id"], now):  # a live run is working it: leave it alone

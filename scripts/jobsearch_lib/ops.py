@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from . import db
 from . import rules
 from . import outreach as outreachmod
+from . import roles as roles_mod
 from . import locality as localitymod
 from .canon import (canonical_url, canonical_linkedin, norm_employer, norm_title, job_id_for, norm_email, email_domain, sha1_hex, ats_keys)
 from .countries import norm_country
@@ -30,6 +31,10 @@ OUT_STATUS = ["", "PENDING", "SENT", "DRAFTED", "SKIPPED", "FAILED", "REPLIED"]
 SOURCE_STATUS = ["pending", "in_progress", "done", "skipped", "blocked", "parked"]
 QUERY_EXHAUSTED_DAYS = 7  # a query that ran out of pages is not re-served for this long
 SOURCE_PARK_DAYS = 7  # a source parked as dry / no-progress is not served again for this long (across runs)
+SOURCE_REFRESH_DAYS = 7  # a finished source is searched again for new vacancies after this long (registry ``refresh_days`` overrides it)
+FEED_REFRESH_DAYS = 0.8  # a source read as a feed costs seconds: every day, also when today's run starts a little earlier
+BLOCKED_RETRY_DAYS = (1, 3, 7, 14, 30)  # a blocked source is tried again: after its 1st, 2nd, ... blocked run
+BLOCKED_MEMORY_DAYS = 90  # older blocks no longer count
 SEEN_URL_DAYS = 14  # a cached applied/skipped outcome is trusted for this long
 COVERAGE_MARKS = ["not_started", "in_progress", "searched", "skipped", "blocked", "auto"]
 FORBIDDEN = {
@@ -153,6 +158,47 @@ def _unpark_due(conn):
                 conn.execute("UPDATE sources SET status='pending', extra_json=?, updated_at=? WHERE id=? AND status='parked'", (db.jdump(extra), now, sid))
 
 
+def _blocked_runs(conn, sid):
+    """How many runs found this source blocked since it was last finished, within BLOCKED_MEMORY_DAYS (at least 1)."""
+    since = db.iso(db.utcnow() - datetime.timedelta(days=BLOCKED_MEMORY_DAYS))
+    last_ok = conn.execute("SELECT COALESCE(max(id),0) FROM source_events WHERE source_id=? AND status='done'", (sid,)).fetchone()[0]
+    return max(1, conn.execute("SELECT count(DISTINCT CASE WHEN COALESCE(run_id,'')='' THEN 'event:'||id ELSE run_id END) FROM source_events "
+                               "WHERE source_id=? AND status='blocked' AND id>? AND at>=?", (sid, last_ok, since)).fetchone()[0])
+
+
+def _revive_due(conn):
+    """Nothing but ``skipped`` (login, CAPTCHA, retired) is final. A ``done`` source gets new vacancies: after its refresh time it is
+    searched again from the first page (``extra.refresh``: stop where nothing is new). A ``blocked`` one is tried again after
+    BLOCKED_RETRY_DAYS, from where it stopped: many blocks are a bad day of the site, the browser or the agent."""
+    _unpark_due(conn)
+    now = db.utcnow()
+
+    def older(row, days):
+        try:
+            return db.parse_dt(row["updated_at"]) <= now - datetime.timedelta(days=days)
+        except (TypeError, ValueError):
+            return False  # never updated: nothing says when it ended
+    due = []
+    for r in conn.execute("SELECT id, status, extra_json, updated_at FROM sources WHERE status IN ('done','blocked')").fetchall():
+        extra = db.jload(r["extra_json"], {}) or {}
+        if r["status"] == "done":
+            days = extra.get("refresh_days")
+            days = days if isinstance(days, (int, float)) and not isinstance(days, bool) and days > 0 else FEED_REFRESH_DAYS if extra.get("feed") else SOURCE_REFRESH_DAYS
+            if older(r, days):
+                due.append((r, dict(extra, refresh=True)))
+        elif older(r, BLOCKED_RETRY_DAYS[min(_blocked_runs(conn, r["id"]), len(BLOCKED_RETRY_DAYS)) - 1]):
+            due.append((r, extra))
+    if due:
+        with db.tx(conn):
+            for r, extra in due:  # unchanged since it was read: another session may have revived, and even finished, it by now
+                sid = r["id"]
+                cur = conn.execute("UPDATE sources SET status='pending', extra_json=?, updated_at=? WHERE id=? AND status=? AND updated_at=?",
+                                   (db.jdump(extra), db.iso(now), sid, r["status"], r["updated_at"]))
+                if cur.rowcount and r["status"] == "done":
+                    conn.execute("UPDATE sources SET last_page=0 WHERE id=?", (sid,))
+                    conn.execute("DELETE FROM source_progress WHERE source_id=?", (sid,))
+
+
 def source_park(conn, sid, reason=None, days=SOURCE_PARK_DAYS):
     """Cross-run park: status 'parked' and ``extra.parked_until`` (now+days), merged into extra_json. Never touches a done/skipped/blocked source."""
     now = db.utcnow()
@@ -171,12 +217,12 @@ def source_park(conn, sid, reason=None, days=SOURCE_PARK_DAYS):
 def source_queries(conn, row, default_terms):
     """The source's search terms with their resume page, minus queries that ran out of pages within QUERY_EXHAUSTED_DAYS.
     Returns (queries, all_exhausted); ``all_exhausted`` is only True when the source has terms and every one is exhausted."""
-    terms = source_terms(db.jload(row["search_terms_json"], []), default_terms)
-    prog = {r["query"]: r for r in conn.execute("SELECT * FROM source_progress WHERE source_id=?", (row["id"],))}
+    terms = roles_mod.search_queries(source_terms(db.jload(row["search_terms_json"], []), default_terms))
+    prog = {roles_mod.query_key(r["query"]): r for r in conn.execute("SELECT * FROM source_progress WHERE source_id=? ORDER BY updated_at, last_page", (row["id"],))}
     cutoff = db.iso(db.utcnow() - datetime.timedelta(days=QUERY_EXHAUSTED_DAYS))
     out = []
     for t in terms:
-        p = prog.get(t)
+        p = prog.get(roles_mod.query_key(t))
         if p is None:
             out.append({"query": t, "last_page": 0})
         elif p["exhausted_at"] and p["exhausted_at"] > cutoff:
@@ -186,16 +232,33 @@ def source_queries(conn, row, default_terms):
     return out, bool(terms) and not out
 
 
+def _last_served(conn):
+    """{source id: when it last had a turn}, over all runs. The dispatch is recorded before the agent starts, so a site on which a
+    run was killed has had its turn too and does not come first again after the restart."""
+    out = {r["ref"]: r["at"] for r in conn.execute("SELECT ref, max(dispatched_at) at FROM dispatches WHERE kind IN ('source','feed') GROUP BY ref")}
+    for r in conn.execute("SELECT source_id, max(at) at FROM source_events GROUP BY source_id"):
+        out[r["source_id"]] = max(out.get(r["source_id"], ""), r["at"])
+    return out
+
+
 def _eligible_sources(conn, kind, include_blocked, locality, default_terms=None):
-    """(rows in serving order, remaining) where remaining counts the in_progress/pending rows (blocked ones are extra).
-    Parked sources return once their parked_until passes; a source whose every query is exhausted is not re-served."""
-    _unpark_due(conn)
-    rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status IN ('in_progress','pending') ORDER BY seq, id", (kind,))
-            if _in_locality(r, locality) and not source_queries(conn, r, default_terms)[1]]
+    """(rows in serving order, remaining) where remaining counts the in_progress/pending rows (blocked ones are extra). ``kind``: one
+    kind or several, served as one queue: sources that never had a turn first, then the one whose turn is longest ago, then the
+    registry order. Finished, blocked and parked sources return when due (_revive_due); a source whose every query is
+    exhausted is not re-served. Sources read as a feed (feeds.py) need no agent and are never offered here."""
+    _revive_due(conn)
+    kinds = (kind,) if isinstance(kind, str) else tuple(kind)
+    marks = ",".join("?" * len(kinds))
+    served = _last_served(conn)
+
+    def rows_of(statuses):
+        rows = [r for r in conn.execute("SELECT * FROM sources WHERE kind IN (%s) AND status IN (%s) ORDER BY seq, id" % (marks, statuses), kinds)
+                if _in_locality(r, locality) and not _row_extra(r).get("feed")]
+        return sorted(rows, key=lambda r: served.get(r["id"], ""))  # stable
+    rows = [r for r in rows_of("'in_progress','pending'") if not source_queries(conn, r, default_terms)[1]]
     remaining = len(rows)
     if include_blocked:
-        rows += [r for r in conn.execute("SELECT * FROM sources WHERE kind=? AND status='blocked' ORDER BY seq, id", (kind,))
-                 if _in_locality(r, locality)]
+        rows += rows_of("'blocked'")
     return rows, remaining
 
 
@@ -210,8 +273,8 @@ def _next_payload(conn, row, default_terms, remaining):
 
 
 def source_next(conn, kind, default_terms=None, include_blocked=False, locality=None):
-    """Registry order (seq, id) wins among in_progress/pending sources; an in_progress source keeps its
-    last_page and is resumed (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
+    """The first source of the queue (see _eligible_sources); an in_progress source keeps its last_page and is resumed
+    (`resumed`) when its turn comes. Blocked sources (opt-in) come after all of those."""
     rows, remaining = _eligible_sources(conn, kind, include_blocked, locality, default_terms)
     if not rows:
         return {"found": False, "kind": kind, "source": None, "remaining": 0}
@@ -284,6 +347,9 @@ def source_update(conn, sid, status, last_page=None, note=None, run_id=None, que
                      (status, lp, note, run_id, now, sid))
         conn.execute("INSERT INTO source_events(source_id,run_id,status,last_page,note,at) VALUES(?,?,?,?,?,?)",
                      (sid, run_id or "", status, lp, note, now))
+        extra = db.jload(row["extra_json"], {}) or {}
+        if status == "done" and extra.pop("refresh", None):
+            conn.execute("UPDATE sources SET extra_json=? WHERE id=?", (db.jdump(extra), sid))
         if query:  # per-query resume page; a plain page report clears an earlier exhaustion
             old = conn.execute("SELECT last_page FROM source_progress WHERE source_id=? AND query=?", (sid, query)).fetchone()
             qp = int(last_page) if last_page is not None else (old["last_page"] if old else 0)

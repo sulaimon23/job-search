@@ -1,8 +1,10 @@
 """Plain-HTTP helpers for static job boards that publish schema.org JobPosting JSON-LD (no browser needed).
 
-Stdlib only. Fetches are strictly sequential: callers pause DELAY_S between requests (see ``pause``)."""
+Stdlib only. Fetches are strictly sequential, and requests to one host are DELAY_S apart (see ``pause``)."""
 import gzip
 import html as htmlmod
+import http.client
+import ipaddress
 import json
 import re
 import time
@@ -14,7 +16,8 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit, urlunsplit
 from .canon import ats_keys
 
 USER_AGENT = "job-search-cli/1.0"
-TIMEOUT_S = 20
+TIMEOUT_S = 20   # one wait for the server
+DEADLINE_S = 30  # the whole answer: a server that sends a little at a time never trips TIMEOUT_S
 MAX_BYTES = 3 * 1024 * 1024
 DELAY_S = 1.0
 DEFAULT_CARD_PATTERN = r"^/jobs/[a-z0-9-]+-[0-9a-f]{8}$"
@@ -30,15 +33,48 @@ class FetchError(Exception):
         self.status = status
 
 
-_last = [0.0]
+_last = {}  # host -> when its last request ended
 
 
-def pause(delay=None):
-    """Sleep so that consecutive requests are at least DELAY_S apart."""
-    d = DELAY_S if delay is None else delay
-    wait = _last[0] + d - time.monotonic()
+def _host(url):
+    try:
+        return (urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def public_url(url):
+    """True for an http(s) address on the public internet: a link taken from a web page must not make us read the local network."""
+    if not re.match(r"^https?://", url or "", re.I):
+        return False
+    host = _host(url)
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." in host and not host.endswith((".local", ".localhost", ".internal", ".lan"))
+
+
+def pause(url, delay=None):
+    """Sleep so that requests to the host of ``url`` are at least DELAY_S apart. Other hosts need not wait for it."""
+    last = _last.get(_host(url))
+    wait = 0 if last is None else last + (DELAY_S if delay is None else delay) - time.monotonic()
     if wait > 0:
         time.sleep(wait)
+
+
+def _read(resp, cap, deadline):
+    """The body, up to ``cap`` + 1 bytes. Raises FetchError when it is not complete by ``deadline``."""
+    one = getattr(resp, "read1", None) or resp.read  # read1 returns after one packet; read waits until the buffer is full
+    parts, size = [], 0
+    while size <= cap:
+        if time.monotonic() > deadline:
+            raise FetchError("no complete answer within %d s" % DEADLINE_S)
+        chunk = one(65536)
+        if not chunk:
+            break
+        parts.append(chunk)
+        size += len(chunk)
+    return b"".join(parts)[:cap + 1]
 
 
 def get(url, timeout=None, max_bytes=None, json_body=None):
@@ -52,17 +88,18 @@ def get(url, timeout=None, max_bytes=None, json_body=None):
         data = json.dumps(json_body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers)
+    deadline = time.monotonic() + DEADLINE_S
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S if timeout is None else timeout) as resp:
-            raw = resp.read(cap + 1)
+            raw = _read(resp, cap, deadline)
             enc = (resp.headers.get("Content-Encoding") or "").lower()
             charset = resp.headers.get_content_charset() or "utf-8"
     except urllib.error.HTTPError as exc:
         raise FetchError("HTTP %s for %s" % (exc.code, url), exc.code)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:  # HTTPException: the server hung up half way
         raise FetchError("%s: %s" % (type(exc).__name__, exc))
     finally:
-        _last[0] = time.monotonic()
+        _last[_host(url)] = time.monotonic()
     if len(raw) > cap:
         raise FetchError("response larger than %d bytes: %s" % (cap, url))
     try:

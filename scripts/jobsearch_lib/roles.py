@@ -89,3 +89,86 @@ def role_variants(role):
     if len(pieces) < 2:
         return [role]
     return _dedupe([role] + [p for p in pieces if len(p) > 2 and (len(p.split()) > 1 or SOFTWARE_RX.search(p))])
+
+
+# ------------------------------------------------------------------ search queries
+MAX_QUERIES = 10  # per site: each one costs a browser agent at least one page load
+_SENIORITY = {"senior", "sr", "junior", "jr", "mid", "lead", "staff", "principal"}
+_ROLE_NOUNS = {"engineer", "engineers", "developer", "developers"}
+_JOINED = ((re.compile(r"front[\s-]?end", re.I), "frontend"), (re.compile(r"back[\s-]?end", re.I), "backend"), (re.compile(r"full[\s-]?stack", re.I), "fullstack"))
+_TOKEN_RX = re.compile(r"[^\W_]+(?:[.+#][^\W_]+)*[+#]*")
+# One word that finds both the "engineer" and the "developer" spelling of a title. Words such as "cloud" or "platform" are too wide alone.
+_WIDE = {"fullstack": "full stack", "devops": "devops", "next.js": "next.js"}
+_WIDE.update((w, w) for w in ("frontend", "backend", "react", "angular", "vue", "typescript", "javascript", "node", "python", "java", "golang", "rust",
+                              "ruby", "php", "android", "ios"))
+
+
+def query_key(term):
+    """What a search term asks for, without the wording: "frontend", "Frontend Developer" and "Senior Front-End Engineer" are one
+    search. Progress is matched on it, so a page position survives a reworded profile. URLs are compared as they are."""
+    text = _clean(term)
+    if re.match(r"https?://", text, re.I):
+        return (text,)
+    low = text.lower()
+    for rx, word in _JOINED:
+        low = rx.sub(word, low)
+    tokens = _TOKEN_RX.findall(low)
+    while len(tokens) > 1 and tokens[0] in _SENIORITY:
+        tokens = tokens[1:]
+    if SOFTWARE_RX.search(text) or (tokens and tokens[-1] in _ROLE_NOUNS and any(t in _WIDE for t in tokens)):
+        tokens = [t for t in tokens if t not in _ROLE_NOUNS] or tokens
+    return tuple(sorted(set(tokens))) or (low,)
+
+
+def _group(term):
+    rx = dict(GROUP_RX)
+    return next((g for g in ("ai", "devops", "frontend", "general") if rx[g].search(term)), "other")
+
+
+def _words(text):
+    for rx, word in _JOINED:
+        text = rx.sub(word, text)
+    return set(_TOKEN_RX.findall(text.lower()))
+
+
+def search_queries(terms, limit=MAX_QUERIES):
+    """``terms`` as the searches worth making. The same search in other words is made once. Only as far as more than ``limit`` remain:
+    a title that contains every word of another search is dropped, the last one first, and then the professions take turns, so that
+    none is left out by the limit."""
+    first = {}
+    for t in terms:
+        k = query_key(t)
+        if k not in first or len(t) < len(first[k]):
+            first[k] = t  # keeps the position of the first one
+    if len(first) <= limit:
+        return list(first.values())
+    groups = {}
+    for k, t in first.items():
+        groups.setdefault(_group(t), {})[k] = _WIDE.get(k[0], t) if len(k) == 1 else t
+    ai = groups.get("ai") or {}
+    if ("ai",) not in ai and sum("ai" in k for k in ai) >= 3:
+        groups["ai"] = dict([(("ai",), "AI Engineer")] + list(ai.items()))
+    queues = [list(g.values()) for g in groups.values()]
+    for q in queues[::-1]:
+        for t in q[::-1]:
+            if sum(map(len, queues)) > limit and any(_words(o) < _words(t) for o in q):
+                q.remove(t)
+    out = []
+    while len(out) < limit and any(queues):
+        for q in queues:
+            if q and len(out) < limit:
+                out.append(q.pop(0))
+    return out
+
+
+_ROLE_WORD_RX = re.compile(r"\b(engineer(s|ing)?|developer(s)?|development|architect)\b", re.I)
+
+
+def title_matches(title, terms):
+    """Whether a vacancy title contains everything one of the candidate's titles asks for ("Senior Angular Developer (m/f/d)" for
+    "Angular Engineer"). "Product Manager" is not a "Product Engineer": a term that names an engineer needs one in the title."""
+    words = set(query_key(title)) | set(_TOKEN_RX.findall(_clean(title).lower()))
+    for t in terms:
+        if set(query_key(t)) <= words and (not _ROLE_WORD_RX.search(t) or _ROLE_WORD_RX.search(title)):
+            return True
+    return False

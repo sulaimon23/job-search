@@ -1,8 +1,8 @@
 """Read a vacancy and its application form straight from the applicant tracking system, over plain HTTP.
 
-Greenhouse has a public API; Lever has a public posting API and a static apply page; Ashby answers the query its own job page
-sends (undocumented: any unexpected answer is an AtsError and the caller falls back to the browser). Nothing is ever submitted
-here, and the live form is always evaluated again in the browser before an application is sent."""
+Greenhouse has a public API; Lever has a public posting API and a static apply page; Ashby and Workable answer the query their own
+job pages send (undocumented: any unexpected answer is an AtsError and the caller falls back to the browser); Workable gives the
+post without its form. Nothing is ever submitted here, and the live form is always evaluated again in the browser before an application is sent."""
 import html as htmllib
 import json
 import re
@@ -25,7 +25,8 @@ class Closed(Exception):
 
 
 def locate(url):
-    """(kind, organisation, vacancy id, host) for a Greenhouse, Lever or Ashby vacancy URL, else None."""
+    """(kind, organisation, vacancy id, host) for a Greenhouse, Lever, Ashby or jobs.workable.com vacancy URL, else None. A Workable
+    link does not name the organisation ("")."""
     try:
         p = urlsplit(str(url or "").strip())
         host = (p.hostname or "").lower()
@@ -46,10 +47,21 @@ def locate(url):
         m = re.match(r"^/([^/]+)/(%s)(?:/|$)" % _UUID, path, re.I)
         if m:
             return "ashby", unquote(m.group(1)), m.group(2).lower(), host
+    if host == "jobs.workable.com":
+        m = re.match(r"^/view/([A-Za-z0-9]{16,})(?:/|$)", path)
+        if m:
+            return "workable", "", m.group(1), host
     return None
 
 
+def has_form(url):
+    """Whether ``read`` can also give the application form of this vacancy."""
+    loc = locate(url)
+    return bool(loc) and loc[0] != "workable"
+
+
 def _json(url, **kw):
+    fetch.pause(url)
     try:
         return json.loads(fetch.get(url, timeout=TIMEOUT_S, **kw))
     except fetch.FetchError as exc:
@@ -198,6 +210,26 @@ def parse_ashby(d):
             "form": _form(fields, partial) if fields else None}
 
 
+# ------------------------------------------------------------------ Workable
+def parse_workable(d):
+    """One record of jobs.workable.com, as the search and the single-job address give it."""
+    if not isinstance(d, dict) or not d.get("title"):
+        raise AtsError("the Workable answer has no vacancy")
+    if _s(d.get("state")) not in ("", "published"):
+        raise Closed("Workable lists this vacancy as %s" % _s(d["state"]))
+    places = [_s(x) for x in d.get("locations") or [] if isinstance(x, str) and x != "TELECOMMUTE"]
+    loc = "; ".join(x for x in places if x)
+    low, high = d.get("salaryFrom"), d.get("salaryTo")
+    sal = "-".join(_s(x) for x in (low, high) if x)
+    extra = ["Workplace: %s" % _s(d["workplace"]) if _s(d.get("workplace")) else "", "Type: %s" % _s(d["employmentType"]) if _s(d.get("employmentType")) else "",
+             "Salary: %s %s per %s" % (sal, _s(d.get("salaryCurrencyIsoCode")), _s(d.get("salaryFrequency"))) if sal else ""]
+    body = [plain_text(d.get(k), DESCRIPTION_MAX) for k in ("description", "requirementsSection", "benefitsSection")]
+    body = "\n".join(x for x in body if x)
+    company = d.get("company") if isinstance(d.get("company"), dict) else {}
+    return {"title": _s(d["title"]), "employer": _s(company.get("title")), "location": loc, "salary": sal, "form": None,
+            "description": _describe(loc, extra, body) if body else ""}
+
+
 def _s(v):
     return "" if v is None else str(v).strip()
 
@@ -212,17 +244,19 @@ def read(url):
     """{ats, title, location, description, form} of one vacancy. Raises Closed or AtsError. At most two requests, 1 s apart."""
     loc = locate(url)
     if not loc:
-        raise AtsError("not a Greenhouse, Lever or Ashby vacancy URL")
+        raise AtsError("not a Greenhouse, Lever, Ashby or Workable vacancy URL")
     kind, org, vid, host = loc
-    fetch.pause()
-    if kind == "greenhouse":
+    if kind == "workable":
+        out = parse_workable(_json("https://jobs.workable.com/api/v1/jobs/%s" % vid))
+    elif kind == "greenhouse":
         out = parse_greenhouse(_json("https://boards-api.greenhouse.io/v1/boards/%s/jobs/%s?questions=true" % (org, vid)))
     elif kind == "lever":
         api = "https://api.eu.lever.co" if host == "jobs.eu.lever.co" else "https://api.lever.co"
         out = parse_lever_posting(_json("%s/v0/postings/%s/%s?mode=json" % (api, quote(org, safe=""), vid)))
-        fetch.pause()
+        page = "https://%s/%s/%s/apply" % (host, quote(org, safe=""), vid)
+        fetch.pause(page)
         try:
-            out["form"] = parse_lever_form(fetch.get("https://%s/%s/%s/apply" % (host, quote(org, safe=""), vid), timeout=TIMEOUT_S))
+            out["form"] = parse_lever_form(fetch.get(page, timeout=TIMEOUT_S))
         except (fetch.FetchError, AtsError):
             out["form"] = None  # the post is still useful without its form
     else:
@@ -230,9 +264,10 @@ def read(url):
             "operationName": "ApiJobPosting", "query": _ASHBY_QUERY, "variables": {"organizationHostedJobsPageName": org, "jobPostingId": vid}})
         if isinstance(d, dict) and not d.get("errors") and isinstance(d.get("data"), dict) and "jobPosting" in d["data"] and d["data"]["jobPosting"] is None:
             # the query is undocumented: a vacancy is closed only when its own page says so too
-            fetch.pause()
+            page = "https://jobs.ashbyhq.com/%s/%s" % (quote(org, safe=""), vid)
+            fetch.pause(page)
             try:
-                page = fetch.get("https://jobs.ashbyhq.com/%s/%s" % (quote(org, safe=""), vid), timeout=TIMEOUT_S)
+                page = fetch.get(page, timeout=TIMEOUT_S)
             except fetch.FetchError as exc:
                 if exc.status in (404, 410):
                     raise Closed("HTTP %s on the job page" % exc.status)

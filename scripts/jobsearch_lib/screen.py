@@ -19,6 +19,8 @@ SITE_FAILURES = 2         # upload/dialog failures on a site that never took an 
 SITE_MEMORY_DAYS = 60
 RETRY_LIMIT_CODE = "SKIPPED_RETRY_LIMIT"
 DEFAULT_BUDGET_S = 60
+MISS_DAYS = 7             # a page that could not be read over HTTP is not asked for again in this time, in any run
+HOST_FAILURES = 3         # a host that failed this often in one screening is left alone for the rest of it
 SKIP_FORM_CODES = ("SKIPPED_WORK_AUTH_REQUIRED", "SKIPPED_GEO_RESTRICTED")
 _DIALOG_RX = re.compile(r"dialog|alert|prompt", re.I)
 
@@ -131,7 +133,7 @@ def screen_job(ctx, run_id, jid):
     has_text, has_form = bool(_s(opp["description"])), stored_form(conn, jid) is not None
     if not url:
         return prefetch.backfill(ctx, run_id, jid) or {"job_id": jid, "result": "none"}
-    if has_text and has_form:
+    if has_text and (has_form or not ats.has_form(url)):
         return {"job_id": jid, "result": "none"}
     status = opp["status"]
 
@@ -161,26 +163,44 @@ def screen_job(ctx, run_id, jid):
     return {"job_id": jid, "result": "described", "form": bool(got.get("form"))}
 
 
+def _missed(conn):
+    """Jobs whose page or form could not be read over HTTP within MISS_DAYS, whatever the run."""
+    since = db.iso(db.utcnow() - datetime.timedelta(days=MISS_DAYS))
+    return {r["ref"] for r in conn.execute("SELECT DISTINCT ref FROM dispatches WHERE kind='screen_miss' AND dispatched_at>=?", (since,))}
+
+
 def screen(ctx, run_id, ids, budget_s=DEFAULT_BUDGET_S, profile=None, clock=time.monotonic):
     """Screen ``ids`` in order until the time budget is used. QUALIFIED jobs whose form is now known are settled at once.
-    A job is tried once per run: one that cannot be read over HTTP is left to the browser."""
+    A job is tried once per run, and one that could not be read not again for MISS_DAYS: it is left to the browser."""
     conn = ctx.conn
     out = {"described": 0, "closed": [], "unreadable": 0, "skipped": [], "parked": [], "remaining": 0}
     if ctx.offline:
         return out
     tried = {r["ref"] for r in conn.execute("SELECT ref FROM dispatches WHERE run_id=? AND kind='screen'", (run_id,))}
     todo = [j for j in ids if j not in tried]
+    missed, failures = _missed(conn), {}
     t0 = clock()
     for n, jid in enumerate(todo):
         if clock() - t0 >= budget_s:
             out["remaining"] = len(todo) - n
             break
-        try:
-            r = screen_job(ctx, run_id, jid)
-        except Exception as exc:  # one odd page or record must not stop the run from getting its next unit
-            r = {"job_id": jid, "result": "unreadable", "reason": str(exc)}
+        opp = _opp(conn, jid)
+        host = _host((ats_url(opp) or opp["job_url"]) if opp else "")
+        if jid in missed or failures.get(host, 0) >= HOST_FAILURES:
+            r = {"job_id": jid, "result": "none"}
+        else:
+            try:
+                r = screen_job(ctx, run_id, jid)
+            except Exception as exc:  # one odd page or record must not stop the run from getting its next unit
+                r = {"job_id": jid, "result": "unreadable", "reason": str(exc)}
+            if r["result"] == "unreadable":
+                failures[host] = failures.get(host, 0) + 1
+            elif r["result"] == "described":
+                failures.pop(host, None)
         with db.tx(conn):
             conn.execute("INSERT INTO dispatches(run_id,kind,ref,dispatched_at) VALUES(?,?,?,?)", (run_id, "screen", jid, db.now_iso()))
+            if r["result"] == "unreadable" or (r["result"] == "described" and r.get("form") is False and ats.has_form(ats_url(opp))):
+                conn.execute("INSERT INTO dispatches(run_id,kind,ref,dispatched_at) VALUES(?,?,?,?)", (run_id, "screen_miss", jid, db.now_iso()))
         if r["result"] == "closed":
             out["closed"].append(jid)
             continue

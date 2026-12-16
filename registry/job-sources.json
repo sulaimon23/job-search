@@ -65,7 +65,10 @@
    "notes": "",
    "professions": [
     "software"
-   ]
+   ],
+   "feed": {
+    "type": "remoteok"
+   }
   },
   {
    "id": "remoteyeah",
@@ -252,7 +255,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": ""
+   "notes": "",
+   "feed": {
+    "type": "workingnomads"
+   }
   },
   {
    "id": "remotefrontendjobs",
@@ -1262,7 +1268,12 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform.",
+   "feed": {
+    "type": "employer",
+    "ats": "greenhouse",
+    "org": "gitlab"
+   }
   },
   {
    "id": "cloudflare",
@@ -1293,7 +1304,12 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform.",
+   "feed": {
+    "type": "employer",
+    "ats": "greenhouse",
+    "org": "cloudflare"
+   }
   },
   {
    "id": "canonical",
@@ -1324,7 +1340,12 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform.",
+   "feed": {
+    "type": "employer",
+    "ats": "greenhouse",
+    "org": "canonical"
+   }
   },
   {
    "id": "automattic",
@@ -1448,7 +1469,12 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform."
+   "notes": "Direct employer. Apply on the employer's own ATS only; skip if the ATS needs an account or is an excluded platform.",
+   "feed": {
+    "type": "employer",
+    "ats": "lever",
+    "org": "toptal"
+   }
   },
   {
    "id": "crossover",
@@ -1570,7 +1596,11 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+   "notes": "No search over all employers exists. Read as a feed: the boards of the employers already met on this system are checked for new vacancies.",
+   "feed": {
+    "type": "known_boards",
+    "ats": "greenhouse"
+   }
   },
   {
    "id": "lever",
@@ -1599,7 +1629,11 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+   "notes": "No search over all employers exists. Read as a feed: the boards of the employers already met on this system are checked for new vacancies.",
+   "feed": {
+    "type": "known_boards",
+    "ats": "lever"
+   }
   },
   {
    "id": "ashby",
@@ -1628,7 +1662,11 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+   "notes": "No search over all employers exists. Read as a feed: the boards of the employers already met on this system are checked for new vacancies.",
+   "feed": {
+    "type": "known_boards",
+    "ats": "ashby"
+   }
   },
   {
    "id": "workable",
@@ -1657,7 +1695,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login."
+   "notes": "ATS aggregator/host. Never proceed to Workday; skip any ATS flow requiring account creation or login.",
+   "feed": {
+    "type": "workable"
+   }
   },
   {
    "id": "welcometothejungle",
@@ -1753,7 +1794,10 @@
    "notes": "One of the largest remote-only job boards; high listing volume and direct apply links.",
    "professions": [
     "software"
-   ]
+   ],
+   "feed": {
+    "type": "weworkremotely"
+   }
   },
   {
    "id": "remotive",
@@ -1786,7 +1830,10 @@
    "notes": "Curated remote software jobs; listings link to the employer's own apply flow.",
    "professions": [
     "software"
-   ]
+   ],
+   "feed": {
+    "type": "remotive"
+   }
   },
   {
    "id": "himalayas",
@@ -1816,7 +1863,10 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Remote-first job board with salary and visa/relocation filters; some listings need a Himalayas profile to apply, skip those."
+   "notes": "Remote-first job board with salary and visa/relocation filters; some listings need a Himalayas profile to apply, skip those.",
+   "feed": {
+    "type": "himalayas"
+   }
   },
   {
    "id": "nodesk",
@@ -1879,7 +1929,10 @@
    "notes": "Remote developer job board with category and salary filters.",
    "professions": [
     "software"
-   ]
+   ],
+   "feed": {
+    "type": "jobicy"
+   }
   },
   {
    "id": "landing-jobs",
@@ -1914,7 +1967,10 @@
    "notes": "European tech job board (Portugal-founded, wider EU coverage); some listings require a Landing.jobs profile to apply, skip those.",
    "professions": [
     "software"
-   ]
+   ],
+   "feed": {
+    "type": "landingjobs"
+   }
   },
   {
    "id": "builtin",
@@ -1950,6 +2006,24 @@
    "professions": [
     "software"
    ]
+  },
+  {
+   "id": "arbeitnow",
+   "name": "Arbeitnow",
+   "kind": "job_board",
+   "region": "global",
+   "country": null,
+   "urls": [
+    "https://www.arbeitnow.com/"
+   ],
+   "search_terms": [],
+   "actions": [
+    "follow_apply_link"
+   ],
+   "notes": "Free public API, read as a feed. Mostly on-site jobs in Germany; only the remote ones are stored.",
+   "feed": {
+    "type": "arbeitnow"
+   }
   },
   {
    "id": "speedrun-companies",
