@@ -115,7 +115,7 @@ def _in_locality(row, locality):
     extra = _row_extra(row)
     if locality.get("software") is False and "software" in (extra.get("professions") or ()):
         return False
-    if str(row["country"] or "").upper() in locality.get("excluded", ()):
+    if str(row["country"] or "").upper() in locality.get("excluded", ()) or not localitymod.language_allowed(locality, extra.get("language")):
         return False
     if not locality["worldwide"] and isinstance(extra.get("countries"), list) and extra["countries"]:
         return any(localitymod.country_allowed(locality, c) for c in extra["countries"])

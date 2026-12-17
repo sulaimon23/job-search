@@ -498,6 +498,7 @@
   },
   {
    "id": "eures",
+   "language": "multi",
    "name": "EURES",
    "kind": "job_board",
    "region": "europe",
@@ -529,6 +530,7 @@
   },
   {
    "id": "make-it-in-germany",
+   "language": "de",
    "name": "Make it in Germany",
    "kind": "job_board",
    "region": "europe",
@@ -622,6 +624,7 @@
   },
   {
    "id": "jobs-ch",
+   "language": "de",
    "name": "jobs.ch",
    "kind": "job_board",
    "region": "europe",
@@ -653,6 +656,7 @@
   },
   {
    "id": "stepstone-de",
+   "language": "de",
    "name": "StepStone Germany",
    "kind": "job_board",
    "region": "europe",
@@ -684,6 +688,7 @@
   },
   {
    "id": "apec",
+   "language": "fr",
    "name": "APEC",
    "kind": "job_board",
    "region": "europe",
@@ -715,6 +720,7 @@
   },
   {
    "id": "infojobs-es",
+   "language": "es",
    "name": "InfoJobs Spain",
    "kind": "job_board",
    "region": "europe",
@@ -780,6 +786,7 @@
   },
   {
    "id": "startupjobs-cz",
+   "language": "cs",
    "name": "StartupJobs",
    "kind": "job_board",
    "region": "europe",
@@ -814,6 +821,7 @@
   },
   {
    "id": "net-empregos",
+   "language": "pt",
    "name": "Net-Empregos",
    "kind": "job_board",
    "region": "europe",
@@ -876,6 +884,7 @@
   },
   {
    "id": "getonboard",
+   "language": "es",
    "name": "Get on Board",
    "kind": "job_board",
    "region": "americas",
@@ -926,6 +935,7 @@
   },
   {
    "id": "torre",
+   "language": "es",
    "name": "Torre",
    "kind": "job_board",
    "region": "americas",
@@ -952,7 +962,24 @@
     "open_listing",
     "follow_apply_link"
    ],
-   "notes": "Often requires profile/login: skip apply when an account is needed."
+   "notes": "Often requires profile/login: skip apply when an account is needed.",
+   "countries": [
+    "AR",
+    "BO",
+    "BR",
+    "CL",
+    "CO",
+    "CR",
+    "EC",
+    "MX",
+    "PE",
+    "PY",
+    "UY",
+    "VE",
+    "PA",
+    "GT",
+    "DO"
+   ]
   },
   {
    "id": "japan-dev",

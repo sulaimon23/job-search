@@ -230,6 +230,39 @@ class LegalTruthTests(TruthBase):
         self.check(p, "Do you agree to work weekends and night shifts?", NO)
 
 
+class OwnAnswerFallbackTests(TruthBase):
+    """A categorised question the facts cannot answer takes the user's own answer to exactly that label, unless it is legal."""
+
+    LABEL = "How many years of experience do you have with COBOL?"
+    PATTERN = "how many years of experience do you have with cobol"
+
+    def mine(self, value, pattern=PATTERN, **kw):
+        p = make_profile("GB", skills_complete=False)
+        p["known_answers"] = [dict({"key": "mine", "patterns": [pattern], "value": value, "source": "user"}, **kw)]
+        return p
+
+    def test_exact_label_is_answered(self):
+        self.check(make_profile("GB", skills_complete=False), self.LABEL, NO, None)
+        self.check(self.mine("4"), self.LABEL, "4", None)
+
+    def test_choice_needs_a_matching_option(self):
+        self.check(self.mine("3-5 years"), self.LABEL, "3-5 years", ["0-2 years", "3-5 years"])
+        self.check(self.mine("lots"), self.LABEL, NO, ["0-2 years", "3-5 years"])
+
+    def test_reworded_label_is_not_answered(self):
+        self.check(self.mine("4"), "How many years of experience do you have with COBOL today?", NO, None)
+
+    def test_yes_no_needs_a_boolean_entry(self):
+        label, pattern = "Are you willing to be on call?", "are you willing to be on call"
+        self.check(self.mine("Yes", pattern), label, NO)
+        self.check(self.mine("Yes", pattern, boolean=True), label, "Yes")
+
+    def test_legal_and_identity_questions_ignore_it(self):
+        for label, pattern in (("Will you require visa sponsorship in Narnia?", "will you require visa sponsorship in narnia"),
+                               ("What is your passport number?", "what is your passport number")):
+            self.check(self.mine("X1", pattern, boolean=True), label, NO)
+
+
 class LanguageTruthTests(TruthBase):
     def test_other_names_of_a_listed_language(self):
         for listed, label in (("Mandarin Chinese", "Do you speak Mandarin?"), ("Mandarin", "Do you speak Chinese?"), ("Farsi", "Do you speak Persian?"), ("Brazilian Portuguese", "Are you fluent in Portuguese?"),
