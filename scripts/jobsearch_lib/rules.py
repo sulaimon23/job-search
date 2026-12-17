@@ -1398,6 +1398,9 @@ def _consent_answer(label, nl, kind, options, facts):
 
 # categories whose wording is too varied for the facts alone: the user's own answer to exactly this question counts
 _OWN_ANSWER_CATS = ("consent_declaration", "criminal_record", "security_clearance")
+# never answered from the user's known_answers, although their patterns are not flagged legal: identity facts,
+# and other people's details or work the user has to do themselves
+_NO_OWN_FALLBACK_CATS = ("nationality_citizenship", "passport_identity", "third_party", "external_task", "eeo", "references")
 
 
 def _pick_consent_option(options):
@@ -4440,7 +4443,10 @@ def check_form(form, profile):
                 entry.update(status="answered", value=value, category=cat, source="profile facts")
                 detail.append(entry)
                 continue
-            if cat in _OWN_ANSWER_CATS:
+            # the facts gave nothing: the user's own answer to exactly this label counts (never a reworded match).
+            # Legal categories are excluded, apart from the ones listed in _OWN_ANSWER_CATS.
+            if cat in _OWN_ANSWER_CATS or (not u.get("legal") and cat not in _NO_OWN_FALLBACK_CATS
+                                           and kind not in ("declaration", "file") and not (fa and fa[0] == "value")):
                 mine = _match_known(nl, [e for e in known if not e.get("derived")], kind, yes_no)
                 mine = mine["value"] if mine and mine.get("matched_via") != "fuzzy" else None
                 if mine is not None and options:
