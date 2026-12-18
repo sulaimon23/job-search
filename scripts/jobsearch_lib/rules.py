@@ -1345,6 +1345,8 @@ def _pick_numeric_bucket(value, options):
         v = float(str(value).strip())
     except ValueError:
         return None
+    if any(_parse_bucket(o) is None and re.search(r"\d", str(o)) for o in options):
+        return None  # a numeric option that cannot be read ("5+ years (including ...)") may hold the value too: never a guess
     matches = [o for o in options if (rng := _parse_bucket(o)) and rng[0] <= v <= rng[1]]
     return matches[0] if len(matches) == 1 else None
 
@@ -1657,10 +1659,19 @@ def _notice_days(v):
 
 def _notice_range(opt):
     """(low, high) days an option covers: 'Immediately', 'Less than 2 weeks', 'Up to 4 weeks', '5-8 weeks', '1 month', '3+ months'; else None."""
-    o = re.sub(r"\s+", " ", str(opt).strip().lower())
-    if re.fullmatch(r"(immediate(ly)?|now|asap|none|no notice|available (now|immediately))", o):
+    o = re.sub(r"\s+", " ", str(opt).strip().lower()).rstrip(".")
+    # "Immediately (0 days)", "Immediately / 0 days": both halves must say the same
+    m = re.fullmatch(r"(.+?)\s*(?:\((.+)\)|/\s*(.+))", o)
+    if m and "(" not in m.group(1) and "/" not in m.group(1):
+        a, b = _notice_range(m.group(1)), _notice_range(m.group(2) or m.group(3))
+        return a if a is not None and a == b else None
+    if re.fullmatch(r"(immediate(ly)?|now|asap|none|no notice( period)?|immediate start|immediately available|"
+                    r"(i am |i'm |i can start |can start )?available (now|immediately|to start immediately)|(i can )?start immediately)", o):
         return (0, 0)
     u = r"(day|week|month)s?"
+    m = re.fullmatch(r"(\d+)\s*" + u + r" or (?:less|fewer)", o)
+    if m:
+        return (0, int(m.group(1)) * _UNIT_DAYS[m.group(2)])
     m = re.fullmatch(r"(?:less than|under|fewer than|<)\s*(\d+)\s*" + u, o)
     if m:
         return (0, int(m.group(1)) * _UNIT_DAYS[m.group(2)] - 1)
@@ -1767,7 +1778,51 @@ def _skill_map(facts):
     return out
 
 
+# "How many years of professional backend engineering experience do you have?": a domain (not a technology) as the whole question
+_DOMAIN_ALT = r"(?P<d>back[\s-]?end|front[\s-]?end|full[\s-]?stack|dev[\s-]?ops)"
+_DOMAIN_YEARS_RX = re.compile(r"(?:how\s+many\s+)?years\s+of\s+(?:professional\s+)?" + _DOMAIN_ALT
+                              + r"(?:\s+(?:software\s+)?(?:engineering|development))?\s+experience(?:\s+do\s+you\s+have)?")
+# "Do you have 2+ years of experience as a Full-Stack Developer?" / "... 3+ years of professional backend engineering experience?"
+_DOMAIN_THRESH_RXS = (
+    re.compile(r"do\s+you\s+have\s+(?:at\s+least\s+)?(?P<n>\d+(?:\.\d+)?)\s*\+?\s*(?:or\s+more\s+)?years?\s+of\s+(?:professional\s+)?experience\s+as\s+an?\s+"
+               + _DOMAIN_ALT + r"\s+(?:software\s+)?(?:developer|engineer)"),
+    re.compile(r"do\s+you\s+have\s+(?:at\s+least\s+)?(?P<n>\d+(?:\.\d+)?)\s*\+?\s*(?:or\s+more\s+)?years?\s+of\s+(?:professional\s+)?" + _DOMAIN_ALT
+               + r"(?:\s+(?:software\s+)?(?:engineering|development))?\s+experience"),
+)
+
+
+def _domain_key(d):
+    return re.sub(r"[\s-]", "", d)
+
+
+def _fact_domain_years(nl, facts):
+    """The stated years for a domain question whose whole wording is understood, else None."""
+    m = _DOMAIN_YEARS_RX.fullmatch(nl)
+    if not m:
+        return None
+    key = _domain_key(m.group("d"))
+    v = _skill_map(facts).get(key)
+    if isinstance(v, bool) or not isinstance(v, NUM_TYPES):
+        return ("unknown", "skill_years:" + key, "no years recorded for %s in facts.skill_years" % key)
+    return ("value", _num_text(v))
+
+
+def _fact_domain_threshold(nl, facts):
+    """Yes when the stated domain years reach the asked number; anything else None (never No)."""
+    for rx in _DOMAIN_THRESH_RXS:
+        m = rx.fullmatch(nl)
+        if m:
+            v = _skill_map(facts).get(_domain_key(m.group("d")))
+            if isinstance(v, NUM_TYPES) and not isinstance(v, bool) and v >= float(m.group("n")):
+                return ("value", "Yes")
+            return None
+    return None
+
+
 def _fact_skill_years(nl, facts):
+    dom = _fact_domain_years(nl, facts)
+    if dom:
+        return dom
     sy = facts.get("skill_years")
     if not isinstance(sy, dict):
         sy = {}  # still key the question per technology, so the user is asked "years of React?" rather than a generic question
@@ -1802,6 +1857,9 @@ def _fact_skill_threshold(nl, facts):
     """Yes/no "do you have N+ years of experience in X": Yes iff the derived years reach N; anything else stays unknown (never No)."""
     if not re.match(r"(?:do|have)\s+you\b", nl):
         return None
+    dom = _fact_domain_threshold(nl, facts)
+    if dom:
+        return dom
     m = _THRESH_RX.search(nl)
     if not m:
         return None
@@ -2066,6 +2124,15 @@ def _job_country_iso(form):
     return None
 
 
+_WORLDWIDE_RX = re.compile(r"(?:fully\s+|100%\s+)?(?:remote|worldwide|anywhere|global(?:ly)?|international)(?:\s*\(?(?:worldwide|anywhere|global)\)?)?", re.I)
+
+
+def _worldwide_or_missing_country(form):
+    """True when the vacancy states no location at all, or only "Remote" / "Worldwide" / "Anywhere" (no country, no region)."""
+    vals = [str((form or {}).get(k) or "").strip() for k in ("country", "job_country")]
+    return all(not v or _WORLDWIDE_RX.fullmatch(v) for v in vals)
+
+
 _CITIZEN_OR_AUTH_RX = re.compile(
     r"(?:are|do)\s+you\s+(?:a\s+|an\s+)?(?:citizen|national)\s+of\s+(?:the\s+)?(?P<c1>[a-z.' -]+?),?\s+or\s+(?:are\s+you\s+)?(?:otherwise\s+)?(?:legally\s+)?"
     r"(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+work\s+(?:in|within)\s+(?:the\s+)?(?P<c2>[a-z.' -]+?)"
@@ -2093,7 +2160,8 @@ _OVER18_RX = re.compile(
 _SP_COUNTRY = r"(?:\s+(?:in\s+(?:the\s+)?|(?=where\s+you\s))(?P<c>[a-z0-9.,' -]+?))?"
 _SP_VISA = r"(?:\s+(?:a\s+|an\s+)?(?:work\s+|employment\s+)?(?:h-?1b\s+)?(?:visa|permit|green\s+card))"
 _SP_TEMPLATE_RXS = tuple(re.compile(t) for t in (
-    r"(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+in\s+the\s+future\s+)?(?:require|need)\s+(?:visa\s+|work\s+visa\s+|employment\s+visa\s+|immigration\s+|h-?1b\s+(?:visa\s+)?)?"
+    r"(?:(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future\s+)?|do\s+you\s+now,?\s+or\s+will\s+you\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future,?\s+)"
+    r"(?:require|need)\s+(?:visa\s+|work\s+visa\s+|employment\s+visa\s+|immigration\s+|h-?1b\s+(?:visa\s+)?)?"
     r"sponsorship(?:\s+to\s+work|\s+for\s+employment|\s+to\s+be\s+employed|\s+for" + _SP_VISA + r"(?:\s+status)?)?" + _SP_COUNTRY + r"(?:\s+\([^)]*\))?",
     r"(?:are\s+you|will\s+you\s+be)\s+(?:currently\s+|now\s+)?(?:requiring|in\s+need\s+of)\s+(?:visa\s+)?sponsorship(?:\s+to\s+work)?" + _SP_COUNTRY
     + r"(?:\s+\([^)]*\))?",
@@ -2133,10 +2201,17 @@ def _fact_visa_sponsorship(label, nl, yes_no, facts, form=None, profile=None):
         found = {"US"}
     if not found:
         # No country in the question ("now or in the future require sponsorship"): the role's country decides. No sponsorship is
-        # needed only where the candidate is authorised; anywhere else, or when the role's country is unknown, it is needed.
+        # needed only where the candidate is authorised; anywhere else it is needed.
         jc = _job_country_iso(form)
         if not jc:
-            return None  # no real job country (missing, "Remote", "Worldwide", a region): the field goes to the user
+            # No job country, or only "Remote" / "Worldwide" (policy 2026-12-18): the role is done from where the candidate lives, so the
+            # answer is the one for the home country, and only for the bare template wording (a parenthetical such as "(US roles only)"
+            # is a qualifier the template cannot read, so it stays with the user).
+            # A named region ("Europe", "EU", "Americas") may require living there, so it stays with the user too.
+            home = _home_iso(profile)
+            if "(" in nl or not home or home not in listed or not _worldwide_or_missing_country(form):
+                return None
+            return _needs_sponsorship(nl, facts, home)
         found = {jc}
     iso = next(iter(found))
     return _needs_sponsorship(nl, facts, iso) if iso in listed else ("value", "Yes")
@@ -2989,10 +3064,16 @@ def _lang_in(text):
 _FLUENT_RX = re.compile(r"(?P<v>are\s+you\s+(?:fluent|proficient|conversational)|do\s+you\s+speak|can\s+you\s+(?:speak|communicate|work|converse)|"
                         r"are\s+you\s+able\s+to\s+(?:speak|communicate|work))(?:\s*\([^)]*\))?(?:\s+(?:in|with))?\s+(?:the\s+)?(?P<l>%s)(?:\s+language)?(?:\s*\([^)]*\))?" % _LANG_ALT)
 _LEVEL_Q_RXS = tuple(re.compile(t % (_LEVEL_MODS, _LANG_ALT)) for t in (
-    r"(?:what\s+is\s+|how\s+would\s+you\s+(?:rate|describe)\s+)?(?:the\s+)?(?:(?:your|my)\s+)?%s(?P<l>%s)(?:\s+language)?\s+(?:level|proficiency|fluency|skills?|ability)(?:\s+level)?(?:\s*\([^)]*\))?",
+    r"(?:what\s+is\s+|how\s+would\s+you\s+(?:rate|describe)\s+)?(?:the\s+)?(?:(?:your|my)\s+)?%s(?P<l>%s)(?:\s+language)?(?:\s+(?:conversation|communication))?\s+(?:level|proficiency|fluency|skills?|ability)(?:\s+level)?(?:\s*\([^)]*\))?",
     r"(?:what\s+is\s+|how\s+would\s+you\s+rate\s+|please\s+rate\s+)(?:(?:your|my)\s+)?(?:level\s+of\s+|proficiency\s+(?:in|with)\s+)%s(?P<l>%s)(?:\s+language)?",
     r"(?:how\s+would\s+you\s+(?:rate|describe)\s+)(?:(?:your|my)\s+)?%s(?P<l>%s)(?:\s+language)?(?:\s+(?:fluency|proficiency|level))?",
 ))
+# "Do you have advanced English proficiency (C1 or higher) in both written and spoken forms?": a stated CEFR minimum. The level word maps to CEFR
+# as in the Cambridge / Council of Europe naming (C1 Advanced, B2 Upper Intermediate); the stricter of the two is the requirement.
+_CEFR_WORD_RANK = {"advanced": 5, "upper intermediate": 4, "upper-intermediate": 4, "intermediate": 3}
+_CEFR_Q_RX = re.compile(r"do\s+you\s+have\s+(?:an?\s+)?(?:(?P<w>advanced|upper[- ]intermediate|intermediate)\s+)?(?:level\s+of\s+)?(?P<l>%s)(?:\s+language)?"
+                        r"(?:\s+(?:proficiency|level|skills?))?\s*\((?:cefr\s+)?(?:level\s+)?(?P<c>[abc][12])(?:\s+level)?\s+or\s+(?:higher|above|better)\)"
+                        r"(?:\s+in\s+both\s+(?:written\s+and\s+spoken|spoken\s+and\s+written)(?:\s+forms?)?)?" % _LANG_ALT)
 _SCALE_RX = re.compile(r"on\s+a\s+scale\s+(?:of|from)\s+(\d+)\s*(?:to|-|–)\s*(\d+)\b.*?\b(?:rate|rating)\b.*?\b(?P<l>%s)\b" % _LANG_ALT)
 _WHICH_LANG_RX = re.compile(r"(?:which|what)\s+(?:other\s+|additional\s+|foreign\s+)?languages?\s*(?:\(s\))?\s+(?:do\s+you|can\s+you|are\s+you)\s+"
                             r"(?P<how>speak|work\s+in|fluent\s+in|know|communicate\s+in|proficient\s+in)(?:\s+(?:professionally|fluently|natively|currently))?"
@@ -3013,6 +3094,13 @@ def _lang_answer(label, nl, kind, options, yes_no, facts):
         if a and b and a[0] == b[0] == "value" and a[1] == "Yes":
             return ("value", "Yes. Languages I can work in: %s" % b[1])
         return None
+    m = _CEFR_Q_RX.fullmatch(core)
+    if m:
+        # Yes only from a stated CEFR level (facts.languages[].cefr) that meets the asked one; anything else is the candidate's call
+        e = _lang_state(langs, m.group("l"))[1]
+        have = _CEFR.get(e["cefr"].lower()) if e and e["cefr"] else None
+        need = max(_CEFR[m.group("c")], _CEFR_WORD_RANK.get(m.group("w") or "", 0))
+        return ("value", "Yes") if yes_no and have is not None and have >= need else None
     m = _FLUENT_RX.fullmatch(core)
     if m and yes_no:
         lang = m.group("l")
@@ -3680,7 +3768,8 @@ _EMP_TYPE_MAP = {"contract": "contract", "contractor": "contract", "freelance": 
 _EVENTS_RX = re.compile(r"we\s+require\s+all\s+(?:colleagues|employees|team\s+members)\s+to\s+meet\s+in\s+person\s+[\w -]{1,40}\s+times\s+a\s+year,?\s+at\s+(?:internal\s+)?(?:company|team)\s+events?[\w ,.-]{0,60}\.\s*"
                         r"(?:would|will|are)\s+you\s+(?:be\s+)?(?:able|willing)(?:\s+to\s+(?:meet|attend|travel))?(?:\s+this\s+requirement)?")
 _ONCALL_RX = re.compile(r"(?:this\s+role\s+requires\s+participation\s+in\s+an?\s+on-?\s?call\s+rotation[\w ,.-]{0,80}\.\s*(?:are\s+you|would\s+you\s+be)\s+(?:willing\s+and\s+able|willing|able)\s+to\s+meet\s+this\s+requirement)"
-                        r"|(?:are\s+you|would\s+you\s+be)\s+(?:willing|able|open)(?:\s+and\s+(?:willing|able))?\s+to\s+(?:participate\s+in|join|take\s+part\s+in)\s+(?:an?\s+|the\s+)?(?:[\w ]{0,30})?on-?\s?call(?:\s+rotation)?(?:\s+as\s+part\s+of\s+this\s+role)?")
+                        r"|(?:are\s+you|would\s+you\s+be)\s+(?:willing|able|open)(?:\s+and\s+(?:willing|able))?\s+to\s+(?:participate\s+in|join|take\s+part\s+in)\s+(?:an?\s+|the\s+)?(?:[\w ]{0,30})?on-?\s?call(?:\s+rotation)?(?:\s+as\s+part\s+of\s+this\s+role)?"
+                        r"|(?:are\s+you|would\s+you\s+be)\s+(?:comfortable|happy|ok(?:ay)?|open\s+to)\s+(?:with\s+)?(?:being|going)\s+on-?\s?call")
 _REGION_WORDS = (("europe", r"european|europe|emea"), ("us", r"u\.s\.a?\.?|usa?|united\s+states|american"), ("americas", r"americas|north\s+america(?:n)?|latam|america"),
                  ("africa", r"african?|africa"), ("asia", r"asian?|asia|apac"), ("oceania", r"oceania|australian?"),
                  ("z_cet", r"cest|cet|central\s+european"), ("z_uk", r"gmt|bst|uk|british"), ("z_et", r"est|edt|et|(?:us\s+)?eastern"), ("z_ct", r"cst|cdt|ct|(?:us\s+)?central"),

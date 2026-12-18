@@ -1364,13 +1364,16 @@ class EasyAnswerCoverageTests(unittest.TestCase):
 
     def test_sponsorship_and_citizenship(self):
         label = "Will you now or in the future require visa sponsorship?"
-        self.assertUnknown(label, "radio", self.YN)                                          # no job country: the user decides
+        # no job country, or a remote/worldwide one: the role is done from home, where the candidate is authorised (policy 2026-12-18)
+        self.assertEqual(self.answer(label, "radio", self.YN), "No")
         self.assertEqual(self.answer(label, "radio", self.YN, country="US"), "Yes")
         self.assertEqual(self.answer(label, "radio", self.YN, country="Germany"), "Yes")
         self.assertEqual(self.answer(label, "radio", self.YN, country="NG"), "No")
         self.assertEqual(self.answer(label, "radio", self.YN, country="Nigeria"), "No")
-        for bad in ("Remote", "Worldwide", "EU", "Europe", "Anywhere"):
-            self.assertUnknown(label, "radio", self.YN, country=bad)
+        for remote in ("Remote", "Worldwide", "Anywhere"):
+            self.assertEqual(self.answer(label, "radio", self.YN, country=remote), "No", remote)
+        for region in ("EU", "Europe", "Americas"):  # a region may require living there: the user decides
+            self.assertUnknown(label, "radio", self.YN, country=region)
         for phrase in ("your country of residence", "your current country", "the country where you live", "where you live", "your location"):
             q = "Do you require sponsorship to work in %s?" % phrase if phrase != "where you live" else "Do you require sponsorship to work where you live?"
             self.assertEqual(self.answer(q, "radio", self.YN), "No", q)                      # profile country (NG), no job country needed

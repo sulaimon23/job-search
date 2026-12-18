@@ -220,7 +220,8 @@ class WorkAuthorizationTests(FormCoverageBase):
                           "Will you now or at any time in the future require visa sponsorship?"):
                 self.assertEqual(answer(p, label, "radio", YN, country=home), "No", (iso, label))
                 self.assertEqual(answer(p, label, "radio", YN, country=other), "Yes", (iso, label))
-                self.assertIsNone(answer(p, label, "radio", YN), (iso, label))  # no role country: the user's call
+                self.assertEqual(answer(p, label, "radio", YN), "No", (iso, label))  # no role country: done from home (policy 2026-12-18)
+                self.assertIsNone(answer(p, label, "radio", YN, country="Europe"), (iso, label))  # a region: the user's call
             self.assertEqual(answer(p, "Are you legally eligible to work in the country of employment?", "radio", YN, country=home), "Yes")
 
     def test_eu_citizen_is_authorised_in_every_listed_country(self):
