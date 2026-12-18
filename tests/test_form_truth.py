@@ -447,6 +447,132 @@ class SalaryTruthTests(TruthBase):
         self.check(make_profile("JP"), "Expected monthly salary (¥)", "4000", None)
 
 
+class AnswerMatchingDec18Tests(TruthBase):
+    """Questions the profile answers that used to park (2026-12-18), with the wording that must keep parking."""
+    BANDS = ["3\u20135 years", "5\u20138 years", "8\u201312 years", "12+ years"]
+    OWNERSHIP = ["5+ years (including ownership of features/systems)", "3\u20135 years", "1\u20133 years", "Less than 1 year"]
+
+    def domains(self, **years):
+        sy = {"backend": 3, "full-stack": 2, "devops": 2}
+        sy.update(years)
+        return make_profile("NG", skills=[], skills_complete=False, skill_years=sy)
+
+    def test_sponsorship_with_no_country_on_a_remote_role(self):
+        p = make_profile("NG")
+        for label in ("Will you now or in the future require visa sponsorship?", "Do you require visa sponsorship?",
+                      "Do you now, or will you at any point in the future, require sponsorship?", "Will you now or in the future require sponsorship?"):
+            self.check(p, label, "No")
+            self.check(p, label, "No", country="Remote")
+            self.check(p, label, "No", country="Worldwide")
+            self.check(p, label, NO, country="Europe")  # a region may require living there
+            self.check(p, label, "Yes", country="United States")
+            self.check(p, label, "No", country="Nigeria")
+            self.assertIsNone(self.bound(p, label))
+        self.check(p, "Will you now or in the future require visa sponsorship?", "NO", ["YES", "NO"])
+        self.check(p, "Will you require sponsorship for a US work visa?", "Yes")  # a named country keeps the country rule
+        self.check(p, "Do you require sponsorship to work in Nigeria?", "No")
+
+    def test_sponsorship_wording_that_still_parks(self):
+        p = make_profile("NG")
+        for label in ("Visa", "Do you require sponsorship? (only for US-based roles)",
+                      "Will you now, or in the future, require sponsorship for employment visa status (e.g. H-1B visa status)? (Applicable to roles posted in the US only)",
+                      "Will you now or in the future require sponsorship from anyone other than your current employer?",
+                      "Are you authorized to work in the country of employment?", "Are you eligible to work in the intended location (without sponsorship)?",
+                      "Are you legally authorized to work and do you require sponsorship?"):
+            self.check(p, label, NO, ["Yes", "No", "Not applicable"] if "Applicable" in label else YN)
+        visas = ["No", "Yes, Netherlands Highly Skilled Migrant Visa", "Yes, EU Blue Card", "Yes, but not one of the visas listed here"]
+        self.check(p, "Will you now or in the future require sponsorship for a visa to remain in your current location?", NO, visas, kind="select")
+        # the home country is not one the candidate is authorised in: no answer from home
+        self.check(make_profile("NG", work_authorization={"countries": ["GB"], "complete": True, "status": "Citizen"}),
+                   "Will you now or in the future require visa sponsorship?", NO)
+
+    def test_domain_years(self):
+        p = self.domains()
+        self.check(p, "How many years of professional backend engineering experience do you have?", "3\u20135 years", self.BANDS)
+        self.check(p, "How many years of professional backend engineering experience do you have?", "3", None)
+        self.check(p, "How many years of professional full-stack engineering experience do you have?", "2", None)
+        self.check(p, "How many years of front-end development experience do you have?", NO, None)  # no years stored
+        self.check(p, "How many years of hands-on DevOps experience do you have, and which cloud platforms have you worked with?", NO, None, kind="textarea")
+        self.check(p, "How many years of professional backend engineering experience do you have in fintech?", NO, None)
+        for label in ("How many years of experience do you have building software in production environments?",
+                      "How many years of professional software engineering experience do you have? Please describe in detail.",
+                      "How many years of experience do you have with Python?", "How many years of experience do you have with Java?"):
+            self.check(p, label, NO, None, kind="textarea" if "detail" in label else None)
+
+    def test_year_bands(self):
+        label = "How many years of professional backend engineering experience do you have?"
+        self.check(self.domains(backend=5), label, NO, self.BANDS)  # on the boundary of two bands
+        self.check(self.domains(backend=12), label, NO, self.BANDS)
+        self.check(self.domains(backend=13), label, "12+ years", self.BANDS)
+        self.check(self.domains(backend=2), label, NO, self.BANDS)  # below every band
+        self.check(self.domains(backend=0.5), label, "Less than 1 year", ["Less than 1 year", "1\u20133 years", "3\u20135 years", "5+ years"])
+        self.check(self.domains(backend=4), label, "3\u20145 years", ["Less than 1 year", "1 \u2014 3 years", "3\u20145 years", "5+ years"])
+        # a numeric option that cannot be read may hold the figure too: never a guess
+        for y in (4, 5, 6):
+            self.check(self.domains(backend=y), label, NO, self.OWNERSHIP)
+
+    def test_domain_threshold(self):
+        p = self.domains()
+        self.check(p, "Do you have 2+ years of experience as a Full-Stack Developer?", "Yes")
+        self.check(p, "Do you have at least 3 years of professional backend engineering experience?", "Yes")
+        self.check(p, "Do you have 2 years of experience as a backend engineer?", "Yes")
+        for label in ("Do you have 3+ years of experience as a Full-Stack Developer?",  # short of it: never No
+                      "Do you have 2+ years of experience as a Full-Stack Developer and team lead?",
+                      "Do you have 2+ years of experience managing full-stack developers?",
+                      "Do you have 2+ years of experience as a Frontend Developer?",
+                      "Do you have 6 years of Python?", "Do you have 3+ years of experience leading backend teams?"):
+            self.check(p, label, NO)
+
+    def test_english_cefr_minimum(self):
+        def cefr(level, **e):
+            return make_profile("NG", languages=[dict({"name": "English", "level": "professional", "cefr": level}, **e)])
+        c1, b2 = cefr("C1"), cefr("B2")
+        for label in ("Do you have advanced English proficiency (C1 or higher) in both written and spoken forms?", "Do you have advanced English (C1 or higher)?",
+                      "Do you have English proficiency (C1 or higher)?"):
+            self.check(c1, label, "Yes")
+            self.check(b2, label, NO)  # never No
+        self.check(c1, "Do you have English (C2 or higher)?", NO)
+        self.check(b2, "Do you have English proficiency (B2 or higher)?", "Yes")
+        self.check(b2, "Do you have advanced English (B2 or higher)?", NO)  # "advanced" is C1
+        self.check(make_profile("NG", languages=[{"name": "English", "level": "fluent"}]), "Do you have advanced English (C1 or higher)?", NO)
+        self.check(c1, "Do you have advanced English proficiency (C1 or higher) and an IELTS certificate?", NO)
+        levels = ["Advanced", "Upper Intermediate", "Intermediate", "Elementary", "Beginner"]
+        self.check(c1, "What is your English conversation level?", "Advanced", levels, kind="select")
+        self.check(b2, "What is your English conversation level?", "Upper Intermediate", levels, kind="select")
+        ilr = ["Native Language", "Full Professional Proficiency.", "Professional Working Proficiency", "Limited Working Proficiency", "No Proficiency"]
+        self.check(c1, "How is your proficiency in communicating in English?", NO, ilr, kind="select")
+        self.check(c1, "On a scale of 1 to 10, with 1 being basic and 10 being native-like fluency, how would you rate your English proficiency?", NO, None)
+
+    def test_experience_from_profile(self):
+        p = make_profile("NG")
+        for label in ("Have you worked on a distributed team?", "Have you worked at a startup?", "Do you use AI coding tools?", "Are you comfortable being on-call?",
+                      "Are you happy being on call?"):
+            self.check(p, label, "Yes")
+        self.check(make_profile("NG", on_call_ok=None), "Are you comfortable being on-call?", NO)
+        for label in ("Are you comfortable being on-call 24/7?", "Are you comfortable being on-call on weekends?",
+                      "Have you worked on a distributed team of more than 50 engineers?", "Describe your experience working at a startup."):
+            self.check(p, label, NO)
+        self.check(p, "Have you worked on a globally distributed engineering team \u2014 with colleagues or stakeholders in multiple countries, communicating primarily in English?", NO,
+                   ["Yes \u2014 distributed across multiple regions with English as the primary work language",
+                    "Yes \u2014 some international teammates but my core team was local", "No \u2014 I have worked only on locally based teams"])
+        self.check(p, "Have you worked at a startup or high-growth company (Series A\u2013D, fewer than ~500 employees)?", NO,
+                   ["Yes \u2014 startup or early-stage company", "Yes \u2014 growth-stage or scale-up company", "No \u2014 primarily at large enterprises"])
+        self.check(p, "Do you currently use AI coding tools (e.g., GitHub Copilot, Claude, Cursor, ChatGPT) as a regular part of your engineering workflow?", NO,
+                   ["Yes \u2014 daily use, core part of how I work", "Yes \u2014 regular use for specific tasks (code generation, debugging, reviews)",
+                    "Occasionally \u2014 I have tried them but do not use them consistently", "I have not used AI coding tools"])
+
+    def test_notice_options(self):
+        p = make_profile("NG", availability={"notice_period": "Immediately", "earliest_start": "Immediately"})
+        for label in ("What is your notice period?", "When can you start?"):
+            self.check(p, label, "Immediately (0 days)", ["Immediately (0 days)", "2 weeks", "1 month"], kind="select")
+            self.check(p, label, "Immediately / 0 days", ["Immediately / 0 days", "1-2 weeks", "1 month"], kind="select")
+            self.check(p, label, "2 weeks or less", ["2 weeks or less", "1 month", "2 months+"], kind="select")
+            self.check(p, label, "Available immediately", ["Available immediately", "1 month"], kind="select")
+            self.check(p, label, NO, ["Immediately (2 weeks)", "1 month"], kind="select")  # the two halves disagree
+            self.check(p, label, NO, ["1 month", "2 months", "3 months+"], kind="select")
+            self.check(p, label, NO, ["Immediately (subject to visa)", "1 month"], kind="select")
+
+
 class StateResidenceTests(unittest.TestCase):
     def test_states_in_a_residence_requirement(self):
         def code(state, where, key="requires_residence_in"):
