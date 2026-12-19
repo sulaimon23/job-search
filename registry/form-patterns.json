@@ -201,6 +201,8 @@
    "patterns": [
     "\\b(legally\\s+)?(authori[sz]ed|eligible|entitled|permitted|allowed)\\s+to\\s+work\\b",
     "\\bright\\s+to\\s+work\\b",
+    "\\bauthori[sz]ed\\s+to\\s+be\\s+employed\\b",
+    "\\bauthori[sz]ation\\s+to\\s+work\\b",
     "\\bwork\\s+(authori[sz]ation|permit|eligibility|rights)\\b",
     "\\bemployment\\s+(authori[sz]ation|eligibility)\\b",
     "\\blegal(ly)?\\s+(able|permitted)\\s+to\\s+work"

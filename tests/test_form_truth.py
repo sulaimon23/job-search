@@ -590,5 +590,30 @@ class StateResidenceTests(unittest.TestCase):
         self.assertEqual(code("California", ["CA"]), "SKIPPED_GEO_RESTRICTED")  # an ISO code alone is Canada
 
 
+class StoredChoiceAnswerTests(TruthBase):
+    """A question that opens like a yes/no one but offers descriptive options is a choice question: the user's own stored answer to exactly
+    that label is used when it is word for word one of the options, so it is not asked again on every run."""
+    LABEL = "Do you have professional experience with Rust, including systems work in production?"
+    OPTS = ["Yes - Rust is my main language", "Some production experience with Rust", "No - I use other languages", "No systems experience"]
+
+    def profile(self, value, **kw):
+        p = make_profile("GB")
+        p["known_answers"] = [dict({"key": "rust", "patterns": ["do you have professional experience with rust.{0,5}including systems work in production"],
+                                    "value": value, "source": "user"}, **kw)]
+        return p
+
+    def test_a_stored_option_answers_the_choice_question(self):
+        self.check(self.profile("Some production experience with Rust"), self.LABEL, "Some production experience with Rust", self.OPTS)
+
+    def test_a_stored_answer_that_is_not_an_option_stays_parked(self):
+        self.check(self.profile("Some experience with Rust"), self.LABEL, NO, self.OPTS)
+
+    def test_a_bare_yes_is_not_taken_for_a_descriptive_option(self):
+        self.check(self.profile("Yes"), self.LABEL, NO, self.OPTS)
+
+    def test_a_reworded_label_is_never_matched(self):
+        self.check(self.profile("Some production experience with Rust"), "Do you have experience with Rust in production systems?", NO, self.OPTS)
+
+
 if __name__ == "__main__":
     unittest.main()
