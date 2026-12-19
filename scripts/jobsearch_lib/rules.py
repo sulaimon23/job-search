@@ -1064,6 +1064,23 @@ def _match_known(nlabel, entries, kind, yes_no):
     return None
 
 
+def _match_known_choice(nl, entries, kind, yes_no, options):
+    """_match_known, plus: a question that opens like a yes/no one ("Do you have ...?") but offers descriptive options
+    ("Yes — PostgreSQL is my primary database", "Some production experience ...") is a choice question. The user's own
+    non-boolean answer to exactly this label counts there when it is word for word one of the options (never a reworded
+    match, never a bare Yes/No), so the question is not asked again on every run."""
+    k = _match_known(nl, entries, kind, yes_no)
+    if k or not (yes_no and options):
+        return k
+    k = _match_known(nl, entries, kind, False)
+    if not k or k.get("matched_via") == "fuzzy" or k.get("boolean"):
+        return None
+    v = str(k.get("value") or "").strip().lower()
+    if not v or v in YES_NO or not any(str(o).strip().lower() == v for o in options):
+        return None
+    return k
+
+
 # "Applications must reflect your own ideas ... LLM use is strongly discouraged. Please indicate Yes if you agree": agreeing is
 # the user's decision, and an agent must not write that form's answers.
 _AI_TOOL = r"\b(ai|a\.i\.|llms?|chat\s?gpt|generative\s+ai|artificial\s+intelligence|ai[- ](tools?|generated|assisted|assistance))\b"
@@ -1495,9 +1512,10 @@ _TECH_GENERIC_RX = re.compile(r"^(professional|software|total|overall|relevant|w
 _SPONSOR_RX = re.compile(r"\b(sponsor\w*|visa|immigration|require|need|permit)\b", re.I)
 _WA_COUNTRY = r"(?:the\s+)?(?P<c>[a-z.,' -]+?)"
 _WA_TEMPLATE_RXS = tuple(re.compile(t) for t in (
-    r"(?:are|do)\s+you\s+(?:currently\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+work\s+in\s+" + _WA_COUNTRY + r"(?:\s+without\s+(?:any\s+)?restrictions)?",
+    r"(?:are|do)\s+you\s+(?:currently\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible|permitted|entitled)\s+to\s+(?:work|be\s+employed)\s+in\s+" + _WA_COUNTRY + r"(?:\s+without\s+(?:any\s+)?restrictions)?",
+    r"do\s+you\s+(?:(?:currently|currenlty)\s+)?have\s+(?:the\s+)?(?:legal\s+)?(?:work\s+)?authori[sz]ation\s+to\s+work\s+in\s+" + _WA_COUNTRY,
     r"do\s+you\s+have\s+(?:the\s+)?(?:legal\s+)?right\s+to\s+work\s+in\s+" + _WA_COUNTRY,
-    r"(?:are\s+you\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible)\s+to\s+work\s+in\s+" + _WA_COUNTRY,
+    r"(?:are\s+you\s+)?(?:legally\s+)?(?:authori[sz]ed|eligible)\s+to\s+(?:work|be\s+employed)\s+in\s+" + _WA_COUNTRY,
 ))
 _WA_REFUSE_RX = re.compile(r"\b(not|never|ever|denied|revoked|other\s+than|outside|except|anyone|household|previously|were|require[sd]?|need|sponsor\w*|visa|permit|another)\b|n't", re.I)
 
@@ -2158,11 +2176,12 @@ _OVER18_RX = re.compile(
     r"|(?:of\s+)?legal\s+(?:working\s+)?age)")
 
 _SP_COUNTRY = r"(?:\s+(?:in\s+(?:the\s+)?|(?=where\s+you\s))(?P<c>[a-z0-9.,' -]+?))?"
+_SP_WHEN = r"(?:\s*,?\s*(?:either\s+)?now\s*,?\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+futur(?:e)?)?"
 _SP_VISA = r"(?:\s+(?:a\s+|an\s+)?(?:work\s+|employment\s+)?(?:h-?1b\s+)?(?:visa|permit|green\s+card))"
 _SP_TEMPLATE_RXS = tuple(re.compile(t) for t in (
     r"(?:(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future\s+)?|do\s+you\s+now,?\s+or\s+will\s+you\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future,?\s+)"
     r"(?:require|need)\s+(?:visa\s+|work\s+visa\s+|employment\s+visa\s+|immigration\s+|h-?1b\s+(?:visa\s+)?)?"
-    r"sponsorship(?:\s+to\s+work|\s+for\s+employment|\s+to\s+be\s+employed|\s+for" + _SP_VISA + r"(?:\s+status)?)?" + _SP_COUNTRY + r"(?:\s+\([^)]*\))?",
+    r"sponsorship(?:\s+to\s+work|\s+for\s+employment(?:\s+authori[sz]ation)?|\s+to\s+be\s+employed|\s+for" + _SP_VISA + r"(?:\s+status)?)?" + _SP_COUNTRY + r"(?:\s+\([^)]*\))?" + _SP_WHEN,
     r"(?:are\s+you|will\s+you\s+be)\s+(?:currently\s+|now\s+)?(?:requiring|in\s+need\s+of)\s+(?:visa\s+)?sponsorship(?:\s+to\s+work)?" + _SP_COUNTRY
     + r"(?:\s+\([^)]*\))?",
 ))
@@ -2320,8 +2339,9 @@ def _pick_timezone_option(tz_name, utc_offset, options):
 
 # "Do you currently have authorization to work in the country where you are located without employer sponsorship?"
 _OWN_COUNTRY_AUTH_RX = re.compile(
-    r"(do|are) you (currently )?(have )?(legally )?(the )?(legal )?(authori[sz]ation|authori[sz]ed|right|permission|eligible|permitted) to work in "
-    r"(your (current |home )?country( of residence)?|the country (where|in which) you (currently )?(are |live|reside)(currently )?(located|based|living|residing)?( in)?)"
+    r"(do|are) you (currently )?(have )?(legally )?(the )?(legal )?(authori[sz]ation|authori[sz]ed|right|permission|eligible|permitted) to (work|be employed) in "
+    r"(your (current |home )?country( of residence)?|the country (where|in which) you (currently )?(are |live|reside)(currently )?(located|based|living|residing)?( in)?"
+    r"|the (location|place|city) (where )?you (currently )?(live|reside)( in)?)"
     r"( without (the need for |needing |requiring )?(any )?(employer |visa )?(visa )?sponsorship)?")
 
 
@@ -2356,7 +2376,11 @@ def _fact_answer(cat, label, nl, kind, options, facts, form, profile=None):
                 return ("unknown", "work_authorization", _PERMIT_WHY)
             return ("value", "Yes")
     if cat == "work_authorization":
-        return _fact_citizen_or_authorized(label, nl, yes_no, facts) or _fact_work_authorization(label, nl, yes_no, facts, profile)
+        r = _fact_citizen_or_authorized(label, nl, yes_no, facts) or _fact_work_authorization(label, nl, yes_no, facts, profile)
+        if (r is None or r[0] != "value") and re.search(r"\bsponsor", nl):
+            # "...sponsorship for employment authorization in <country>": a sponsorship question that the category patterns read as authorization
+            r = _fact_visa_sponsorship(label, nl, yes_no, facts, form, profile) or r
+        return r
     if cat == "visa_sponsorship":
         return _fact_visa_sponsorship(label, nl, yes_no, facts, form, profile)
     if cat == "nationality_citizenship":
@@ -3899,6 +3923,8 @@ def _visa_intent(label):
     Every word must be known grammar, a country, or an employer name (a capitalised word); anything else (negations, other people, visa classes) is refused."""
     t = re.sub(r"\((?:e\.?g\.?|i\.e\.|this\s+includes|including|for\s+example)[^)]*\)", " ", label, flags=re.I)
     t = re.sub(r"\([^)]*(?:h-?1b|opt|tn\b|e-3|o-1|visa)[^)]*\)", " ", t, flags=re.I)
+    # the form's own "(required)" / "- required" / "*" marker is decoration, never the verb: "Do you have a visa for the US (required)?" asks nothing about needing one
+    t = re.sub(r"[(\[]\s*(?:required|optional|mandatory)\s*[)\]]|\s*[-\u2013\u2014:*]\s*(?:required|mandatory)\s*$|\*", " ", t, flags=re.I)
     t = _lead(re.sub(r"\s+", " ", t.strip().rstrip("?.! ").lower()))
     t = re.sub(r"^(?:at\s+the\s+time\s+of\s+(?:application|hire),?\s*)", "", t)
     if re.search(r"\bwithout\s+(?:needing\s+|requiring\s+)?(?:(?:a\s+)?visa|(?:any\s+|visa\s+|employer\s+)?sponsorship)$", t):
@@ -4258,7 +4284,7 @@ def _about_home_country(nl, profile):
     """True when an authorization/sponsorship question is about where the candidate already lives ("your current location",
     "your country of residence", or the home country by name): unanswered, it stays a question for the user, not a block."""
     if re.search(r"\b(your|my)\s+(current\s+|home\s+)?(location|country|region)\b|country\s+of\s+(current\s+|legal\s+)?residence"
-                 r"|where\s+you\s+(currently\s+)?(live|reside|are\s+(based|located))", nl):
+                 r"|where\s+you\s+(currently\s+)?(live|reside|are\s+(based|located))|\b(location|place|city|country)\s+you\s+(currently\s+)?(live|reside)\b", nl):
         return True
     home = _home_iso(profile)
     return bool(home) and any(country_iso2(w) == home for w in re.findall(r"[a-z][a-z .'-]+?(?=\?|$|,|\s+(?:without|or|and)\b)", nl)
@@ -4302,7 +4328,8 @@ def _location_bound_form(detail, form, profile):
         if cat in _AUTH_CATS and not apply_sponsor:
             # what was asked decides which answer is the good one: "Will you require sponsorship for work authorization?" is fine with No
             it = _visa_intent(str(e.get("label") or ""))
-            asks = it[0] if it else "auth" if cat == "work_authorization" else "sponsor"
+            # a whole-label sponsorship template is a sponsorship question whichever category its words fell in ("sponsorship for employment authorization")
+            asks = it[0] if it else "sponsor" if cat == "visa_sponsorship" or any(rx.fullmatch(nl) for rx in _SP_TEMPLATE_RXS) else "auth"
             home_ok = e.get("status") == "answered" and (val.startswith("yes" if asks == "auth" else "no") or _VISA_STATUS_Q_RX.fullmatch(nl))
             foreign = True
             if e.get("status") != "answered":
@@ -4536,7 +4563,7 @@ def check_form(form, profile):
             # Legal categories are excluded, apart from the ones listed in _OWN_ANSWER_CATS.
             if cat in _OWN_ANSWER_CATS or (not u.get("legal") and cat not in _NO_OWN_FALLBACK_CATS
                                            and kind not in ("declaration", "file") and not (fa and fa[0] == "value")):
-                mine = _match_known(nl, [e for e in known if not e.get("derived")], kind, yes_no)
+                mine = _match_known_choice(nl, [e for e in known if not e.get("derived")], kind, yes_no, options)
                 mine = mine["value"] if mine and mine.get("matched_via") != "fuzzy" else None
                 if mine is not None and options:
                     mine = _pick_option(mine, options) or _pick_yes_no_option(mine, options, nl)
@@ -4548,7 +4575,7 @@ def check_form(form, profile):
             legal_hit = mark_unknown(entry, label, required, cat, bool(u.get("legal")) or kind == "declaration", fa[2] if fa else None,
                                      fa[1] if fa else "label:" + nl if cat == "consent_declaration" else None) or legal_hit
         else:
-            k = None if kind == "declaration" else _match_known(nl, known, kind, yes_no)
+            k = None if kind == "declaration" else _match_known_choice(nl, known, kind, yes_no, options)
             fa = None
             if not k and kind not in ("declaration", "file") and yes_no and facts:
                 # yes/no capability question ("Do you write tests using Jest alongside Playwright or Cypress?") answered from facts.skills
