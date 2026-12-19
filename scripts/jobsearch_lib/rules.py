@@ -2339,7 +2339,7 @@ def _pick_timezone_option(tz_name, utc_offset, options):
 
 # "Do you currently have authorization to work in the country where you are located without employer sponsorship?"
 _OWN_COUNTRY_AUTH_RX = re.compile(
-    r"(do|are) you (currently )?(have )?(legally )?(the )?(legal )?(authori[sz]ation|authori[sz]ed|right|permission|eligible|permitted) to work in "
+    r"(do|are) you (currently )?(have )?(legally )?(the )?(legal )?(authori[sz]ation|authori[sz]ed|right|permission|eligible|permitted) to (work|be employed) in "
     r"(your (current |home )?country( of residence)?|the country (where|in which) you (currently )?(are |live|reside)(currently )?(located|based|living|residing)?( in)?"
     r"|the (location|place|city) (where )?you (currently )?(live|reside)( in)?)"
     r"( without (the need for |needing |requiring )?(any )?(employer |visa )?(visa )?sponsorship)?")
@@ -3923,6 +3923,8 @@ def _visa_intent(label):
     Every word must be known grammar, a country, or an employer name (a capitalised word); anything else (negations, other people, visa classes) is refused."""
     t = re.sub(r"\((?:e\.?g\.?|i\.e\.|this\s+includes|including|for\s+example)[^)]*\)", " ", label, flags=re.I)
     t = re.sub(r"\([^)]*(?:h-?1b|opt|tn\b|e-3|o-1|visa)[^)]*\)", " ", t, flags=re.I)
+    # the form's own "(required)" / "- required" / "*" marker is decoration, never the verb: "Do you have a visa for the US (required)?" asks nothing about needing one
+    t = re.sub(r"[(\[]\s*(?:required|optional|mandatory)\s*[)\]]|\s*[-\u2013\u2014:*]\s*(?:required|mandatory)\s*$|\*", " ", t, flags=re.I)
     t = _lead(re.sub(r"\s+", " ", t.strip().rstrip("?.! ").lower()))
     t = re.sub(r"^(?:at\s+the\s+time\s+of\s+(?:application|hire),?\s*)", "", t)
     if re.search(r"\bwithout\s+(?:needing\s+|requiring\s+)?(?:(?:a\s+)?visa|(?:any\s+|visa\s+|employer\s+)?sponsorship)$", t):
@@ -4282,7 +4284,7 @@ def _about_home_country(nl, profile):
     """True when an authorization/sponsorship question is about where the candidate already lives ("your current location",
     "your country of residence", or the home country by name): unanswered, it stays a question for the user, not a block."""
     if re.search(r"\b(your|my)\s+(current\s+|home\s+)?(location|country|region)\b|country\s+of\s+(current\s+|legal\s+)?residence"
-                 r"|where\s+you\s+(currently\s+)?(live|reside|are\s+(based|located))", nl):
+                 r"|where\s+you\s+(currently\s+)?(live|reside|are\s+(based|located))|\b(location|place|city|country)\s+you\s+(currently\s+)?(live|reside)\b", nl):
         return True
     home = _home_iso(profile)
     return bool(home) and any(country_iso2(w) == home for w in re.findall(r"[a-z][a-z .'-]+?(?=\?|$|,|\s+(?:without|or|and)\b)", nl)

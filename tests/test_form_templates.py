@@ -23,6 +23,34 @@ class AuthorizationWordingTests(TruthBase):
         self.check(self.p, "Are you legally authorized to work in the location you currently reside?", "Yes")
         self.check(self.p, "Are you legally authorized to work in the place where you live?", "Yes")
 
+    def test_be_employed_where_the_candidate_lives(self):
+        label = "Are you authorized to be employed in the location you currently reside?"
+        self.check(self.p, label, "Yes", country="United States")
+        self.assertIsNone(self.bound(self.p, label, country="United States"))
+
+    def test_an_unanswered_home_wording_waits_instead_of_skipping_the_job(self):
+        for label in ("Are you authorized to be employed in the place you live in for this role?",
+                      "Are you authorized to work in the location you currently reside for any employer and any hours?",
+                      "Are you authorized to work in the city you live in on a permanent basis?"):
+            self.check(self.p, label, NO, country="United States")
+            self.assertIsNone(self.bound(self.p, label, country="United States"), label)
+        # somewhere the candidate does not live yet is still the country of the job
+        self.assertEqual(self.bound(self.p, "Are you authorized to work in the location you want to reside?", country="United States"), "SKIPPED_WORK_AUTH_REQUIRED")
+
+    def test_a_required_marker_is_not_the_verb_require(self):
+        # "(required)" once read as "do you require ...", which answered Yes to having a visa and turned the skip decision round
+        for label in ("Do you have a visa for the US (required)?", "Do you have a work visa for Canada [required]?", "Do you have a work visa for Canada - required",
+                      "Do you have a work visa for Canada? *"):
+            self.check(self.p, label, NO)
+        self.check(self.p, "Do you have authorization to work in Nigeria (required)?", "Yes")
+        self.assertIsNone(self.bound(self.p, "Do you have authorization to work in Nigeria (required)?", country="United States"))
+        self.check(self.p, "Do you have authorization to work in Canada (required)?", "No")
+        self.assertEqual(self.bound(self.p, "Do you have authorization to work in Canada (required)?"), "SKIPPED_WORK_AUTH_REQUIRED")
+        # the verb itself still counts
+        self.check(self.p, "Will you require sponsorship in Canada (required)?", "Yes")
+        self.check(self.p, "Do you require a visa for the US?", "Yes")
+        self.check(self.p, "Is sponsorship required?", NO, country="Canada")
+
     def test_still_waiting(self):
         for label in ("Are you authorized to work in the US or Canada?",  # two countries
                       "Are you not authorized to be employed in the US?",  # negation
