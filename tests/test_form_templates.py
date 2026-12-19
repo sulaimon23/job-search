@@ -97,3 +97,25 @@ class SponsorshipWordingTests(TruthBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteSponsorshipWordingTests(TruthBase):
+    """A remote role with no country is answered for the candidate's home country (policy 2026-12-18): no sponsorship needed there."""
+
+    def setUp(self):
+        self.p = make_profile("NG")
+
+    def test_remote_wordings_answer_no(self):
+        for label in ("Will you now or in the future require sponsorship for a visa to remain in your current location?",
+                      "Will you now or in the future require visa sponsorship to obtain or extend work authorization?",
+                      "If hired, will you require immigration sponsorship?"):
+            for country in ("Remote", None):
+                self.check(self.p, label, "No", **({"country": country} if country else {}))
+
+    def test_a_named_country_still_decides(self):
+        self.check(self.p, "Will you need sponsorship to work in the U.S. now or anytime in the future?", "Yes", country="Remote")
+        self.check(self.p, "If hired, will you require immigration sponsorship?", "Yes", country="United States")
+
+    def test_a_region_or_qualifier_still_waits(self):
+        self.check(self.p, "If hired, will you require immigration sponsorship?", NO, country="Europe")
+        self.check(self.p, "Will you now or in the future require sponsorship (US roles only)?", NO, country="Remote")
