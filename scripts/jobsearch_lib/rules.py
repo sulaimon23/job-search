@@ -2175,11 +2175,12 @@ _OVER18_RX = re.compile(
     r"|(?:18|eighteen)(?:\+|\s+(?:years?\s+(?:old|of\s+age)\s+)?or\s+(?:older|over|above))(?:\s+years?(?:\s+(?:old|of\s+age))?)?"
     r"|(?:of\s+)?legal\s+(?:working\s+)?age)")
 
-_SP_COUNTRY = r"(?:\s+(?:in\s+(?:the\s+)?|(?=where\s+you\s))(?P<c>[a-z0-9.,' -]+?))?"
-_SP_WHEN = r"(?:\s*,?\s*(?:either\s+)?now\s*,?\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+futur(?:e)?)?"
+_SP_COUNTRY = r"(?:\s+(?:(?:to\s+(?:remain|continue\s+working|work)\s+)?in\s+(?:the\s+)?|(?=where\s+you\s))(?P<c>[a-z0-9.,' -]+?))?"
+_SP_WHEN = (r"(?:\s*,?\s*(?:either\s+)?now\s*,?\s+or\s+(?:at\s+any\s*(?:point|time)\s+|any\s*time\s+)?in\s+the\s+futur(?:e)?"
+            r"|\s+to\s+obtain\s+or\s+extend\s+(?:your\s+)?work\s+authori[sz]ation)?")
 _SP_VISA = r"(?:\s+(?:a\s+|an\s+)?(?:work\s+|employment\s+)?(?:h-?1b\s+)?(?:visa|permit|green\s+card))"
 _SP_TEMPLATE_RXS = tuple(re.compile(t) for t in (
-    r"(?:(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future\s+)?|do\s+you\s+now,?\s+or\s+will\s+you\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future,?\s+)"
+    r"(?:if\s+hired,?\s+)?(?:(?:do|will)\s+you\s+(?:currently\s+|now\s+|now\s+or\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future\s+)?|do\s+you\s+now,?\s+or\s+will\s+you\s+(?:at\s+any\s+(?:point|time)\s+)?in\s+the\s+future,?\s+)"
     r"(?:require|need)\s+(?:visa\s+|work\s+visa\s+|employment\s+visa\s+|immigration\s+|h-?1b\s+(?:visa\s+)?)?"
     r"sponsorship(?:\s+to\s+work|\s+for\s+employment(?:\s+authori[sz]ation)?|\s+to\s+be\s+employed|\s+for" + _SP_VISA + r"(?:\s+status)?)?" + _SP_COUNTRY + r"(?:\s+\([^)]*\))?" + _SP_WHEN,
     r"(?:are\s+you|will\s+you\s+be)\s+(?:currently\s+|now\s+)?(?:requiring|in\s+need\s+of)\s+(?:visa\s+)?sponsorship(?:\s+to\s+work)?" + _SP_COUNTRY
