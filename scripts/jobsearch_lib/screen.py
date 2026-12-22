@@ -4,7 +4,8 @@
 ``form_gate`` runs the normal form rules on the stored form once a job has passed the fit check: a form that ties the job to
 a place is skipped, one with questions only the user can answer is parked, anything else is ready for the browser.
 ``hopeless`` says when the browser should not be used again: two attempts already made, or a site whose form never accepts
-our upload. Such jobs go to "Apply manually" in the report.
+our upload. ``login_wall`` says the same of a job whose site already ended one application at a login. Such jobs go to
+"Apply manually" in the report.
 
 The live form is always evaluated again in the browser (``job form``): nothing here can cause a submission."""
 import datetime
@@ -12,12 +13,13 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from . import ats, db, ops, prefetch, rules
+from . import ats, db, fetch, ops, prefetch, rules
 
 MAX_ATTEMPTS = 2          # browser dispatches per job, over all runs
 SITE_FAILURES = 2         # upload/dialog failures on a site that never took an application
 SITE_MEMORY_DAYS = 60
 RETRY_LIMIT_CODE = "SKIPPED_RETRY_LIMIT"
+LOGIN_WALL_CODES = ("SKIPPED_LOGIN_REQUIRED", "SKIPPED_ACCOUNT_CREATION_REQUIRED")
 DEFAULT_BUDGET_S = 60
 MISS_DAYS = 7             # a page that could not be read over HTTP is not asked for again in this time, in any run
 HOST_FAILURES = 3         # a host that failed this often in one screening is left alone for the rest of it
@@ -281,6 +283,46 @@ def blocked_sites(conn):
     return {k: "its form failed %d times: %s" % (len(v), why[k]) for k, v in fails.items() if len(v) >= SITE_FAILURES and k not in worked}
 
 
+def _apply_site(opp, boards):
+    """What a login wall is remembered by. A direct application link to an employer's own site names its host
+    ("careers.acme.example"): the form is there, and so is the wall. On a host many employers share (an applicant tracking
+    system, a job board) and for a job without a direct link, whose application starts on the page it was found on, all that is
+    known is that this employer's jobs on that site end at a wall ("acme on board.example"): one employer's wall says nothing
+    about the other employers there, nor about the same employer found somewhere else."""
+    h = _host(opp["application_url"])
+    if h and h not in boards and not fetch._ats_host(h):
+        return h
+    h, e = h or _host(opp["job_url"]), ops.norm_employer(opp["employer"] or "")
+    return "%s on %s" % (e, h) if h and e else ""
+
+
+def login_walls(conn, boards):
+    """{site: reason} for the sites (see _apply_site) where an application of the last 60 days ended at a login or at account
+    creation. One is enough: the wall is the same for every job behind it. A site that has taken an application is never one."""
+    since = db.iso(db.utcnow() - datetime.timedelta(days=SITE_MEMORY_DAYS))
+    walls = {}
+    for r in conn.execute("SELECT s.code, s.created_at, o.application_url, o.job_url, o.employer FROM skipped_items s JOIN opportunities o ON o.job_id=s.job_id "
+                          "WHERE s.phase='application' AND s.created_at>=? AND s.code IN (%s) ORDER BY s.id" % ",".join("?" * len(LOGIN_WALL_CODES)),
+                          (since,) + LOGIN_WALL_CODES):
+        site = _apply_site(r, boards)
+        if site:
+            walls[site] = "it asked for %s on %s" % ("a new account" if r["code"] == "SKIPPED_ACCOUNT_CREATION_REQUIRED" else "a login", r["created_at"][:10])
+    for r in conn.execute("SELECT a.application_url form_url, o.application_url, o.job_url, o.employer FROM applications a "
+                          "JOIN opportunities o ON o.job_id=a.job_id WHERE a.result='SUBMITTED'"):
+        walls.pop(_apply_site(r, boards), None)  # the job as it was queued,
+        walls.pop(_apply_site(dict(r, application_url=r["form_url"]), boards), None)  # and the form the application really went to
+    return walls
+
+
+def login_wall(opp, walls, boards):
+    """Why a job that is ready to be applied to is not given to the browser: its site is known to end at a login. Else None.
+    A job nobody has judged yet is left alone: it is judged first, so that only a job worth applying to reaches "Apply manually"."""
+    site = _apply_site(opp, boards) if opp["status"] == "QUALIFIED" else ""
+    if site not in walls:
+        return None
+    return "%s cannot be applied to without signing in (%s): apply manually" % (site, walls[site])
+
+
 def hopeless(conn, opp, blocked):
     """Why the browser must not be opened (again) for this job, or None."""
     reads = conn.execute("SELECT count(*) FROM dispatches WHERE ref=? AND kind='read'", (opp["job_id"],)).fetchone()[0]
@@ -299,12 +341,14 @@ def retire_hopeless(ctx, run_id, ids):
     """Move jobs the browser cannot finish to "Apply manually". Returns their ids."""
     conn = ctx.conn
     blocked = blocked_sites(conn)
+    boards = _board_hosts(conn)
+    walls = login_walls(conn, boards)
     out = []
     for jid in ids:
         opp = _opp(conn, jid)
         if not opp or opp["status"] not in ("NEW", "QUALIFIED") or busy(conn, jid):
             continue
-        why = hopeless(conn, opp, blocked)
+        why = hopeless(conn, opp, blocked) or login_wall(opp, walls, boards)
         if why:
             ops.skip_record(conn, {"job_id": jid, "run_id": run_id, "url": opp["application_url"] or opp["job_url"] or "", "employer": opp["employer"],
                                    "title": opp["title"], "source_id": opp["source_id"], "country": opp["country"], "code": RETRY_LIMIT_CODE,
