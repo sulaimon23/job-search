@@ -355,6 +355,115 @@ class RepeatTests(ScreenBase):
         self.assertNotIn("apply_manually", self.run_next("R1"))
 
 
+class LoginWallTests(ScreenBase):
+    """A site that ended one application at a login or at account creation gets no second agent: its other jobs that are ready
+    to be applied to go to "Apply manually" (run R-20261222T082323-54ae: four TikTok jobs in a row, each a browser agent that
+    could only report SKIPPED_LOGIN_REQUIRED)."""
+    BOARD = "https://globalboard.example/jobs/%s"  # the fixture job board: its posts only link on to the employer
+    ready, run_next = RepeatTests.ready, RepeatTests.run_next
+
+    def wall(self, jid, code="SKIPPED_LOGIN_REQUIRED", reason="sign-in page, no form"):
+        """What `job finish` records when the agent ends at the wall, in an earlier run."""
+        self.run_cli("skip", "record", json={"job_id": jid, "run_id": "R0", "code": code, "phase": "application", "reason": reason})
+
+    def on_board(self, n, employer, **kw):
+        return self.ready(n, employer=employer, job_url=self.BOARD % ("%s-%d" % (employer.lower(), n)), application_url="", **kw)
+
+    def codes(self, jid):
+        return [r["code"] for r in self.env.sql("SELECT code FROM skipped_items WHERE job_id=? ORDER BY id", (jid,))]
+
+    def test_a_host_that_asked_for_a_login_is_not_opened_for_its_other_jobs(self):
+        for k, code in ((10, "SKIPPED_LOGIN_REQUIRED"), (20, "SKIPPED_ACCOUNT_CREATION_REQUIRED")):
+            with self.subTest(code=code):
+                a, b, c = (self.ready(n, application_url="https://careers%d.acme.example/apply/%d" % (k, n)) for n in (k + 1, k + 2, k + 3))  # three employers, one portal
+                other = self.ready(k + 4)
+                self.wall(a, code)
+                u = self.run_next("R1")
+                self.assertEqual(sorted(u["apply_manually"]["job_ids"]), sorted([b, c]))
+                self.assertEqual(u["job_ids"], [other])
+                self.assertEqual(self.codes(b), ["SKIPPED_RETRY_LIMIT"])  # not the login code: only a wall an agent saw counts as one
+                self.assertEqual(self.env.sql("SELECT count(*) FROM dispatches WHERE kind IN ('job','browser') AND ref IN (?,?)", (b, c))[0][0], 0)
+                handed = {r["job_id"]: r for r in self.run_cli("report", "--mode", "run", "--run-id", "R1")["manual_handoff"]}
+                self.assertTrue({b, c} <= set(handed))
+                self.assertIn("cannot be applied to without signing in", handed[b]["reason"])
+                self.run_cli("skip", "record", json={"job_id": other, "run_id": "R1", "code": "SKIPPED_VACANCY_CLOSED", "phase": "application"})
+
+    def test_a_board_post_without_an_application_link_is_matched_by_employer_on_that_board(self):
+        # what the database held for the TikTok jobs: found on a board, no application link, the skip filed under the board's address
+        first, second, third = (self.on_board(n, "TikTok") for n in (1, 2, 3))
+        other_employer = self.on_board(4, "Shopify")  # the board passes every employer on to a different form
+        elsewhere = self.ready(5, employer="TikTok", job_url="https://jobs.tiktok.example/5", application_url="")
+        direct = self.ready(6, employer="TikTok", job_url=self.BOARD % "tiktok-6", application_url="https://job-boards.greenhouse.io/tiktok/jobs/6")
+        self.wall(first, reason="Apply link leads to lifeattiktok.com sign-in page")
+        u = self.run_next("R1")
+        self.assertEqual(sorted(u["apply_manually"]["job_ids"]), sorted([second, third]))
+        self.assertIn("tiktok on globalboard.example", self.env.sql("SELECT reason FROM skipped_items WHERE job_id=?", (second,))[0]["reason"])
+        for jid in (other_employer, elsewhere, direct):
+            self.assertEqual(self.status(jid), "QUALIFIED", jid)
+
+    def test_a_host_many_employers_share_is_a_wall_for_one_employer_only(self):
+        ashby = "https://jobs.ashbyhq.com/%s/" + UID
+        first, second = (self.ready(n, employer="Acme", application_url=ashby % ("acme", n)) for n in (1, 2))
+        other = self.ready(3, employer="Other", application_url=ashby % ("other", 3))
+        self.wall(first)
+        self.assertEqual(self.run_next("R1")["apply_manually"]["job_ids"], [second])
+        self.assertEqual(self.status(other), "QUALIFIED")
+
+    def test_a_site_that_took_an_application_is_no_login_wall(self):
+        a, b, c = (self.ready(n, application_url="https://careers.acme.example/apply/%d" % n) for n in (1, 2, 3))
+        self.env.sql("INSERT INTO applications(job_id,application_url,result,created_at) VALUES(?,'https://careers.acme.example/apply/3','SUBMITTED','2026-01-01T00:00:00Z')", (c,))
+        self.wall(a)
+        self.assertNotIn("apply_manually", self.run_next("R1"))
+
+    def test_an_application_whose_form_was_on_the_site_counts_too(self):
+        a, b = (self.ready(n, application_url="https://careers.acme.example/apply/%d" % n) for n in (1, 2))
+        via_board = self.on_board(3, "Acme")  # queued under the board's address; its form turned out to be on the same portal
+        self.env.sql("INSERT INTO applications(job_id,application_url,result,created_at) VALUES(?,'https://careers.acme.example/apply/3','SUBMITTED','2026-01-01T00:00:00Z')", (via_board,))
+        self.env.sql("UPDATE opportunities SET status='APPLIED', application_status='SUBMITTED' WHERE job_id=?", (via_board,))
+        self.wall(a)
+        self.assertNotIn("apply_manually", self.run_next("R1"))
+
+    def test_an_application_made_by_hand_ends_the_wall(self):
+        first, second, third = (self.on_board(n, "TikTok") for n in (1, 2, 3))
+        self.wall(first)
+        self.assertEqual(sorted(self.run_next("R1")["apply_manually"]["job_ids"]), sorted([second, third]))
+        self.env.sql("INSERT INTO applications(job_id,application_url,result,created_at) VALUES(?,'https://lifeattiktok.example/apply/2','SUBMITTED','2026-03-11T00:00:00Z')", (second,))
+        fourth = self.on_board(4, "TikTok")  # the user signed in and applied to one by hand: the next one is worth a browser again
+        u = self.run_next("R2")
+        self.assertNotIn("apply_manually", u)
+        self.assertEqual(u["job_ids"], [fourth])
+
+    def test_a_job_board_host_is_not_a_login_wall_for_everyone_on_it(self):
+        a, b = (self.ready(n, application_url=self.BOARD % n) for n in (1, 2))  # two employers whose link still points at the board
+        self.wall(a)
+        self.assertNotIn("apply_manually", self.run_next("R1"))
+
+    def test_only_a_wall_met_while_applying_in_the_last_60_days_counts(self):
+        a, b, c = (self.ready(n, application_url="https://careers.acme.example/apply/%d" % n) for n in (1, 2, 3))
+        self.run_cli("skip", "record", json={"job_id": a, "run_id": "R0", "code": "SKIPPED_LOGIN_REQUIRED", "phase": "outreach"})  # LinkedIn, not the form
+        self.wall(c)
+        self.env.sql("UPDATE skipped_items SET created_at='2020-01-01T00:00:00Z' WHERE job_id=?", (c,))
+        self.assertNotIn("apply_manually", self.run_next("R1"))
+
+    def test_a_job_nobody_judged_yet_is_judged_first(self):
+        a, b = (self.ready(n, application_url="https://careers.acme.example/apply/%d" % n) for n in (1, 2))
+        new = self.job(3, application_url="https://careers.acme.example/apply/3")
+        self.wall(a)
+        u = self.run_next("R1")
+        self.assertEqual(u["apply_manually"]["job_ids"], [b])
+        self.assertEqual((u["action"], u["job_ids"], self.status(new)), ("triage", [new], "NEW"))
+        self.env.sql("UPDATE opportunities SET status='QUALIFIED' WHERE job_id=?", (new,))  # found fit: now it is handed over, unopened
+        self.assertEqual(self.run_next("R1")["apply_manually"]["job_ids"], [new])
+
+    def test_a_job_kept_for_last_is_not_opened_either(self):
+        self.edit_profile(lambda p: p.update(locality={"scope": "worldwide", "last_countries": ["NG"]}))
+        a, b = (self.ready(n, application_url="https://careers.acme.example/apply/%d" % n, country="NG", location="Lagos, Nigeria") for n in (1, 2))
+        self.wall(a)
+        u = self.run_next("R1")
+        self.assertNotEqual(u["action"], "job")
+        self.assertEqual(u["apply_manually"]["job_ids"], [b])
+
+
 class StepTests(ScreenBase):
     def log(self):
         with open(os.path.join(self.env.ws, ".job-search-state", "run-log.md"), encoding="utf-8") as fh:
@@ -389,6 +498,30 @@ class StepTests(ScreenBase):
         self.assertIn("APPLIED: Emp1", text)
         self.assertIn("took one page", text)
         self.assertTrue(self.step("--unit", uid)["finished"]["already_verified"])
+
+    def test_a_login_wall_costs_one_agent_not_one_per_job(self):
+        jobs = []
+        for n in (1, 2, 3, 4):  # TikTok on a board, as stored: no application link; then one job of another employer
+            jobs.append(self.job(n, employer="TikTok", job_url="https://globalboard.example/jobs/tiktok-%d" % n, application_url=""))
+        jobs.append(self.job(5, employer="Shopify", job_url="https://globalboard.example/jobs/shopify-5", application_url=""))
+        for n, jid in enumerate(jobs):
+            self.env.sql("UPDATE opportunities SET status='QUALIFIED', created_at=? WHERE job_id=?", ("2026-03-0%dT00:00:00Z" % (n + 1), jid))
+        r = self.step()["next"]
+        self.assertEqual((r["agent"], r["what"]), ("job-apply", "TikTok - Frontend Engineer 1"))
+        self.run_cli("job", "start-apply", "--mode", "run", json={"job_id": jobs[0], "run_id": RUN, "owner": OWNER})
+        self.run_cli("job", "finish", "--mode", "run", json={"job_id": jobs[0], "run_id": RUN, "owner": OWNER, "outcome": "skip", "skip": {
+            "code": "SKIPPED_LOGIN_REQUIRED", "reason": "Apply link leads to lifeattiktok.com sign-in page", "phase": "application"}})
+        self.run_cli("run", "handback", "--unit", r["unit_id"])
+        r = self.step("--unit", r["unit_id"])
+        self.assertIn("login required", r["finished"]["outcome"])
+        self.assertEqual((r["next"]["agent"], r["next"]["what"]), ("job-apply", "Shopify - Frontend Engineer 5"))  # no agent for TikTok 2, 3, 4
+        self.assertIn('3 stored jobs moved to "Apply manually"', " ".join(r["next"]["notes"]))
+        self.assertEqual([self.status(j) for j in jobs], ["SKIPPED"] * 4 + ["QUALIFIED"])
+        self.assertEqual([x["ref"] for x in self.env.sql("SELECT ref FROM dispatches WHERE run_id=? AND kind='job' ORDER BY id", (RUN,))], [jobs[0], jobs[4]])
+        rep = self.run_cli("report", "--mode", "run", "--run-id", RUN)
+        self.assertEqual([(x["job_id"], x["code"]) for x in rep["manual_handoff"]],
+                         [(jobs[0], "SKIPPED_LOGIN_REQUIRED")] + [(j, "SKIPPED_RETRY_LIMIT") for j in jobs[1:4]])
+        self.assertIn('3 stored jobs moved to "Apply manually"', self.log())
 
     def test_a_working_agent_is_not_cut_off(self):
         self.ashby_job(1, ashby())
