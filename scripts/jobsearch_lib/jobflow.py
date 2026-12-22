@@ -859,7 +859,7 @@ def next_unit(ctx, mode, run_id):
         return [j for j in _backlog(conn, run_id, sel, locality) if (tiers.get(j) == localitymod.LAST) == held]
 
     ids = backlog()
-    retired = screen.retire_hopeless(ctx, run_id, ids)
+    retired = screen.retire_hopeless(ctx, run_id, ids + backlog(True))  # the jobs kept for last are handed out by this call too
     if retired:
         extra["apply_manually"] = {"job_ids": retired, "line": "%d stored job%s moved to \"Apply manually\": the browser cannot finish %s"
                                    % (len(retired), "" if len(retired) == 1 else "s", "it" if len(retired) == 1 else "them")}

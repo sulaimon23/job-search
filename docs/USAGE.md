@@ -32,7 +32,7 @@ You give it your CV and a few answers. A run then does this, one job at a time:
 
 Your CV, profile and the database decide everything. Nothing about a specific person is built in. A small Python program (`scripts/jobsearch.py`) keeps all state in a local SQLite database, so every run can be stopped and resumed.
 
-Every job handled is one line in `.job-search-state/run-log.md`. A job gets at most two browser attempts over all runs, then it is listed under "Apply manually". An agent that runs no command for 6 minutes is stopped. A job it had open becomes "unconfirmed" and is never sent twice.
+Every job handled is one line in `.job-search-state/run-log.md`. A job gets at most two browser attempts over all runs, then it is listed under "Apply manually". A site that asked for a login or a new account gets no second agent for 60 days: its other jobs that are ready to be applied to go straight to that list (for a job found on a board or on a shared applicant tracking system, "site" means that employer's jobs there). Signing in yourself and recording one application there (`app record`) ends this. An agent that runs no command for 6 minutes is stopped. A job it had open becomes "unconfirmed" and is never sent twice.
 
 ## Risks
 
