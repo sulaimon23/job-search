@@ -4354,6 +4354,9 @@ def _location_bound_form(detail, form, profile):
     return None, []
 
 
+_TYPEAHEAD_PLACE_RX = re.compile(r"\b(locations?|located|residence|reside|live|based|country|city|work from)\b")
+
+
 def check_form(form, profile):
     if form is None:
         form = {}
@@ -4425,8 +4428,11 @@ def check_form(form, profile):
                 continue
         if choice and not options and kind in ("select", "dropdown"):
             # A type-ahead country/location picker lists nothing until something is typed: the stored answer is what to type.
+            # That holds for the derived country/location and for the user's own answer to exactly this place question
+            # ("What location do you intend to work from?"), never a reworded match.
             k = _match_known(nl, known, kind, False)
-            if k and k.get("key") in ("country", "location") and not _match_unknown(nl, unknown, kind, options):
+            own_place = bool(k) and not k.get("derived") and k.get("matched_via") != "fuzzy" and bool(_TYPEAHEAD_PLACE_RX.search(nl))
+            if k and (k.get("key") in ("country", "location") or own_place) and not _match_unknown(nl, unknown, kind, options):
                 answers[label] = k["value"]
                 entry.update(status="answered", value=k["value"], source=k.get("source"), key=k.get("key"), typeahead=True)
                 detail.append(entry)
@@ -4589,7 +4595,7 @@ def check_form(form, profile):
                     picked = value if options and all(v in options for v in value) else None
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
-                                                 "profile fact answer %r is not among the field's options" % (value,), "skill_capability:options") or legal_hit
+                                                 "profile fact answer %r is not among the field's options" % (value,)) or legal_hit
                         detail.append(entry)
                         continue
                     value = picked
@@ -4597,7 +4603,7 @@ def check_form(form, profile):
                     picked = (_pick_option(value, options) or _pick_yes_no_option(value, options, nl)) if options else None
                     if picked is None:
                         legal_hit = mark_unknown(entry, label, required, "answer_not_in_options", False,
-                                                 "profile fact answer %r is not one of the field's options" % value, "skill_capability:options") or legal_hit
+                                                 "profile fact answer %r is not one of the field's options" % value) or legal_hit
                         detail.append(entry)
                         continue
                     value = picked

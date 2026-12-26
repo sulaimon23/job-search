@@ -203,6 +203,36 @@ class FormAnswerTests(unittest.TestCase):
             self.assertEqual(list(d["answers"].values()), [self.prof["location"]["country"]])
             self.assertTrue(d["fields"][0]["typeahead"])
 
+    def test_type_ahead_place_question_gets_the_users_own_answer(self):
+        self.prof["known_answers"] = [{"key": "work_location", "patterns": ["what location do you intend to work from"],
+                                       "value": "Nigeria", "source": "user answer"}]
+        f = {"label": "What location do you intend to work from?", "kind": "select", "required": True, "options": []}
+        code, _, d = rules.check_form({"fields": [f]}, self.prof)
+        self.assertIsNone(code, d["unknown_fields"])
+        self.assertEqual(list(d["answers"].values()), ["Nigeria"])
+        self.assertTrue(d["fields"][0]["typeahead"])
+        # a reworded label is not the user's answer to it: still parked
+        f2 = dict(f, label="Which location do you plan to work from, and why?")
+        code, _, d = rules.check_form({"fields": [f2]}, self.prof)
+        self.assertEqual(d["answers"], {})
+        # a non-place question with a stored answer is never typed into an option-less dropdown
+        self.prof["known_answers"] = [{"key": "fav", "patterns": ["favourite framework"], "value": "React", "source": "user answer"}]
+        code, _, d = rules.check_form({"fields": [dict(f, label="Favourite framework")]}, self.prof)
+        self.assertEqual(d["answers"], {})
+
+    def test_two_fact_option_mismatches_park_under_separate_keys(self):
+        fields = [{"label": "Do you have professional experience in fintech, payments, or financial services engineering?", "kind": "checkbox",
+                   "required": True, "options": ["Yes — payments or payment rails", "Yes — fintech product engineering (cards, lending, expense)",
+                                                 "Yes — adjacent financial services", "No fintech or financial services experience"]}]
+        prof = copy.deepcopy(self.prof)
+        prof.setdefault("facts", {}).setdefault("skills", []).append("fintech")
+        _, _, d = rules.check_form({"fields": fields}, prof)
+        keys = [x["question_key"] for x in d["unknown_fields"]]
+        self.assertEqual([x["category"] for x in d["unknown_fields"]], ["answer_not_in_options"], d["unknown_fields"])
+        self.assertNotIn("skill_capability:options", keys)
+        for k in keys:
+            self.assertTrue(k.startswith("label:"), keys)
+
 
 if __name__ == "__main__":
     unittest.main()
